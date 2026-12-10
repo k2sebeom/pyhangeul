@@ -21,7 +21,7 @@ new.paragraphs[0].text = "첫 문단"
 new.save("새문서.hwpx")
 
 # 편집
-from pyhangeul.units import pt
+from pyhangeul.units import mm, pt
 
 doc.paragraphs[0].text = "제목\t탭\n줄바꿈"
 p = doc.add_paragraph("보통 ")
@@ -29,6 +29,10 @@ p.add_run("굵게", bold=True, size=pt(14), color="#FF0000")
 doc.tables[0].cell(0, 0).text = "첫 줄\n둘째 줄"
 t = doc.add_table(3, 4)  # 문서 끝에 3행 4열 표(단 너비, 실선 테두리)
 t.cell(0, 0).text = "머리"
+doc.add_picture("로고.png", width=mm(30))  # 글자처럼 취급하는 그림(PNG/JPEG/GIF/BMP), 높이는 비율대로
+doc.paragraphs[0].add_picture(png_bytes)  # 문단 끝에 붙이기. 크기를 안 주면 96 dpi, 단보다 넓으면 줄임
+for pic in doc.pictures:
+    print(pic.width, pic.height, pic.ext, len(pic.data))
 doc.replace("초안", "최종")
 # 한글이 의존하는 불변식을 검사하고, 위반하면 ValidationError로 저장하지 않는다
 doc.save("결과.hwp")

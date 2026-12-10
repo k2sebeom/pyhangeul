@@ -40,6 +40,21 @@ pyhangeul의 쓰기 경로와 `hwp5/validate.py`는 이 규칙을 지킨다.
 | 뒤따르는 문단 | 표 문단이 리스트의 마지막이면 그 뒤에 빈 문단을 하나 둔다 |
 | 셀 문단 레벨 | `LIST_HEADER`와 같은 레벨 |
 
+## 그림
+
+| 항목 | 규칙 | 근거 |
+|---|---|---|
+| 그림의 bin id | DocInfo `BIN_DATA` 목록의 **1부터 세는 순번**이다. 스트림 이름(`BinData/BIN%04X.ext`)은 그 레코드 안의 저장 id를 쓴다. 옛 파일은 둘이 다르다(예: 순번 1·2, 저장 id 2·3) | rhwp 정오표 §16, 코퍼스: 순번으로 찾은 이미지의 가로세로 비율이 그림 상자와 일치(저장 id로 찾으면 어긋남) |
+| `SHAPE_COMPONENT` ctrl id | 최상위 그림은 `$pic`을 두 번 쓴다 | 한컴 확인 |
+| 크기 기준 비트 | 그림도 공통 객체 속성 bit 15~19를 절대값으로 둔다(`0x040A6311`) | 한컴 확인 |
+| 원본 크기 | `crop`과 이미지 크기 필드는 96 dpi 기준(픽셀 × 75 HWPUNIT) | 코퍼스(`big_file.hwp`, HWPX `imgDim`) |
+| 압축 | JPEG·PNG는 `BIN_DATA` 속성을 "압축 안 함"(0x20)으로 두고 그대로 저장한다. BMP처럼 압축되지 않은 형식은 문서 압축을 따른다. HWPX도 PNG는 STORED, BMP는 DEFLATED | 코퍼스 |
+| 줄 높이 | 그림만 있는 줄: `줄 높이 = 글자 높이 = 그림 높이 + 위아래 바깥 여백`, `기준선 ≈ 0.85 × 그 값` | 코퍼스 16,393건 중 16,393건 |
+| HWPX 자식 순서 | `offset orgSz curSz flip rotationInfo renderingInfo img imgRect imgClip inMargin imgDim effects sz pos outMargin` (OWPML 스키마 순서와 다름) | 코퍼스 ≈700개 |
+
+pyhangeul은 원본 크기 = 현재 크기로 만들어 변환 행렬을 모두 단위 행렬로 둔다.
+코퍼스에서 그림이 있는 186개 파일 모두, 우리가 읽은 그림(크기, 임베드 바이트 수)이 hwplib/hwpxlib가 읽은 것과 같다.
+
 ## 구역 끝의 메모 목록
 
 메모는 구역의 **마지막 본문 문단** 자식으로 붙는다: `MEMO_LIST` → `LIST_HEADER` → 메모 문단들(오래된 파일은 `MEMO_LIST` 없이 `LIST_HEADER`부터).
