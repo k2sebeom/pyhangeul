@@ -1,0 +1,147 @@
+"""HWPX package (ZIP + OCF container + OPF manifest/spine) reader."""
+
+from __future__ import annotations
+
+import io
+import posixpath
+import zipfile
+from dataclasses import dataclass
+from functools import cached_property
+from pathlib import Path
+
+from .. import _xml
+from ..errors import InvalidFileError, UnsupportedFileError
+
+MIMETYPE = "application/hwp+zip"
+CONTAINER = "META-INF/container.xml"
+DEFAULT_ROOTFILE = "Contents/content.hpf"
+
+
+@dataclass(frozen=True)
+class ManifestItem:
+    id: str
+    href: str  # path inside the ZIP
+    media_type: str
+
+
+class HwpxPackage:
+    def __init__(self, data: bytes):
+        try:
+            self.zip = zipfile.ZipFile(io.BytesIO(data))
+            self._names = set(self.zip.namelist())
+        except zipfile.BadZipFile as e:
+            raise InvalidFileError(f"not a ZIP archive: {e}") from e
+        mt = self.read("mimetype").strip() if "mimetype" in self._names else b""
+        if mt and mt.decode("ascii", "replace") != MIMETYPE:
+            raise InvalidFileError(f"unexpected HWPX mimetype {mt!r}")
+        if not mt and self.rootfile not in self._names:
+            raise InvalidFileError("ZIP archive is not an HWPX package")
+        if self.encrypted:
+            raise UnsupportedFileError("password-protected HWPX documents are not supported")
+
+    @cached_property
+    def encrypted(self) -> bool:
+        """ODF-style encryption: META-INF/manifest.xml lists <encryption-data>."""
+        name = "META-INF/manifest.xml"
+        if name not in self._names:
+            return False
+        return b"encryption-data" in self.read(name)
+
+    @classmethod
+    def open(cls, path: str | Path) -> HwpxPackage:
+        return cls(Path(path).read_bytes())
+
+    def names(self) -> list[str]:
+        return self.zip.namelist()
+
+    def exists(self, name: str) -> bool:
+        return name in self._names
+
+    def read(self, name: str) -> bytes:
+        try:
+            return self.zip.read(name)
+        except KeyError:
+            raise
+        except (zipfile.BadZipFile, OSError, EOFError, ValueError) as e:  # zlib errors etc.
+            raise InvalidFileError(f"cannot read {name}: {e}") from e
+
+    def xml(self, name: str) -> _xml.Element:
+        try:
+            return _xml.fromstring(self.read(name))
+        except _xml.ParseError as e:
+            raise InvalidFileError(f"{name}: malformed XML: {e}") from e
+
+    # -- OCF / OPF ------------------------------------------------------------
+
+    @cached_property
+    def rootfile(self) -> str:
+        if CONTAINER in self._names:
+            for el in self.xml(CONTAINER).iter():
+                if _xml.localname(el.tag) == "rootfile":
+                    path = el.get("full-path", "")
+                    if path.endswith(".hpf") and path in self._names:
+                        return path
+        return DEFAULT_ROOTFILE
+
+    @cached_property
+    def _opf(self) -> tuple[dict[str, ManifestItem], list[str]]:
+        if self.rootfile not in self._names:
+            return {}, []
+        root = self.xml(self.rootfile)
+        base = posixpath.dirname(self.rootfile)
+        items: dict[str, ManifestItem] = {}
+        spine: list[str] = []
+        for el in root.iter():
+            name = _xml.localname(el.tag)
+            if name == "item":
+                href = el.get("href", "")
+                # hrefs are relative to the package root in practice (Hancom writes
+                # "Contents/section0.xml"), but resolve against the .hpf dir as a fallback.
+                if href not in self._names:
+                    alt = posixpath.normpath(posixpath.join(base, href))
+                    href = alt if alt in self._names else href
+                items[el.get("id", "")] = ManifestItem(
+                    el.get("id", ""), href, el.get("media-type", "")
+                )
+            elif name == "itemref":
+                spine.append(el.get("idref", ""))
+        return items, spine
+
+    @property
+    def manifest(self) -> dict[str, ManifestItem]:
+        return self._opf[0]
+
+    @cached_property
+    def section_names(self) -> list[str]:
+        """ZIP paths of the body sections, in reading order."""
+        items, spine = self._opf
+        secs = [
+            items[i].href
+            for i in spine
+            if i in items and _is_section(items[i].href) and items[i].href in self._names
+        ]
+        if not secs:  # no usable spine: fall back to Contents/sectionN.xml
+            secs = sorted(
+                (n for n in self._names if _is_section(n)),
+                key=lambda n: int("".join(ch for ch in posixpath.basename(n) if ch.isdigit())),
+            )
+        return secs
+
+    @property
+    def header_name(self) -> str:
+        for it in self.manifest.values():
+            if posixpath.basename(it.href) == "header.xml":
+                return it.href
+        return "Contents/header.xml"
+
+    @property
+    def preview_text(self) -> str | None:
+        name = "Preview/PrvText.txt"
+        if name not in self._names:
+            return None
+        return self.read(name).decode("utf-8", "replace")
+
+
+def _is_section(name: str) -> bool:
+    base = posixpath.basename(name)
+    return base.startswith("section") and base.endswith(".xml") and base[7:-4].isdigit()
