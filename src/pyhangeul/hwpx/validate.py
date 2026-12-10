@@ -1,0 +1,93 @@
+"""Tier-1 invariant checks for HWPX documents (calibrated on Hancom-written files)."""
+
+from __future__ import annotations
+
+import itertools
+from typing import TYPE_CHECKING
+
+from .._xml import children, localname
+from .extract import _t_text
+
+if TYPE_CHECKING:
+    from .document import HwpxDocument
+
+# refList containers and the element they count.
+_LISTS = {
+    "fontfaces": "fontface",
+    "borderFills": "borderFill",
+    "charProperties": "charPr",
+    "tabProperties": "tabPr",
+    "numberings": "numbering",
+    "bullets": "bullet",
+    "paraProperties": "paraPr",
+    "styles": "style",
+    "memoProperties": "memoPr",
+}
+# Lists whose IDRefs Hancom resolves by position: ids must be exactly 0..n-1.
+_POSITIONAL = ("charPr", "paraPr", "style")
+
+
+def check_document(doc: HwpxDocument) -> list[str]:
+    problems: list[str] = []
+    pkg = doc.pkg
+    for item in pkg.manifest.values():
+        # Linked (not embedded) media may point outside the package.
+        linked = item.href.startswith(("http:", "https:", "file:", "/")) or ":\\" in item.href
+        if item.href and not linked and not pkg.exists(item.href):
+            problems.append(f"manifest item {item.id!r} points to missing part {item.href!r}")
+    if not pkg.section_names:
+        problems.append("package has no sections")
+
+    header = doc.header.root
+    ids: dict[str, set[str]] = {}
+    for container, item in _LISTS.items():
+        for el in header.iter():
+            if localname(el.tag) != container:
+                continue
+            items = children(el, item)
+            cnt = el.get("itemCnt")
+            if cnt is not None and int(cnt) != len(items):
+                problems.append(f"header: {container} itemCnt={cnt} but {len(items)} items")
+            ids[item] = {i.get("id", "") for i in items}
+            if item in _POSITIONAL and ids[item] != {str(n) for n in range(len(items))}:
+                # Old Hancom versions write ids out of order, but always 0..n-1.
+                problems.append(f"header: {item} ids are not 0..{len(items) - 1}")
+    for ff in (e for e in header.iter() if localname(e.tag) == "fontface"):
+        fonts = children(ff, "font")
+        cnt = ff.get("fontCnt")
+        if cnt is not None and int(cnt) != len(fonts):
+            problems.append(f"header: fontface {ff.get('lang')} fontCnt={cnt} but {len(fonts)}")
+
+    for sec in doc.sections:
+        _check_section(sec, ids, problems)
+    return problems
+
+
+def _check_section(sec, ids, problems) -> None:
+    refs = (
+        ("p", "paraPrIDRef", "paraPr"),
+        ("p", "styleIDRef", "style"),
+        ("run", "charPrIDRef", "charPr"),
+    )
+    for el in sec.root.iter():
+        name = localname(el.tag)
+        for tag, attr, target in refs:
+            if name == tag and target in ids:
+                v = el.get(attr)
+                if v is not None and v not in ids[target]:
+                    problems.append(f"{sec.part}: {tag}@{attr}={v} does not exist")
+        if name == "p":
+            _check_linesegs(sec.part, el, problems)
+
+
+def _check_linesegs(part: str, p, problems) -> None:
+    arr = children(p, "linesegarray")
+    if not arr:
+        return
+    text = "".join(_t_text(t) for r in children(p, "run") for t in children(r, "t"))
+    pos = [int(s.get("textpos", "0")) for s in children(arr[0], "lineseg")]
+    breaks = text.count("\n")
+    if pos and len(pos) < breaks + 1:
+        problems.append(f"{part}: paragraph has {breaks} line breaks but {len(pos)} cached lines")
+    if any(a > b for a, b in itertools.pairwise(pos)):
+        problems.append(f"{part}: lineseg textpos decreases")

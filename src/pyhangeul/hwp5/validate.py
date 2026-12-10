@@ -1,0 +1,185 @@
+"""Tier-1 invariant checks for HWP 5 documents.
+
+These encode what Hancom relies on when it opens a file (see docs/hwp5/overview.md §8).
+The rules are calibrated on the corpus: Hancom-written files pass them, and
+``Hwp5Document.save`` refuses to write a document that does not.
+"""
+
+from __future__ import annotations
+
+import itertools
+import struct
+from typing import TYPE_CHECKING
+
+from .records import Record
+from .structs import (
+    LANGS,
+    CellListHeader,
+    CharShape,
+    IdMappings,
+    ParaHeader,
+    parse_char_shape_runs,
+    parse_line_segs,
+)
+from .tags import Tag
+from .text import PARA_BREAK, Kind, decode_para_text
+
+if TYPE_CHECKING:
+    from .document import Hwp5Document
+
+# Hancom files sometimes carry mask bits for controls that are gone; we only require
+# that every control present is announced.
+_MASK_IGNORED = 1 << PARA_BREAK
+
+
+def check_document(doc: Hwp5Document) -> list[str]:
+    problems: list[str] = []
+    info = doc.docinfo
+    counts = _docinfo_counts(info.roots)
+    idm = info.id_mappings
+    if idm is not None:
+        for name, actual in counts.items():
+            declared = idm.get(name)
+            if declared != actual:
+                problems.append(f"DocInfo: ID_MAPPINGS {name}={declared} but {actual} records")
+        face_counts = {lang: idm.get(f"face_{lang}") for lang in LANGS}
+        for i, cs in enumerate(info.char_shapes):
+            for lang, fid in zip(LANGS, cs.face_ids, strict=True):
+                if face_counts[lang] and fid >= face_counts[lang]:
+                    problems.append(f"DocInfo: CHAR_SHAPE {i} {lang} face {fid} out of range")
+    limits = {
+        "char_shape": len(info.char_shapes),
+        "para_shape": counts.get("para_shape", 0),
+        "style": counts.get("style", 0),
+    }
+    for s in doc.sections:
+        ctx = f"{s.stream}"
+        _check_list(s.roots, None, ctx, limits, problems)
+    return problems
+
+
+def _docinfo_counts(roots: list[Record]) -> dict[str, int]:
+    tags = {
+        "bin_data": Tag.BIN_DATA,
+        "border_fill": Tag.BORDER_FILL,
+        "char_shape": Tag.CHAR_SHAPE,
+        "tab_def": Tag.TAB_DEF,
+        "numbering": Tag.NUMBERING,
+        "bullet": Tag.BULLET,
+        "para_shape": Tag.PARA_SHAPE,
+        "style": Tag.STYLE,
+    }
+    flat = [r for root in roots for r in root.walk()]
+    out = {name: sum(1 for r in flat if r.tag == tag) for name, tag in tags.items()}
+    total_faces = sum(1 for r in flat if r.tag == Tag.FACE_NAME)
+    idm_rec = next((r for r in flat if r.tag == Tag.ID_MAPPINGS), None)
+    if idm_rec is not None:
+        idm = IdMappings.parse(idm_rec.payload)
+        declared = sum(idm.get(f"face_{lang}") for lang in LANGS)
+        if declared != total_faces:
+            out["face_hangul"] = idm.get("face_hangul") + total_faces - declared
+    return out
+
+
+def _lists(records: list[Record]):
+    """Split a control's children into paragraph lists (each after a LIST_HEADER)."""
+    current: list[Record] | None = None
+    header = None
+    for r in records:
+        if r.tag == Tag.LIST_HEADER:
+            if current is not None:
+                yield header, current
+            header, current = r, []
+        elif r.tag == Tag.PARA_HEADER and current is not None:
+            current.append(r)
+    if current is not None:
+        yield header, current
+
+
+def _check_list(records, header, ctx, limits, problems) -> None:
+    paras = [r for r in records if r.tag == Tag.PARA_HEADER] if header is None else records
+    if not paras:
+        return
+    for i, p in enumerate(paras):
+        h = ParaHeader.parse(p.payload)
+        if h.last_in_list != (i == len(paras) - 1):
+            problems.append(f"{ctx}: paragraph {i}: lastInList flag is wrong")
+        _check_paragraph(p, h, f"{ctx}/p{i}", limits, problems)
+        for c in p.children_of(Tag.CTRL_HEADER):
+            for j, (lh, sub) in enumerate(_lists(c.children)):
+                if len(lh.payload) >= 4:
+                    declared = struct.unpack_from("<h", lh.payload)[0]
+                    if declared != len(sub) and _is_cell_like(c, lh):
+                        problems.append(
+                            f"{ctx}/p{i}: list {j} declares {declared} paragraphs, has {len(sub)}"
+                        )
+                _check_list(sub, lh, f"{ctx}/p{i}/list{j}", limits, problems)
+
+
+def _is_cell_like(ctrl: Record, lh: Record) -> bool:
+    return ctrl.child(Tag.TABLE) is not None and len(lh.payload) >= 34
+
+
+def _check_paragraph(p: Record, h: ParaHeader, ctx: str, limits, problems) -> None:
+    t = p.child(Tag.PARA_TEXT)
+    segs = decode_para_text(t.payload) if t else []
+    width = sum(s.width for s in segs) if t else 1
+    if h.nchars != width:
+        problems.append(f"{ctx}: nchars={h.nchars} but text is {width} WCHARs")
+    if t and not (segs and segs[-1].kind is Kind.CHAR and segs[-1].code == PARA_BREAK):
+        problems.append(f"{ctx}: text does not end with a paragraph break")
+    if t and any(s.kind is Kind.CHAR and s.code == PARA_BREAK for s in segs[:-1]):
+        problems.append(f"{ctx}: paragraph break in the middle of the text")
+    mask = 0
+    for s in segs:
+        if s.kind is not Kind.TEXT:
+            mask |= 1 << s.code
+    if mask & ~_MASK_IGNORED & ~h.ctrl_mask:
+        problems.append(f"{ctx}: control mask {h.ctrl_mask:#x} misses {mask:#x}")
+
+    cs = p.child(Tag.PARA_CHAR_SHAPE)
+    runs = parse_char_shape_runs(cs.payload) if cs else []
+    if h.n_char_shapes != len(runs):
+        problems.append(f"{ctx}: header says {h.n_char_shapes} char shapes, record has {len(runs)}")
+    if runs:
+        if runs[0][0] != 0:
+            problems.append(f"{ctx}: first char shape does not start at 0")
+        if any(a[0] >= b[0] for a, b in itertools.pairwise(runs)):
+            problems.append(f"{ctx}: char shape positions are not increasing")
+        if runs[-1][0] >= max(width, 1):
+            problems.append(f"{ctx}: char shape starts beyond the text")
+        bad = [c for _, c in runs if c >= limits["char_shape"]]
+        if bad:
+            problems.append(f"{ctx}: char shape id {bad[0]} out of range")
+    if h.para_shape_id >= limits["para_shape"] > 0:
+        problems.append(f"{ctx}: para shape id {h.para_shape_id} out of range")
+    if h.style_id >= limits["style"] > 0:
+        problems.append(f"{ctx}: style id {h.style_id} out of range")
+
+    ls = p.child(Tag.PARA_LINE_SEG)
+    segs_ls = parse_line_segs(ls.payload) if ls else []
+    if h.n_line_segs != len(segs_ls):
+        problems.append(f"{ctx}: header says {h.n_line_segs} line segs, record has {len(segs_ls)}")
+    pos = [s.text_pos for s in segs_ls]
+    if pos and pos[0] != 0:
+        problems.append(f"{ctx}: first line seg does not start at 0")
+    # Hancom itself writes empty trailing lines at the text end (e.g. below an object).
+    if any(a > b for a, b in itertools.pairwise(pos)):
+        problems.append(f"{ctx}: line seg positions decrease")
+    if pos and pos[-1] > max(width, 1):
+        problems.append(f"{ctx}: line seg starts beyond the text")
+
+    ext = [s for s in segs if s.kind is Kind.EXTENDED]
+    ctrls = p.children_of(Tag.CTRL_HEADER)
+    if len(ext) != len(ctrls):
+        problems.append(f"{ctx}: {len(ext)} extended controls but {len(ctrls)} CTRL_HEADERs")
+    else:
+        for s, c in zip(ext, ctrls, strict=True):
+            cid = struct.unpack_from("<I", c.payload)[0] if len(c.payload) >= 4 else 0
+            # Field controls ('%…') may carry a different id in the text than in the header.
+            if cid != s.ctrl_id and (cid >> 24) != ord("%"):
+                problems.append(f"{ctx}: control id mismatch between text and CTRL_HEADER")
+                break
+
+
+__all__ = ["CellListHeader", "CharShape", "check_document"]
