@@ -27,10 +27,11 @@ doc.paragraphs[0].text = "제목\t탭\n줄바꿈"
 p = doc.add_paragraph("보통 ")
 p.add_run("굵게", bold=True, size=pt(14), color="#FF0000")
 doc.tables[0].cell(0, 0).text = "첫 줄\n둘째 줄"
+t = doc.add_table(3, 4)  # 문서 끝에 3행 4열 표(단 너비, 실선 테두리)
+t.cell(0, 0).text = "머리"
 doc.replace("초안", "최종")
-doc.save(
-    "결과.hwp"
-)  # 한글이 의존하는 불변식을 검사하고, 위반하면 ValidationError로 저장하지 않는다
+# 한글이 의존하는 불변식을 검사하고, 위반하면 ValidationError로 저장하지 않는다
+doc.save("결과.hwp")
 ```
 
 ### 한글 호환성 검증 (1단계)
@@ -39,6 +40,8 @@ doc.save(
 
 - 저장할 때마다 `doc.validate()`를 실행한다. 규칙은 한컴이 저장한 코퍼스로 보정했다(원본은 모두 통과).
 - 테스트에서는 코퍼스 전체에 무작위 편집을 적용하고 저장한 뒤, 독립 구현(olefile, python-hwpx)으로 다시 읽어 확인한다.
+- `scripts/build-oracles.sh`로 hwplib·hwpxlib(Java)을 빌드해 두면, 원본을 읽을 수 있었던 파일은 편집 후에도 읽히는지와 편집한 글이 보이는지까지 확인한다(JDK 필요, 없으면 건너뜀).
+- 한글이 실제로 검사하는 규칙과 근거는 [docs/hwp5/hancom-verified-rules.md](docs/hwp5/hancom-verified-rules.md)에 정리했다.
 - 줄 배치 캐시: HWPX는 편집한 문단의 `linesegarray`를 지운다(한글이 다시 배치함). HWP5는 강제 줄마다 `PARA_LINE_SEG`를 하나씩 만든다(한글이 다시 계산하지 않음, kordoc 실측).
 
 - 지원 포맷: HWP 5.0, HWPX. HWP 3.x, HWPML(.hml), 배포용·암호 문서는 아직 지원하지 않는다(`UnsupportedFileError`).
