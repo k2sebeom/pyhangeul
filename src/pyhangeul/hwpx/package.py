@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import posixpath
+import time
 import zipfile
 from dataclasses import dataclass
 from functools import cached_property
@@ -26,6 +27,7 @@ class ManifestItem:
 
 class HwpxPackage:
     def __init__(self, data: bytes):
+        self._changes: dict[str, bytes | None] = {}
         try:
             self.zip = zipfile.ZipFile(io.BytesIO(data))
             self._names = set(self.zip.namelist())
@@ -52,12 +54,21 @@ class HwpxPackage:
         return cls(Path(path).read_bytes())
 
     def names(self) -> list[str]:
-        return self.zip.namelist()
+        names = [
+            n for n in dict.fromkeys(self.zip.namelist()) if self._changes.get(n, b"") is not None
+        ]
+        names += [n for n, v in self._changes.items() if v is not None and n not in names]
+        return names
 
     def exists(self, name: str) -> bool:
         return name in self._names
 
     def read(self, name: str) -> bytes:
+        if name in self._changes:
+            v = self._changes[name]
+            if v is None:
+                raise KeyError(name)
+            return v
         try:
             return self.zip.read(name)
         except KeyError:
@@ -70,6 +81,58 @@ class HwpxPackage:
             return _xml.fromstring(self.read(name))
         except _xml.ParseError as e:
             raise InvalidFileError(f"{name}: malformed XML: {e}") from e
+
+    # -- mutation & saving ---------------------------------------------------
+
+    def set_part(self, name: str, data: bytes) -> None:
+        """Replace or add a part (raw bytes, e.g. serialized XML)."""
+        self._changes[name] = data
+        self._names.add(name)
+        self._invalidate()
+
+    def delete_part(self, name: str) -> None:
+        if name not in self._names:
+            raise KeyError(name)
+        self._changes[name] = None
+        self._names.discard(name)
+        self._invalidate()
+
+    def _invalidate(self) -> None:
+        for attr in ("rootfile", "_opf", "section_names"):
+            self.__dict__.pop(attr, None)
+
+    def to_bytes(self) -> bytes:
+        """Write the package. Entry order, timestamps and compression are preserved;
+        ``mimetype`` is always written first and uncompressed."""
+        buf = io.BytesIO()
+        infos = {i.filename: i for i in self.zip.infolist()}
+        order = self.names()
+        if "mimetype" in order:
+            order.remove("mimetype")
+            order.insert(0, "mimetype")
+        with zipfile.ZipFile(buf, "w") as out:
+            for name in order:
+                src = infos.get(name)
+                if src is not None:
+                    info = zipfile.ZipInfo(name, src.date_time)
+                    info.compress_type = src.compress_type
+                    info.external_attr = src.external_attr
+                    info.create_system = src.create_system
+                    info.comment = src.comment
+                    info.extra = src.extra
+                else:
+                    info = zipfile.ZipInfo(name, time.localtime()[:6])
+                    info.compress_type = (
+                        zipfile.ZIP_STORED if name in _STORED else zipfile.ZIP_DEFLATED
+                    )
+                if name == "mimetype":
+                    info.compress_type = zipfile.ZIP_STORED
+                    info.extra = b""  # keep the magic at a fixed offset (EPUB/OCF rule)
+                out.writestr(info, self.read(name))
+        return buf.getvalue()
+
+    def save(self, path: str | Path) -> None:
+        Path(path).write_bytes(self.to_bytes())
 
     # -- OCF / OPF ------------------------------------------------------------
 
@@ -140,6 +203,9 @@ class HwpxPackage:
         if name not in self._names:
             return None
         return self.read(name).decode("utf-8", "replace")
+
+
+_STORED = frozenset({"mimetype", "version.xml"})
 
 
 def _is_section(name: str) -> bool:
