@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import posixpath
 import random
 from collections.abc import Iterator
 from functools import cached_property
@@ -11,9 +12,11 @@ from pathlib import Path
 from lxml import etree
 
 from .. import _xml
+from .. import image as img
 from .._xml import Element, child, children, localname
 from ..errors import UnsupportedFileError
 from ..model import CharFormat, Underline, parse_color
+from . import picture as hwpx_picture
 from . import table as hwpx_table
 from .extract import _t_text
 from .package import HwpxPackage
@@ -272,6 +275,33 @@ class HwpxDocument:
         """Append a table (rows × cols, as wide as the column) at the end of the document."""
         return self.sections[-1].add_table(rows, cols, **kw)
 
+    def add_picture(self, image, **kw) -> HwpxPicture:
+        """Append a paragraph holding an inline picture (path or bytes of PNG/JPEG/GIF/BMP)."""
+        return self.sections[-1].add_picture(image, **kw)
+
+    @property
+    def pictures(self) -> list[HwpxPicture]:
+        return [x for p in self.iter_paragraphs() for x in p.pictures]
+
+    def _embed(self, data: bytes) -> tuple[str, img.ImageInfo]:
+        info = img.probe(data)
+        taken = set(self.pkg.manifest) | {
+            posixpath.splitext(posixpath.basename(n))[0] for n in self.pkg.names()
+        }
+        n = 1
+        while f"image{n}" in taken:
+            n += 1
+        ref, href = f"image{n}", f"BinData/image{n}.{info.ext}"
+        self.pkg.set_part(href, data, compress=not info.compressed)
+        self.pkg.add_manifest_item(ref, href, info.media_type)
+        return ref, info
+
+    def _bin_bytes(self, ref: str) -> tuple[str, bytes] | None:
+        item = self.pkg.manifest.get(ref)
+        if item is None or not self.pkg.exists(item.href):
+            return None
+        return posixpath.splitext(item.href)[1].lstrip("."), self.pkg.read(item.href)
+
     def replace(self, old: str, new: str) -> int:
         if not old:
             raise ValueError("old must not be empty")
@@ -323,6 +353,9 @@ class HwpxSection:
 
     def add_table(self, rows: int, cols: int, **kw) -> HwpxTable:
         return self.paragraphs[-1].insert_table_after(rows, cols, **kw)
+
+    def add_picture(self, image, **kw) -> HwpxPicture:
+        return self.paragraphs[-1].insert_paragraph_after().add_picture(image, **kw)
 
     @property
     def text_width(self) -> int:
@@ -587,6 +620,32 @@ class HwpxParagraph:
         anchor._touched()
         return HwpxTable(self.doc, el)
 
+    @property
+    def pictures(self) -> list[HwpxPicture]:
+        return [HwpxPicture(self.doc, o) for o in self._objects() if localname(o.tag) == "pic"]
+
+    def add_picture(
+        self, image: bytes | str | Path, *, width: int | None = None, height: int | None = None
+    ) -> HwpxPicture:
+        """Append an inline picture at the end of this paragraph (see the HWP 5 version)."""
+        ref, info = self.doc._embed(img.load(image))
+        sec = self.doc._section_of(self.element)
+        w, h = img.fit_size(info, width, height, sec.text_width if sec else 42520)
+        run = self._new_run(self._base_char_pr())
+        el = hwpx_picture.build_pic(
+            _ns(self.element),
+            bin_ref=ref,
+            width=w,
+            height=h,
+            dim=info.size,
+            inst=random.randint(0x10000000, 0x7FFFFFFF),
+            pic_id=random.randint(0x10000000, 0x7FFFFFFF),
+        )
+        run.append(el)
+        run.append(_make(run, "t"))  # Hancom writes <hp:pic>…</hp:pic><hp:t/>
+        self._touched()
+        return HwpxPicture(self.doc, el)
+
     def delete(self) -> None:
         parent = self.element.getparent()
         if any(localname(e.tag) == "secPr" for e in self.element.iter()):
@@ -682,3 +741,38 @@ class HwpxTable:
             if c.row <= row < c.row + c.row_span and c.col <= col < c.col + c.col_span:
                 return c
         raise IndexError(f"no cell at ({row}, {col})")
+
+
+class HwpxPicture:
+    def __init__(self, doc: HwpxDocument, el: Element):
+        self.doc, self.element = doc, el
+
+    def _size(self, attr: str) -> int:
+        sz = child(self.element, "sz")
+        return int(sz.get(attr, "0")) if sz is not None else 0
+
+    @property
+    def width(self) -> int:
+        return self._size("width")
+
+    @property
+    def height(self) -> int:
+        return self._size("height")
+
+    @property
+    def bin_ref(self) -> str | None:
+        im = next((e for e in self.element if localname(e.tag) == "img"), None)
+        return im.get("binaryItemIDRef") if im is not None else None
+
+    @property
+    def ext(self) -> str | None:
+        found = self.doc._bin_bytes(self.bin_ref or "")
+        return found[0] if found else None
+
+    @property
+    def data(self) -> bytes | None:
+        found = self.doc._bin_bytes(self.bin_ref or "")
+        return found[1] if found else None
+
+    def __repr__(self) -> str:
+        return f"<Picture {self.width}x{self.height} bin={self.bin_ref}>"

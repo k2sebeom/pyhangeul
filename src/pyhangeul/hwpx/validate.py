@@ -60,6 +60,10 @@ def check_document(doc: HwpxDocument) -> list[str]:
 
     for sec in doc.sections:
         _check_section(sec, ids, problems)
+    for el in (e for sec in doc.sections for e in sec.root.iter() if localname(e.tag) == "img"):
+        ref = el.get("binaryItemIDRef")
+        if ref and ref not in pkg.manifest:
+            problems.append(f"picture refers to missing manifest item {ref!r}")
     return problems
 
 

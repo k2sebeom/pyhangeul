@@ -28,6 +28,7 @@ class ManifestItem:
 class HwpxPackage:
     def __init__(self, data: bytes):
         self._changes: dict[str, bytes | None] = {}
+        self._compress: dict[str, bool] = {}
         try:
             self.zip = zipfile.ZipFile(io.BytesIO(data))
             self._names = set(self.zip.namelist())
@@ -84,9 +85,15 @@ class HwpxPackage:
 
     # -- mutation & saving ---------------------------------------------------
 
-    def set_part(self, name: str, data: bytes) -> None:
-        """Replace or add a part (raw bytes, e.g. serialized XML)."""
+    def set_part(self, name: str, data: bytes, *, compress: bool | None = None) -> None:
+        """Replace or add a part (raw bytes, e.g. serialized XML).
+
+        ``compress`` picks the ZIP method for a new part (default: deflate, except
+        mimetype/version.xml); existing parts keep theirs.
+        """
         self._changes[name] = data
+        if compress is not None:
+            self._compress[name] = compress
         self._names.add(name)
         self._invalidate()
 
@@ -122,9 +129,8 @@ class HwpxPackage:
                     info.extra = src.extra
                 else:
                     info = zipfile.ZipInfo(name, time.localtime()[:6])
-                    info.compress_type = (
-                        zipfile.ZIP_STORED if name in _STORED else zipfile.ZIP_DEFLATED
-                    )
+                    deflate = self._compress.get(name, name not in _STORED)
+                    info.compress_type = zipfile.ZIP_DEFLATED if deflate else zipfile.ZIP_STORED
                 if name == "mimetype":
                     info.compress_type = zipfile.ZIP_STORED
                     info.extra = b""  # keep the magic at a fixed offset (EPUB/OCF rule)
@@ -133,6 +139,24 @@ class HwpxPackage:
 
     def save(self, path: str | Path) -> None:
         Path(path).write_bytes(self.to_bytes())
+
+    def add_manifest_item(self, item_id: str, href: str, media_type: str) -> None:
+        """Declare an embedded part in the OPF manifest (as Hancom does for BinData)."""
+        root = self.xml(self.rootfile)
+        manifest = next((e for e in root.iter() if _xml.localname(e.tag) == "manifest"), None)
+        if manifest is None:
+            raise InvalidFileError(f"{self.rootfile} has no manifest")
+        ns = manifest.tag[1:].split("}")[0] if manifest.tag.startswith("{") else ""
+        item = manifest.makeelement(f"{{{ns}}}item" if ns else "item")
+        for k, v in (
+            ("id", item_id),
+            ("href", href),
+            ("media-type", media_type),
+            ("isEmbeded", "1"),
+        ):
+            item.set(k, v)
+        manifest.append(item)
+        self.set_part(self.rootfile, _xml.tostring(root))
 
     # -- OCF / OPF ------------------------------------------------------------
 

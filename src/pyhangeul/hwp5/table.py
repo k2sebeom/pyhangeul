@@ -88,8 +88,11 @@ def cell_list_header(
     return Record(Tag.LIST_HEADER, level, payload)
 
 
-def anchor_line_seg(template: LineSeg, vert_pos: int, height: int) -> LineSeg:
-    total = height + 2 * OUT_MARGIN
+def anchor_line_seg(
+    template: LineSeg, vert_pos: int, height: int, margins: int = 2 * OUT_MARGIN
+) -> LineSeg:
+    """Line of a paragraph holding only an inline object: object height + top/bottom margins."""
+    total = height + margins
     return LineSeg(
         0, vert_pos, total, total, round(total * 0.85), template.spacing,
         template.horz_pos, template.horz_size, template.flags & ~0b11,

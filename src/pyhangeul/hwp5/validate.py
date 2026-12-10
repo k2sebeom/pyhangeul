@@ -59,7 +59,21 @@ def check_document(doc: Hwp5Document) -> list[str]:
         body = [r for r in s.roots if r.tag == Tag.PARA_HEADER]
         if any(section_tail_start(p) is not None for p in body[:-1]):
             problems.append(f"{ctx}: memo list is not under the section's last paragraph")
+    _check_pictures(doc, problems)
     return problems
+
+
+def _check_pictures(doc: Hwp5Document, problems: list[str]) -> None:
+    from .picture import bin_stream_name
+
+    entries = doc.docinfo.bin_data()
+    for i, e in enumerate(entries, 1):
+        if e.embedded and not doc.file.exists(bin_stream_name(e.storage_id, e.ext)):
+            name = bin_stream_name(e.storage_id, e.ext)
+            problems.append(f"DocInfo: BIN_DATA {i} has no stream {name}")
+    for p in doc.pictures:
+        if not 1 <= p.bin_id <= len(entries):
+            problems.append(f"picture refers to BIN_DATA {p.bin_id}, but there are {len(entries)}")
 
 
 def _docinfo_counts(roots: list[Record]) -> dict[str, int]:

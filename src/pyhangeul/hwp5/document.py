@@ -8,10 +8,13 @@ from dataclasses import replace
 from functools import cached_property
 from pathlib import Path
 
+from .. import image as img
 from ..model import CharFormat, Underline, color_from_colorref, colorref_from_color
+from . import picture as pic
 from . import table as tbl
 from .edit import (
     DEFAULT_TAB_DATA,
+    OBJECT,
     Token,
     char_token,
     new_paragraph_record,
@@ -34,9 +37,11 @@ from .structs import (
     Style,
     TableRecord,
     parse_char_shape_runs,
+    parse_line_segs,
+    serialize_line_segs,
 )
 from .tags import Tag, make_ctrl_id
-from .text import PARA_BREAK, TAB, Kind, Segment, decode_para_text, plain_text
+from .text import LINE_BREAK, PARA_BREAK, TAB, Kind, Segment, decode_para_text, plain_text
 
 CTRL_TABLE = make_ctrl_id("tbl ")
 # Section definitions carry the master pages (바탕쪽) as sub-lists; they are not body text
@@ -167,6 +172,36 @@ class DocInfo:
         self.dirty = True
         return len(flat) + 1
 
+    def add_bin_data(self, ext: str, *, compress: bool) -> tuple[int, int]:
+        """Append an embedded BIN_DATA entry.
+
+        Returns (reference, storage id): pictures refer to BIN_DATA by its 1-based position
+        in DocInfo, while the stream name uses the storage id (they differ in old files).
+        """
+        flat = [r for root in self.roots for r in root.walk() if r.tag == Tag.BIN_DATA]
+        storage = max((e.storage_id or 0 for e in self.bin_data()), default=0) + 1
+        rec = Record(
+            Tag.BIN_DATA,
+            self._id_rec.level + 1,
+            pic.bin_data_payload(storage, ext, compress=compress),
+        )
+        if flat:
+            self._insert_after(flat[-1], rec)
+        else:
+            self._id_rec.children.insert(0, rec)
+        self._bump("bin_data")
+        self.dirty = True
+        return len(flat) + 1, storage
+
+    def bin_data(self) -> list[pic.BinEntry]:
+        """BIN_DATA entries in DocInfo order (a picture's bin id is a 1-based index here)."""
+        return [
+            pic.BinEntry.parse(r.payload)
+            for root in self.roots
+            for r in root.walk()
+            if r.tag == Tag.BIN_DATA
+        ]
+
     def style_char_shape(self, style_id: int) -> int:
         """The CharShape a style assigns (what new text in that style uses)."""
         if 0 <= style_id < len(self.styles):
@@ -244,6 +279,33 @@ class Hwp5Document:
     def add_table(self, rows: int, cols: int, **kw) -> Hwp5Table:
         """Append a table (rows × cols, as wide as the column) at the end of the document."""
         return self.sections[-1].add_table(rows, cols, **kw)
+
+    def add_picture(self, image, **kw) -> Hwp5Picture:
+        """Append a paragraph holding an inline picture (path or bytes of PNG/JPEG/GIF/BMP)."""
+        return self.sections[-1].add_picture(image, **kw)
+
+    @property
+    def pictures(self) -> list[Hwp5Picture]:
+        return [x for p in self.iter_paragraphs() for x in p.pictures]
+
+    def _embed(self, data: bytes) -> tuple[int, img.ImageInfo]:
+        info = img.probe(data)
+        compress = self.file.header.compressed and not info.compressed
+        ref, storage = self.docinfo.add_bin_data(info.ext, compress=compress)
+        self.file.set_stream(pic.bin_stream_name(storage, info.ext), data, compress=compress)
+        return ref, info
+
+    def _bin_bytes(self, ref: int) -> tuple[str, bytes] | None:
+        entries = self.docinfo.bin_data()
+        if not 1 <= ref <= len(entries) or not entries[ref - 1].embedded:
+            return None
+        e = entries[ref - 1]
+        name = pic.bin_stream_name(e.storage_id, e.ext)
+        if not self.file.exists(name):
+            return None
+        mode = (e.attr >> 4) & 3  # 0: follow the document, 1: compressed, 2: stored
+        compressed = mode == 1 or (mode == 0 and self.file.header.compressed)
+        return e.ext, self.file.stream(name, decompress=compressed)
 
     def replace(self, old: str, new: str) -> int:
         """Replace ``old`` with ``new`` everywhere (within runs); returns the count."""
@@ -370,6 +432,10 @@ class Hwp5Section:
 
     def add_table(self, rows: int, cols: int, **kw) -> Hwp5Table:
         return self.paragraphs[-1].insert_table_after(rows, cols, **kw)
+
+    def add_picture(self, image, **kw) -> Hwp5Picture:
+        p = self.paragraphs[-1].insert_paragraph_after()
+        return p.add_picture(image, **kw)
 
     @property
     def text_width(self) -> int:
@@ -551,6 +617,41 @@ class Hwp5Paragraph:
         return [
             Hwp5Table(self.doc, c, self.section) for c in self.controls if _ctrl_id(c) == CTRL_TABLE
         ]
+
+    @property
+    def pictures(self) -> list[Hwp5Picture]:
+        return [
+            Hwp5Picture(self.doc, c)
+            for c in self.controls
+            if _ctrl_id(c) == pic.CTRL_GSO and pic.picture_bin_id(c) is not None
+        ]
+
+    def add_picture(
+        self, image: bytes | str | Path, *, width: int | None = None, height: int | None = None
+    ) -> Hwp5Picture:
+        """Append an inline picture (treated as a character) at the end of this paragraph.
+
+        Without a size the picture keeps its 96-dpi size, shrunk to fit the line. Giving only
+        ``width`` or ``height`` keeps the aspect ratio. Sizes are HWPUNIT (see ``units``).
+        """
+        bin_id, info = self.doc._embed(img.load(image))
+        seg = tbl.last_line_seg(self.record)
+        line = seg.horz_size if seg and seg.horz_size > 0 else 0
+        if line <= 0 and self.section is not None:
+            line = self.section.text_width
+        w, h = img.fit_size(info, width, height, line or 42520)
+        ctrl = pic.build(self.record.level + 1, w, h, info.size, bin_id, tbl.instance_id())
+        tokens = self._tokens()
+        end = tokens.pop() if tokens and tokens[-1].code == PARA_BREAK else None
+        base = end.cs if end else next((t.cs for t in tokens if t.is_text), 0)
+        data_ = struct.pack("<I", pic.CTRL_GSO) + bytes(8)
+        tokens.append(
+            Token(base, seg=Segment(Kind.EXTENDED, 0, code=OBJECT, data=data_), ctrl=ctrl)
+        )
+        tokens.append(end or char_token(PARA_BREAK, base))
+        self._commit(tokens)
+        _fit_last_line(self.record, h)
+        return Hwp5Picture(self.doc, ctrl)
 
     def iter_nested(self) -> Iterator[Hwp5Paragraph]:
         """Paragraphs inside this paragraph's controls (cells, text boxes, notes …)."""
@@ -785,3 +886,57 @@ class Hwp5Table:
             if c.row <= row < c.row + c.row_span and c.col <= col < c.col + c.col_span:
                 return c
         raise IndexError(f"no cell at ({row}, {col})")
+
+
+def _fit_last_line(para: Record, height: int) -> None:
+    """Make the paragraph's last line tall enough for an inline object of ``height``."""
+    rec = para.child(Tag.PARA_LINE_SEG)
+    segs = parse_line_segs(rec.payload)
+    last = segs[-1]
+    total = max(height, last.text_height if _line_has_text(para, len(segs) - 1) else 0)
+    segs[-1] = replace(last, vert_size=total, text_height=total, baseline=round(total * 0.85))
+    rec.payload = serialize_line_segs(segs)
+
+
+def _line_has_text(para: Record, line: int) -> bool:
+    tokens = read_tokens(para)
+    k = 0
+    for t in tokens:
+        if t.code == LINE_BREAK:
+            k += 1
+        elif k == line and t.is_text:
+            return True
+    return False
+
+
+class Hwp5Picture:
+    """An embedded picture ('gso ' control with a picture component)."""
+
+    def __init__(self, doc: Hwp5Document, ctrl: Record):
+        self.doc, self.ctrl = doc, ctrl
+
+    @property
+    def width(self) -> int:
+        return struct.unpack_from("<I", self.ctrl.payload, 16)[0]
+
+    @property
+    def height(self) -> int:
+        return struct.unpack_from("<I", self.ctrl.payload, 20)[0]
+
+    @property
+    def bin_id(self) -> int:
+        return pic.picture_bin_id(self.ctrl)
+
+    @property
+    def ext(self) -> str | None:
+        found = self.doc._bin_bytes(self.bin_id)
+        return found[0] if found else None
+
+    @property
+    def data(self) -> bytes | None:
+        """The embedded image bytes (None for linked pictures)."""
+        found = self.doc._bin_bytes(self.bin_id)
+        return found[1] if found else None
+
+    def __repr__(self) -> str:
+        return f"<Picture {self.width}x{self.height} bin={self.bin_id}>"
