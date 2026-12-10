@@ -2,6 +2,7 @@
 # Compile hwplib + hwpxlib (from the reference submodules) and tests/oracles/Oracle.java
 # into .oracles/classes. Needs a JDK (javac). Tests use it when present, skip otherwise.
 set -e
+[ -n "$JAVA_HOME" ] && PATH="$JAVA_HOME/bin:$PATH"
 cd "$(git rev-parse --show-toplevel)"
 OUT=.oracles
 rm -rf "$OUT" && mkdir -p "$OUT/src" "$OUT/classes"

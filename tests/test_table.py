@@ -1,16 +1,10 @@
-import importlib.util
-import io
 import random
-import sys
-import zipfile
 
-import olefile
 import pytest
 
 import pyhangeul
-from pyhangeul.hwp5.cfb_check import check_compound_file
 
-from .corpus import REFERENCES
+from .independent import independent_open
 from .oracles import java_available, java_read
 
 FORMATS = ["hwp", "hwpx"]
@@ -27,25 +21,10 @@ def _build(fmt, rows=3, cols=4):
     return d
 
 
-def _independent_open(fmt, data):
-    if fmt == "hwp":
-        assert check_compound_file(data) == []
-        olefile.OleFileIO(io.BytesIO(data))
-        return
-    z = zipfile.ZipFile(io.BytesIO(data))
-    assert z.infolist()[0].filename == "mimetype"
-    src = REFERENCES / "python-hwpx" / "src"
-    if src.is_dir() and importlib.util.find_spec("lxml"):
-        sys.path.insert(0, str(src))
-        from hwpx import HwpxDocument
-
-        HwpxDocument.open(io.BytesIO(data))
-
-
 @pytest.mark.parametrize("fmt", FORMATS)
 def test_add_table_reread(fmt):
     data = _build(fmt).to_bytes()
-    _independent_open(fmt, data)
+    independent_open(fmt, data)
     d = pyhangeul.open(data)
     assert d.validate() == []
     [t] = d.tables
@@ -98,7 +77,7 @@ def test_random_tables(fmt):
         if rng.random() < 0.5:
             d.add_paragraph("사이 문단")
     data = d.to_bytes()
-    _independent_open(fmt, data)
+    independent_open(fmt, data)
     d = pyhangeul.open(data)
     assert d.validate() == []
     assert [(t.rows, t.cols, [c.text for c in t.cells]) for t in d.tables] == shapes

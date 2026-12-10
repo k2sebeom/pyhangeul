@@ -1,0 +1,179 @@
+import struct
+import zlib
+
+import pytest
+
+import pyhangeul
+from pyhangeul.errors import UnsupportedFileError
+from pyhangeul.hwp5.structs import parse_line_segs
+from pyhangeul.hwp5.tags import Tag
+from pyhangeul.image import fit_size, probe
+from pyhangeul.units import mm
+
+from .corpus import REFERENCES
+from .independent import independent_open
+from .oracles import java_available, java_read_full
+
+FORMATS = ["hwp", "hwpx"]
+
+
+def png(w: int, h: int, rgb=(255, 0, 0)) -> bytes:
+    raw = b"".join(b"\x00" + bytes(rgb) * w for _ in range(h))
+
+    def chunk(tag, data):
+        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data))
+
+    ihdr = struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", ihdr)
+        + chunk(b"IDAT", zlib.compress(raw))
+        + chunk(b"IEND", b"")
+    )
+
+
+def jpeg_header(w: int, h: int) -> bytes:
+    app0 = b"\xff\xe0" + struct.pack(">H", 16) + b"JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00"
+    sof0 = b"\xff\xc0" + struct.pack(">HBHHB", 11, 8, h, w, 1) + b"\x01\x11\x00"
+    return b"\xff\xd8" + app0 + sof0 + b"\xff\xd9"
+
+
+def bmp(w: int, h: int) -> bytes:
+    row = (w * 3 + 3) & ~3
+    pixels = bytes(row * h)
+    info = struct.pack("<IiiHHIIiiII", 40, w, -h, 1, 24, 0, len(pixels), 2835, 2835, 0, 0)
+    head = b"BM" + struct.pack("<IHHI", 14 + len(info) + len(pixels), 0, 0, 14 + len(info))
+    return head + info + pixels
+
+
+GIF = b"GIF89a" + struct.pack("<HH", 7, 3) + b"\x00\x00\x00" + b"\x3b"
+
+
+def test_probe_formats():
+    assert probe(png(40, 20)).size == (3000, 1500)  # 96 dpi
+    j = probe(jpeg_header(640, 480))
+    assert (j.ext, j.width, j.height, j.compressed) == ("jpg", 640, 480, True)
+    g = probe(GIF)
+    assert (g.ext, g.width, g.height) == ("gif", 7, 3)
+    b = probe(bmp(5, 4))
+    assert (b.ext, b.width, b.height, b.compressed) == ("bmp", 5, 4, False)
+    with pytest.raises(UnsupportedFileError):
+        probe(b"not an image")
+
+
+def test_fit_size():
+    info = probe(png(40, 20))
+    assert fit_size(info, None, None, 42520) == (3000, 1500)
+    assert fit_size(info, None, None, 1000) == (1000, 500)  # shrunk to the line
+    assert fit_size(info, 6000, None, 1000) == (6000, 3000)  # explicit width wins
+    assert fit_size(info, None, 750, 1000) == (1500, 750)
+    assert fit_size(info, 100, 200, 1000) == (100, 200)
+
+
+def _build(fmt):
+    d = pyhangeul.new(fmt)
+    d.paragraphs[0].text = "그림 앞"
+    d.add_picture(png(40, 20))
+    d.paragraphs[0].add_picture(png(2000, 100, (0, 0, 255)))  # wider than the column
+    d.add_picture(bmp(8, 8), width=mm(20))
+    d.add_paragraph("그림 뒤")
+    return d
+
+
+@pytest.mark.parametrize("fmt", FORMATS)
+def test_add_picture_reread(fmt):
+    data = _build(fmt).to_bytes()
+    independent_open(fmt, data)
+    d = pyhangeul.open(data)
+    assert d.validate() == []
+    assert d.text == "그림 앞\n\n\n그림 뒤"
+    pics = d.pictures
+    assert [(p.ext, p.data) for p in pics] == [
+        ("png", png(2000, 100, (0, 0, 255))),
+        ("png", png(40, 20)),
+        ("bmp", bmp(8, 8)),
+    ]
+    wide, small, square = pics
+    assert (small.width, small.height) == (3000, 1500)
+    assert wide.width == d.sections[0].text_width
+    assert wide.height == round(7500 * wide.width / 150000)
+    assert square.width == square.height == mm(20)
+
+
+def test_both_formats_build_the_same_pictures():
+    a, b = (pyhangeul.open(_build(f).to_bytes()) for f in FORMATS)
+    assert [(p.width, p.height, p.data) for p in a.pictures] == [
+        (p.width, p.height, p.data) for p in b.pictures
+    ]
+
+
+def test_hwp5_picture_line_is_as_tall_as_the_picture():
+    d = pyhangeul.new("hwp")
+    d.paragraphs[0].text = "글"
+    p = d.paragraphs[0]
+    pic = p.add_picture(png(40, 80))
+    [seg] = parse_line_segs(p.record.child(Tag.PARA_LINE_SEG).payload)
+    assert seg.vert_size == seg.text_height == pic.height
+    assert seg.baseline == round(pic.height * 0.85)
+
+
+def test_hwp5_stores_compressed_images_raw():
+    d = pyhangeul.open(_build("hwp").to_bytes())
+    entries = d.docinfo.bin_data()
+    assert [(e.ext, bool(e.attr & 0x20)) for e in entries] == [
+        ("png", True),
+        ("png", True),
+        ("bmp", False),  # BMP follows the document's compression
+    ]
+    png_stream = d.file.raw_stream(f"BinData/BIN{entries[0].storage_id:04X}.png")
+    assert png_stream.startswith(b"\x89PNG")
+
+
+def test_hwpx_stores_compressed_images_raw():
+    import io
+    import zipfile
+
+    z = zipfile.ZipFile(io.BytesIO(_build("hwpx").to_bytes()))
+    methods = {
+        i.filename: i.compress_type for i in z.infolist() if i.filename.startswith("BinData")
+    }
+    assert methods == {
+        "BinData/image1.png": zipfile.ZIP_STORED,
+        "BinData/image2.png": zipfile.ZIP_STORED,
+        "BinData/image3.bmp": zipfile.ZIP_DEFLATED,
+    }
+
+
+OLD_PICS = REFERENCES / "pyhwp" / "tests" / "hwp5_tests" / "fixtures" / "sample-5017.hwp"
+
+
+@pytest.mark.skipif(not OLD_PICS.exists(), reason="corpus not fetched")
+def test_bin_reference_is_a_position_not_a_storage_id():
+    # In this Hancom 5.0.1.7 file BIN_DATA storage ids (2, 3) differ from positions (1, 2).
+    d = pyhangeul.open(OLD_PICS)
+    before = [(p.bin_id, p.data) for p in d.pictures]
+    assert all(data is not None for _, data in before)
+    d.add_picture(png(4, 4))
+    d = pyhangeul.open(d.to_bytes())
+    assert d.validate() == []
+    assert [(p.bin_id, p.data) for p in d.pictures][: len(before)] == before
+    new = d.pictures[-1]
+    assert new.data == png(4, 4)
+    assert {e.storage_id for e in d.docinfo.bin_data()} == {2, 3, 4}
+
+
+@pytest.mark.skipif(not java_available(), reason="oracles not built (scripts/build-oracles.sh)")
+def test_java_oracle_sees_the_pictures(tmp_path):
+    paths = []
+    for fmt in FORMATS:
+        p = tmp_path / f"pics.{fmt}"
+        _build(fmt).save(p)
+        paths.append(p)
+    res = java_read_full(paths)
+    for p in paths:
+        ok, text, pics = res[str(p)]
+        assert ok, text
+        ours = pyhangeul.open(p).pictures
+        assert sorted((w, h, n) for _, w, h, n in pics) == sorted(
+            (x.width, x.height, len(x.data)) for x in ours
+        )

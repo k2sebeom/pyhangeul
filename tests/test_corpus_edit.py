@@ -10,10 +10,12 @@ from pyhangeul.errors import PyHangeulError
 from pyhangeul.hwp5.cfb_check import check_compound_file
 
 from .corpus import REFERENCES, hwp_files, hwpx_files, params
-from .oracles import java_available, java_read
+from .oracles import java_available, java_read_full
+from .test_picture import png
 
 pytestmark = pytest.mark.corpus
 
+PNG = png(3, 2)
 WORDS = ["가나다", "편집", "Hello", "표", "😀", "a\tb", "줄\n바꿈", "", " "]
 
 
@@ -26,6 +28,7 @@ def _edit(doc, rng: random.Random) -> list[str]:
         text = rng.choice(WORDS) + rng.choice(WORDS)
         p.text = text
         expected.append(text)
+    doc.add_picture(PNG)
     p = doc.add_paragraph(rng.choice(WORDS))
     p.add_run("굵게", bold=True, size=rng.choice([900, 1000, 1400]))
     p.add_run("색", color=rng.choice(["#FF0000", "#00AA00"]), italic=rng.random() < 0.5)
@@ -54,6 +57,7 @@ def test_random_edits_validate_and_reread(path):
     for t in expected:
         assert t.replace("\r", "") in lines
     assert again.paragraphs[-1].runs[-1].text == "색"
+    assert again.paragraphs[-2].pictures[-1].data == PNG
 
 
 @pytest.mark.skipif(not java_available(), reason="oracles not built (scripts/build-oracles.sh)")
@@ -78,14 +82,17 @@ def test_java_oracle_reads_edited_corpus(tmp_path):
         outputs.append(out)
     if not originals:
         pytest.skip("corpus not fetched")
-    res = java_read(originals + outputs)
+    res = java_read_full(originals + outputs)
     bad = []
     for src, out in zip(originals, outputs, strict=True):
-        if not res.get(str(src), (False, ""))[0]:
+        if not res.get(str(src), (False, "", []))[0]:
             continue  # the oracle cannot read the Hancom original either
-        ok, text = res.get(str(out), (False, "no answer"))
-        if not ok or "오라클표" not in text or "굵게" not in text:
-            bad.append(
-                (str(src.relative_to(REFERENCES)), text[:200] if not ok else "edit text missing")
-            )
+        ok, text, pics = res.get(str(out), (False, "no answer", []))
+        name = str(src.relative_to(REFERENCES))
+        if not ok:
+            bad.append((name, text[:200]))
+        elif "오라클표" not in text or "굵게" not in text:
+            bad.append((name, "edit text missing"))
+        elif not any(n == len(PNG) for *_, n in pics):
+            bad.append((name, f"new picture not found: {pics[-3:]}"))
     assert not bad, bad[:10]
