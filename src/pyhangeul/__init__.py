@@ -1,4 +1,7 @@
-"""pyhangeul — read and write HWP 5.0 and HWPX documents in pure Python."""
+"""pyhangeul — read and write HWP 5.0 and HWPX documents in pure Python.
+
+본 제품은 한컴의 HWP 문서 파일(.hwp) 공개 문서를 참고하여 개발하였습니다.
+"""
 
 from __future__ import annotations
 
@@ -18,6 +21,7 @@ __all__ = [
     "ValidationError",
     "detect_format",
     "extract_text",
+    "new",
     "open",
 ]
 
@@ -59,3 +63,21 @@ def open(source: Source):
     from .hwpx.package import HwpxPackage
 
     return HwpxDocument(HwpxPackage(data))
+
+
+def new(format: str | Format = Format.HWPX):
+    """A new, empty document (one empty paragraph, A4, Hancom's default styles).
+
+    ``format`` is ``"hwpx"`` (default) or ``"hwp"``; both templates come from the same
+    Hancom-saved blank document, so they start with identical defaults.
+    """
+    from importlib.resources import files
+
+    fmt = Format(format) if isinstance(format, Format) else _FORMAT_NAMES.get(str(format).lower())
+    if fmt is None:
+        raise ValueError(f"unknown format {format!r}; use 'hwp' or 'hwpx'")
+    name = "blank.hwp" if fmt is Format.HWP5 else "blank.hwpx"
+    return open((files(__package__) / "templates" / name).read_bytes())
+
+
+_FORMAT_NAMES = {"hwp": Format.HWP5, "hwp5": Format.HWP5, "hwpx": Format.HWPX}

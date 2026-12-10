@@ -1,0 +1,22 @@
+pyhangeul
+Copyright 2026 k2sebeom
+
+본 제품은 한컴의 HWP 문서 파일(.hwp) 공개 문서를 참고하여 개발하였습니다.
+(This product was developed with reference to Hancom's public HWP document
+file format specification.)
+
+-------------------------------------------------------------------------------
+Bundled files
+
+src/pyhangeul/templates/blank.hwp, src/pyhangeul/templates/blank.hwpx
+  Derived from test/빈파일/from.hwp and from.hwpx of hwp2hwpx
+  (https://github.com/neolord0/hwp2hwpx), licensed under the Apache License,
+  Version 2.0. Modified by removing document metadata (author, dates, linked
+  document path); see scripts/make_templates.py.
+
+-------------------------------------------------------------------------------
+Implementation references (Apache License 2.0 / MIT)
+
+Behaviour and field layouts were cross-checked against hwplib, hwpxlib and
+hwp2hwpx (neolord0, Apache-2.0), python-hwpx (airmang, Apache-2.0) and kordoc
+(chrisryugj, MIT). No source code from pyhwp (AGPL-3.0) is used.

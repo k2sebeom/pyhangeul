@@ -15,14 +15,22 @@ for p in doc.paragraphs:
 for t in doc.tables:
     print(t.rows, t.cols, t.cell(0, 0).text)
 
+# 새 문서
+new = pyhangeul.new("hwpx")  # 또는 "hwp"
+new.paragraphs[0].text = "첫 문단"
+new.save("새문서.hwpx")
+
 # 편집
 from pyhangeul.units import pt
+
 doc.paragraphs[0].text = "제목\t탭\n줄바꿈"
 p = doc.add_paragraph("보통 ")
 p.add_run("굵게", bold=True, size=pt(14), color="#FF0000")
 doc.tables[0].cell(0, 0).text = "첫 줄\n둘째 줄"
 doc.replace("초안", "최종")
-doc.save("결과.hwp")   # 한글이 의존하는 불변식을 검사하고, 위반하면 ValidationError로 저장하지 않는다
+doc.save(
+    "결과.hwp"
+)  # 한글이 의존하는 불변식을 검사하고, 위반하면 ValidationError로 저장하지 않는다
 ```
 
 ### 한글 호환성 검증 (1단계)
@@ -37,3 +45,8 @@ doc.save("결과.hwp")   # 한글이 의존하는 불변식을 검사하고, 위
 - 의존성: lxml (Python ≥ 3.13).
 
 개발 자료는 [docs/](docs/README.md), 기여 방법은 [CONTRIBUTING.md](CONTRIBUTING.md)에 있다.
+
+## 고지
+
+본 제품은 한컴의 HWP 문서 파일(.hwp) 공개 문서를 참고하여 개발하였습니다.
+번들 템플릿과 참고 구현의 출처는 [NOTICE](NOTICE)에 있다.
