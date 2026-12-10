@@ -167,3 +167,13 @@ def test_memo_list_follows_the_last_paragraph():
     body = d.sections[0].paragraphs
     assert section_tail_start(body[-1].record) is not None
     assert d.validate() == []
+
+
+@pytest.mark.parametrize("fmt", ["hwp", "hwpx"])
+def test_underline_accepts_bool(fmt):
+    d = pyhangeul.new(fmt)
+    r = d.paragraphs[0].add_run("밑줄", underline=True)
+    assert r.char_format.underline == Underline.BOTTOM
+    r.underline = False
+    d = pyhangeul.open(d.to_bytes())
+    assert d.paragraphs[0].runs[-1].char_format.underline == Underline.NONE

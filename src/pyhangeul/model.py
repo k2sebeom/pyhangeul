@@ -12,6 +12,13 @@ class Underline(Enum):
     CENTER = "CENTER"
     TOP = "TOP"
 
+    @classmethod
+    def coerce(cls, value) -> Underline:
+        """Underline, its value, or a bool (True: underline below the text)."""
+        if isinstance(value, bool):
+            return cls.BOTTOM if value else cls.NONE
+        return value if isinstance(value, cls) else cls(value)
+
 
 def color_from_colorref(v: int) -> str | None:
     """HWP 5 ``COLORREF`` (0x00BBGGRR) → ``"#RRGGBB"``; values with a high byte mean 'none'."""

@@ -186,7 +186,7 @@ class Header:
                 if value and key in ("superscript", "subscript"):
                     _set_flag(el, "subscript" if key == "superscript" else "supscript", False)
             elif key == "underline":
-                u = value if isinstance(value, Underline) else Underline(value)
+                u = Underline.coerce(value)
                 ul = child(el, "underline")
                 if ul is None:
                     ul = _make(el, "underline", type="NONE", shape="SOLID", color="#000000")

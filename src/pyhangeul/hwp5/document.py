@@ -142,7 +142,7 @@ class DocInfo:
             elif key == "italic":
                 cs.set_bit(CharShape.ITALIC, bool(value))
             elif key == "underline":
-                u = Underline(value) if not isinstance(value, Underline) else value
+                u = Underline.coerce(value)
                 cs.set_field(2, 3, {v: k for k, v in _UNDERLINE.items()}[u])
             elif key == "strike":
                 cs.set_field(18, 20, 1 if value else 0)
