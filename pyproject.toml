@@ -1,7 +1,7 @@
 [project]
 name = "pyhangeul"
 version = "0.1.0"
-description = "Add your description here"
+description = "Read and write HWP 5.0 and HWPX documents in pure Python"
 readme = "README.md"
 authors = [
     { name = "k2sebeom", email = "moses97@gmail.com" }
@@ -9,9 +9,32 @@ authors = [
 requires-python = ">=3.13"
 dependencies = []
 
-[project.scripts]
-pyhangeul = "pyhangeul:main"
+[project.optional-dependencies]
+lxml = ["lxml>=5"]
+
+[dependency-groups]
+dev = [
+    "pytest>=8",
+    "ruff>=0.6",
+]
 
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+norecursedirs = ["references"]
+addopts = "-ra"
+markers = [
+    "corpus: tests that iterate over the sample corpus in references/",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py313"
+extend-exclude = ["references"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF"]
+ignore = ["RUF001", "RUF002", "RUF003"]  # Korean text in strings/comments
