@@ -9,7 +9,8 @@ import pyhangeul
 from pyhangeul.errors import PyHangeulError
 from pyhangeul.hwp5.cfb_check import check_compound_file
 
-from .corpus import hwp_files, hwpx_files, params
+from .corpus import REFERENCES, hwp_files, hwpx_files, params
+from .oracles import java_available, java_read
 
 pytestmark = pytest.mark.corpus
 
@@ -53,3 +54,38 @@ def test_random_edits_validate_and_reread(path):
     for t in expected:
         assert t.replace("\r", "") in lines
     assert again.paragraphs[-1].runs[-1].text == "색"
+
+
+@pytest.mark.skipif(not java_available(), reason="oracles not built (scripts/build-oracles.sh)")
+def test_java_oracle_reads_edited_corpus(tmp_path):
+    """hwplib / hwpxlib must read every edited file whose original they could read."""
+    originals, outputs = [], []
+    for i, path in enumerate(hwp_files() + hwpx_files()[::7]):
+        try:
+            doc = pyhangeul.open(path)
+            doc.text  # noqa: B018
+            if doc.validate():
+                continue
+            _edit(doc, random.Random(path.name))
+            t = doc.add_table(2, 2)
+            t.cell(1, 1).text = "오라클표"
+            data = doc.to_bytes()
+        except PyHangeulError:
+            continue
+        out = tmp_path / f"{i}{path.suffix.lower()}"
+        out.write_bytes(data)
+        originals.append(path)
+        outputs.append(out)
+    if not originals:
+        pytest.skip("corpus not fetched")
+    res = java_read(originals + outputs)
+    bad = []
+    for src, out in zip(originals, outputs, strict=True):
+        if not res.get(str(src), (False, ""))[0]:
+            continue  # the oracle cannot read the Hancom original either
+        ok, text = res.get(str(out), (False, "no answer"))
+        if not ok or "오라클표" not in text or "굵게" not in text:
+            bad.append(
+                (str(src.relative_to(REFERENCES)), text[:200] if not ok else "edit text missing")
+            )
+    assert not bad, bad[:10]

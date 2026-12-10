@@ -147,3 +147,23 @@ def test_hwpx_validation_blocks_broken_save():
     d.sections[0].dirty = True
     with pytest.raises(ValidationError, match="charPrIDRef=999"):
         d.to_bytes()
+
+
+MEMO_HWP = REFERENCES / "hwp2hwpx" / "test" / "memo" / "from.hwp"
+
+
+@pytest.mark.skipif(not MEMO_HWP.exists(), reason="corpus not fetched")
+def test_memo_list_follows_the_last_paragraph():
+    from pyhangeul.hwp5.document import section_tail_start
+
+    d = pyhangeul.open(MEMO_HWP)
+    d.add_paragraph("뒤에 추가")
+    d.add_table(1, 1)
+    d = pyhangeul.open(d.to_bytes())
+    body = d.sections[0].paragraphs
+    assert section_tail_start(body[-1].record) is not None
+    assert all(section_tail_start(p.record) is None for p in body[:-1])
+    body[-1].delete()
+    body = d.sections[0].paragraphs
+    assert section_tail_start(body[-1].record) is not None
+    assert d.validate() == []
