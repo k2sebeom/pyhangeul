@@ -1,4 +1,4 @@
-"""High-level read model for HWP 5 documents (views over the record trees)."""
+"""High-level model for HWP 5 documents: views over the record trees, with editing."""
 
 from __future__ import annotations
 
@@ -7,7 +7,17 @@ from collections.abc import Iterator
 from functools import cached_property
 from pathlib import Path
 
-from ..model import CharFormat, Underline, color_from_colorref
+from ..model import CharFormat, Underline, color_from_colorref, colorref_from_color
+from .edit import (
+    DEFAULT_TAB_DATA,
+    Token,
+    new_paragraph_record,
+    read_tokens,
+    run_groups,
+    set_last_in_list,
+    text_tokens,
+    write_tokens,
+)
 from .file import Hwp5File
 from .records import Record
 from .structs import (
@@ -21,7 +31,7 @@ from .structs import (
     parse_char_shape_runs,
 )
 from .tags import Tag, make_ctrl_id
-from .text import PARA_BREAK, Kind, Segment, decode_para_text, plain_text
+from .text import PARA_BREAK, TAB, Segment, decode_para_text, plain_text
 
 CTRL_TABLE = make_ctrl_id("tbl ")
 # Section definitions carry the master pages (바탕쪽) as sub-lists; they are not body text
@@ -47,6 +57,97 @@ class DocInfo:
             n = self.id_mappings.get(f"face_{lang}") if self.id_mappings else 0
             self.face_names[lang] = faces[pos : pos + n]
             pos += n
+
+    dirty = False
+
+    def _insert_after(self, anchor: Record, rec: Record) -> None:
+        for root in self.roots:
+            for r in root.walk():
+                if anchor in r.children:
+                    r.children.insert(r.children.index(anchor) + 1, rec)
+                    return
+        if anchor in self.roots:
+            self.roots.insert(self.roots.index(anchor) + 1, rec)
+            return
+        raise ValueError("anchor record not found in DocInfo")
+
+    def _bump(self, name: str, delta: int = 1) -> None:
+        self.id_mappings.set(name, self.id_mappings.get(name) + delta)
+        self._id_rec.payload = self.id_mappings.to_bytes()
+
+    def face_id(self, lang: str, name: str) -> int:
+        """Index of face ``name`` in ``lang``'s list, adding a FACE_NAME if needed."""
+        faces = self.face_names[lang]
+        for i, f in enumerate(faces):
+            if f.name == name:
+                return i
+        # Insert after the last face of this language (or of an earlier one).
+        idx = LANGS.index(lang)
+        flat = [r for root in self.roots for r in root.walk() if r.tag == Tag.FACE_NAME]
+        before = sum(len(self.face_names[x]) for x in LANGS[: idx + 1])
+        bins = [r for root in self.roots for r in root.walk() if r.tag == Tag.BIN_DATA]
+        anchor = flat[before - 1] if before else (bins[-1] if bins else None)
+        face = FaceName(0, name)
+        rec = Record(Tag.FACE_NAME, self._id_rec.level + 1, face.to_bytes())
+        if anchor is None:
+            self._id_rec.children.insert(0, rec)
+        else:
+            self._insert_after(anchor, rec)
+        faces.append(face)
+        self._bump(f"face_{lang}")
+        self.dirty = True
+        return len(faces) - 1
+
+    def intern_char_shape(self, cs: CharShape) -> int:
+        """Id of an identical CHAR_SHAPE, appending a new one when none exists."""
+        data = cs.to_bytes()
+        for i, r in enumerate(self.char_shape_records):
+            if r.payload == data:
+                return i
+        last = self.char_shape_records[-1]
+        rec = Record(Tag.CHAR_SHAPE, last.level, data)
+        self._insert_after(last, rec)
+        self.char_shape_records.append(rec)
+        self.char_shapes.append(CharShape.parse(data))
+        self._bump("char_shape")
+        self.dirty = True
+        return len(self.char_shape_records) - 1
+
+    def derive_char_shape(self, base_id: int, **changes) -> int:
+        """Copy CHAR_SHAPE ``base_id``, apply CharFormat-style changes, intern it."""
+        base = (
+            self.char_shapes[base_id]
+            if 0 <= base_id < len(self.char_shapes)
+            else (self.char_shapes[0])
+        )
+        cs = base.copy()
+        for key, value in changes.items():
+            if key == "font":
+                cs.face_ids = [self.face_id(lang, value) for lang in LANGS]
+            elif key == "size":
+                cs.base_size = int(value)
+            elif key == "bold":
+                cs.set_bit(CharShape.BOLD, bool(value))
+            elif key == "italic":
+                cs.set_bit(CharShape.ITALIC, bool(value))
+            elif key == "underline":
+                u = Underline(value) if not isinstance(value, Underline) else value
+                cs.set_field(2, 3, {v: k for k, v in _UNDERLINE.items()}[u])
+            elif key == "strike":
+                cs.set_field(18, 20, 1 if value else 0)
+            elif key == "superscript":
+                cs.set_bit(CharShape.SUPERSCRIPT, bool(value))
+                if value:
+                    cs.set_bit(CharShape.SUBSCRIPT, False)
+            elif key == "subscript":
+                cs.set_bit(CharShape.SUBSCRIPT, bool(value))
+                if value:
+                    cs.set_bit(CharShape.SUPERSCRIPT, False)
+            elif key == "color":
+                cs.text_color = colorref_from_color(value)
+            else:
+                raise TypeError(f"unknown character format field {key!r}")
+        return self.intern_char_shape(cs)
 
     def face(self, lang: str, idx: int) -> str | None:
         names = self.face_names.get(lang, [])
@@ -108,41 +209,211 @@ class Hwp5Document:
     def text(self) -> str:
         return "\n".join(p.text for p in self.iter_paragraphs())
 
-    def to_bytes(self) -> bytes:
+    # -- editing --------------------------------------------------------------
+
+    def add_paragraph(self, text: str = "", **fmt) -> Hwp5Paragraph:
+        """Append a paragraph to the end of the last section."""
+        return self.sections[-1].add_paragraph(text, **fmt)
+
+    def replace(self, old: str, new: str) -> int:
+        """Replace ``old`` with ``new`` everywhere (within runs); returns the count."""
+        if not old:
+            raise ValueError("old must not be empty")
+        return sum(p.replace(old, new) for p in list(self.iter_paragraphs()))
+
+    # -- saving ---------------------------------------------------------------
+
+    def validate(self) -> list[str]:
+        from .validate import check_document
+
+        return check_document(self)
+
+    def to_bytes(self, *, validate: bool = True) -> bytes:
+        if "sections" in self.__dict__:
+            for s in self.sections:
+                if s.dirty:
+                    self.file.set_records(s.stream, s.roots)
+                    s.dirty = False
+        if "docinfo" in self.__dict__ and self.docinfo.dirty:
+            self.file.set_records("DocInfo", self.docinfo.roots)
+            self.docinfo.dirty = False
+        if validate:
+            problems = self.validate()
+            if problems:
+                from ..errors import ValidationError
+
+                raise ValidationError(problems)
         return self.file.to_bytes()
 
-    def save(self, path: str | Path) -> None:
-        Path(path).write_bytes(self.to_bytes())
+    def save(self, path: str | Path, *, validate: bool = True) -> None:
+        Path(path).write_bytes(self.to_bytes(validate=validate))
+
+
+class _ParaList:
+    """A paragraph list inside ``records``: a section body, or a cell after its LIST_HEADER."""
+
+    def __init__(self, records: list[Record], header: Record | None = None):
+        self.records = records
+        self.header = header
+
+    def paras(self) -> list[Record]:
+        if self.header is None:
+            return [r for r in self.records if r.tag == Tag.PARA_HEADER]
+        out = []
+        i = _index(self.records, self.header) + 1
+        while i < len(self.records) and self.records[i].tag == Tag.PARA_HEADER:
+            out.append(self.records[i])
+            i += 1
+        return out
+
+    def insert_after(self, anchor: Record, rec: Record) -> None:
+        self.records.insert(_index(self.records, anchor) + 1, rec)
+        self._fix()
+
+    def remove(self, rec: Record) -> None:
+        if len(self.paras()) <= 1:
+            raise ValueError("a paragraph list must keep at least one paragraph")
+        self.records.pop(_index(self.records, rec))
+        self._fix()
+
+    def _fix(self) -> None:
+        paras = self.paras()
+        set_last_in_list(paras)
+        if self.header is not None:
+            h = CellListHeader.parse(self.header.payload)
+            h.para_count = len(paras)
+            self.header.payload = h.to_bytes()
+
+
+def _index(records: list[Record], rec: Record) -> int:
+    for i, r in enumerate(records):
+        if r is rec:
+            return i
+    raise ValueError("record is not in this list")
 
 
 class Hwp5Section:
     def __init__(self, doc: Hwp5Document, index: int, stream: str, roots: list[Record]):
         self.doc, self.index, self.stream, self.roots = doc, index, stream, roots
+        self.dirty = False
+        self._list = _ParaList(roots)
 
     @property
     def paragraphs(self) -> list[Hwp5Paragraph]:
-        return [Hwp5Paragraph(self.doc, r) for r in self.roots if r.tag == Tag.PARA_HEADER]
+        return [Hwp5Paragraph(self.doc, r, self, self._list) for r in self._list.paras()]
+
+    def add_paragraph(self, text: str = "", **fmt) -> Hwp5Paragraph:
+        return self.paragraphs[-1].insert_paragraph_after(text, **fmt)
+
+
+_TEXTLIKE = frozenset({9, 10, 24, 30, 31})
 
 
 class Hwp5Run:
-    def __init__(self, para: Hwp5Paragraph, start: int, end: int, char_shape_id: int, text: str):
+    """A run of characters sharing one CharShape. Re-fetch ``paragraph.runs`` after edits
+    that change run boundaries."""
+
+    def __init__(self, para: Hwp5Paragraph, index: int):
         self.paragraph = para
-        self.start, self.end = start, end  # WCHAR range [start, end)
-        self.char_shape_id = char_shape_id
-        self.text = text
+        self.index = index
+
+    def _range(self, tokens: list[Token]) -> tuple[int, int]:
+        groups = _visible_groups(tokens)
+        if self.index >= len(groups):
+            raise IndexError("run no longer exists (re-fetch paragraph.runs)")
+        return groups[self.index]
+
+    @property
+    def char_shape_id(self) -> int:
+        tokens = self.paragraph._tokens()
+        return tokens[self._range(tokens)[0]].cs
+
+    @property
+    def text(self) -> str:
+        tokens = self.paragraph._tokens()
+        a, b = self._range(tokens)
+        return "".join(t.visible_text for t in tokens[a:b])
+
+    @text.setter
+    def text(self, value: str) -> None:
+        tokens = self.paragraph._tokens()
+        a, b = self._range(tokens)
+        cs = tokens[a].cs
+        kept = [t for t in tokens[a:b] if not t.is_text and t.code not in _TEXTLIKE]
+        tokens[a:b] = kept + text_tokens(value, cs, self.paragraph._tab_data(tokens))
+        self.paragraph._commit(tokens)
 
     @property
     def char_format(self) -> CharFormat:
         return self.paragraph.doc.docinfo.char_format(self.char_shape_id)
 
+    def set_format(self, **changes) -> None:
+        """Change formatting, e.g. ``run.set_format(bold=True, size=pt(12))``."""
+        tokens = self.paragraph._tokens()
+        a, b = self._range(tokens)
+        cs = self.paragraph.doc.docinfo.derive_char_shape(tokens[a].cs, **changes)
+        for t in tokens[a:b]:
+            t.cs = cs
+        self.paragraph._commit(tokens)
+
     def __repr__(self) -> str:
         return f"<Run {self.text!r} cs={self.char_shape_id}>"
 
 
+def _visible_groups(tokens: list[Token]) -> list[tuple[int, int]]:
+    """Run groups, excluding a trailing group that holds only the paragraph break."""
+    groups = run_groups(tokens)
+    if len(groups) > 1:
+        a, b = groups[-1]
+        if all(t.code == PARA_BREAK for t in tokens[a:b]):
+            groups.pop()
+    return groups
+
+
+def _add_run_props(cls):
+    for name in (
+        "bold",
+        "italic",
+        "underline",
+        "strike",
+        "superscript",
+        "subscript",
+        "size",
+        "color",
+        "font",
+    ):
+
+        def getter(self, _n=name):
+            return getattr(self.char_format, _n)
+
+        def setter(self, value, _n=name):
+            self.set_format(**{_n: value})
+
+        setattr(cls, name, property(getter, setter))
+    return cls
+
+
+_add_run_props(Hwp5Run)
+
+
 class Hwp5Paragraph:
-    def __init__(self, doc: Hwp5Document, record: Record):
+    def __init__(
+        self,
+        doc: Hwp5Document,
+        record: Record,
+        section: Hwp5Section | None = None,
+        container: _ParaList | None = None,
+    ):
         self.doc = doc
         self.record = record
+        self.section = section
+        self.container = container
+
+    def __eq__(self, other) -> bool:
+        return isinstance(other, Hwp5Paragraph) and other.record is self.record
+
+    def __hash__(self) -> int:
+        return id(self.record)
 
     @property
     def header(self) -> ParaHeader:
@@ -157,6 +428,15 @@ class Hwp5Paragraph:
     def text(self) -> str:
         return plain_text(self.segments)
 
+    @text.setter
+    def text(self, value: str) -> None:
+        """Replace the text. Objects anchored in the paragraph (tables, pictures, section
+        definitions, fields …) are kept, in order, before the new text."""
+        tokens = self._tokens()
+        text_cs = next((t.cs for t in tokens if t.is_text), tokens[0].cs if tokens else 0)
+        kept = [t for t in tokens if not t.is_text and t.code not in _TEXTLIKE | {PARA_BREAK}]
+        self._commit(kept + text_tokens(value, text_cs, self._tab_data(tokens)))
+
     @property
     def char_shape_runs(self) -> list[tuple[int, int]]:
         r = self.record.child(Tag.PARA_CHAR_SHAPE)
@@ -164,17 +444,21 @@ class Hwp5Paragraph:
 
     @property
     def runs(self) -> list[Hwp5Run]:
-        segs = self.segments
-        total = sum(s.width for s in segs) if segs else self.header.nchars
-        bounds = self.char_shape_runs or [(0, 0)]
-        runs = []
-        for i, (start, cs) in enumerate(bounds):
-            end = bounds[i + 1][0] if i + 1 < len(bounds) else max(total, start)
-            runs.append(Hwp5Run(self, start, end, cs, _text_in(segs, start, end)))
-        # A trailing run holding only the paragraph break is not user-visible.
-        if len(runs) > 1 and not runs[-1].text and _only_break(segs, runs[-1].start):
-            runs.pop()
-        return runs
+        return [Hwp5Run(self, i) for i in range(len(_visible_groups(self._tokens())))]
+
+    def add_run(self, text: str, **fmt) -> Hwp5Run:
+        tokens = self._tokens()
+        end = tokens.pop() if tokens and tokens[-1].code == PARA_BREAK else None
+        # New runs start from the paragraph's base shape (the one on its paragraph break),
+        # not from whatever the previous run happened to use.
+        base = end.cs if end else next((t.cs for t in tokens if t.is_text), 0)
+        cs = self.doc.docinfo.derive_char_shape(base, **fmt) if fmt else base
+        tokens += text_tokens(text, cs, self._tab_data(tokens))
+        if end is not None:
+            tokens.append(end)
+        self._commit(tokens)
+        runs = self.runs
+        return runs[-1]
 
     @property
     def controls(self) -> list[Record]:
@@ -182,61 +466,101 @@ class Hwp5Paragraph:
 
     @property
     def tables(self) -> list[Hwp5Table]:
-        return [Hwp5Table(self.doc, c) for c in self.controls if _ctrl_id(c) == CTRL_TABLE]
+        return [
+            Hwp5Table(self.doc, c, self.section) for c in self.controls if _ctrl_id(c) == CTRL_TABLE
+        ]
 
     def iter_nested(self) -> Iterator[Hwp5Paragraph]:
         """Paragraphs inside this paragraph's controls (cells, text boxes, notes …)."""
         for c in self.controls:
             if _ctrl_id(c) != CTRL_SECTION:
-                yield from _nested_paragraphs(self.doc, c.children)
+                yield from _nested_paragraphs(self.doc, c.children, self.section)
+
+    def replace(self, old: str, new: str) -> int:
+        tokens = self._tokens()
+        count = 0
+        for t in tokens:
+            if t.is_text and old in t.text:
+                count += t.text.count(old)
+                t.text = t.text.replace(old, new)
+        if count:
+            # Newlines/tabs in ``new`` must become control characters.
+            fixed: list[Token] = []
+            for t in tokens:
+                fixed += text_tokens(t.text, t.cs, self._tab_data(tokens)) if t.is_text else [t]
+            self._commit(fixed)
+        return count
+
+    # -- structure ------------------------------------------------------------
+
+    def insert_paragraph_after(self, text: str = "", **fmt) -> Hwp5Paragraph:
+        if self.container is None:
+            raise ValueError("this paragraph is not in an editable list")
+        rec = new_paragraph_record(self.record, self.record.level)
+        self.container.insert_after(self.record, rec)
+        p = Hwp5Paragraph(self.doc, rec, self.section, self.container)
+        if text or fmt:
+            p.text = ""
+            p.add_run(text, **fmt)
+        self._mark_dirty()
+        return p
+
+    def delete(self) -> None:
+        if self.container is None:
+            raise ValueError("this paragraph is not in an editable list")
+        if any(_ctrl_id(c) == CTRL_SECTION for c in self.controls):
+            raise ValueError("cannot delete the paragraph holding the section definition")
+        self.container.remove(self.record)
+        self._mark_dirty()
+
+    # -- internals ------------------------------------------------------------
+
+    def _tokens(self) -> list[Token]:
+        return read_tokens(self.record)
+
+    def _tab_data(self, tokens: list[Token]) -> bytes:
+        return next((t.seg.data for t in tokens if t.code == TAB and t.seg), DEFAULT_TAB_DATA)
+
+    def _commit(self, tokens: list[Token]) -> None:
+        first = next((t.cs for t in tokens if t.is_text), tokens[0].cs if tokens else 0)
+        size = self.doc.docinfo.char_format(first).size
+        write_tokens(self.record, tokens, base_size=size)
+        self._mark_dirty()
+
+    def _mark_dirty(self) -> None:
+        if self.section is not None:
+            self.section.dirty = True
 
     def __repr__(self) -> str:
         return f"<Paragraph {self.text[:30]!r}>"
 
 
-def _nested_paragraphs(doc: Hwp5Document, records: list[Record]) -> Iterator[Hwp5Paragraph]:
+def _nested_paragraphs(
+    doc: Hwp5Document, records: list[Record], section: Hwp5Section | None
+) -> Iterator[Hwp5Paragraph]:
     for r in records:
         if r.tag == Tag.PARA_HEADER:
-            p = Hwp5Paragraph(doc, r)
+            p = Hwp5Paragraph(doc, r, section)
             yield p
             yield from p.iter_nested()
         elif r.children:
-            yield from _nested_paragraphs(doc, r.children)
+            yield from _nested_paragraphs(doc, r.children, section)
 
 
 def _ctrl_id(r: Record) -> int:
     return struct.unpack_from("<I", r.payload)[0] if len(r.payload) >= 4 else 0
 
 
-_CHAR_TEXT = {9: "\t", 10: "\n", 24: "-", 30: " ", 31: " "}
-
-
-def _text_in(segs: list[Segment], start: int, end: int) -> str:
-    out = []
-    for s in segs:
-        s_end = s.pos + s.width
-        if s_end <= start or s.pos >= end:
-            continue
-        if s.kind is Kind.TEXT:
-            units = s.text.encode("utf-16-le", "surrogatepass")
-            a, b = max(start, s.pos) - s.pos, min(end, s_end) - s.pos
-            out.append(units[a * 2 : b * 2].decode("utf-16-le", "replace"))
-        elif s.code in _CHAR_TEXT:
-            out.append(_CHAR_TEXT[s.code])
-    return "".join(out)
-
-
-def _only_break(segs: list[Segment], start: int) -> bool:
-    rest = [s for s in segs if s.pos + s.width > start]
-    return all(s.kind is Kind.CHAR and s.code == PARA_BREAK for s in rest)
-
-
 class Hwp5Cell:
-    def __init__(self, doc: Hwp5Document, list_header: Record, paras: list[Record]):
-        self.doc = doc
+    def __init__(self, table: Hwp5Table, list_header: Record):
+        self.table = table
+        self.doc = table.doc
         self.list_header = list_header
-        self._paras = paras
-        self.props = CellListHeader.parse(list_header.payload)
+        self._list = _ParaList(table.ctrl.children, list_header)
+
+    @property
+    def props(self) -> CellListHeader:
+        return CellListHeader.parse(self.list_header.payload)
 
     @property
     def row(self) -> int:
@@ -256,17 +580,34 @@ class Hwp5Cell:
 
     @property
     def paragraphs(self) -> list[Hwp5Paragraph]:
-        return [Hwp5Paragraph(self.doc, r) for r in self._paras]
+        return [
+            Hwp5Paragraph(self.doc, r, self.table.section, self._list) for r in self._list.paras()
+        ]
 
     @property
     def text(self) -> str:
         return "\n".join(p.text for p in self.paragraphs)
 
+    @text.setter
+    def text(self, value: str) -> None:
+        """Set the cell text; each line becomes a paragraph."""
+        lines = value.replace("\r\n", "\n").split("\n")
+        paras = self.paragraphs
+        first = paras[0]
+        for p in paras[1:]:
+            p.delete()
+        first.text = lines[0]
+        last = first
+        for line in lines[1:]:
+            last = last.insert_paragraph_after()
+            last.text = line
+
 
 class Hwp5Table:
-    def __init__(self, doc: Hwp5Document, ctrl: Record):
+    def __init__(self, doc: Hwp5Document, ctrl: Record, section: Hwp5Section | None = None):
         self.doc = doc
         self.ctrl = ctrl
+        self.section = section
         t = ctrl.child(Tag.TABLE)
         self.props = TableRecord.parse(t.payload) if t else TableRecord()
 
@@ -278,21 +619,15 @@ class Hwp5Table:
     def cols(self) -> int:
         return self.props.cols
 
-    @cached_property
+    @property
     def cells(self) -> list[Hwp5Cell]:
-        cells, cur, paras = [], None, []
+        cells = []
         seen_table = False  # a caption's LIST_HEADER precedes the TABLE record
         for r in self.ctrl.children:
             if r.tag == Tag.TABLE:
                 seen_table = True
             elif r.tag == Tag.LIST_HEADER and seen_table:
-                if cur is not None:
-                    cells.append(Hwp5Cell(self.doc, cur, paras))
-                cur, paras = r, []
-            elif r.tag == Tag.PARA_HEADER and cur is not None:
-                paras.append(r)
-        if cur is not None:
-            cells.append(Hwp5Cell(self.doc, cur, paras))
+                cells.append(Hwp5Cell(self, r))
         return cells
 
     def cell(self, row: int, col: int) -> Hwp5Cell:

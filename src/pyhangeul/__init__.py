@@ -6,7 +6,7 @@ from os import PathLike
 from pathlib import Path
 
 from ._detect import Format, detect
-from .errors import InvalidFileError, PyHangeulError, UnsupportedFileError
+from .errors import InvalidFileError, PyHangeulError, UnsupportedFileError, ValidationError
 
 __version__ = "0.1.0"
 
@@ -15,6 +15,7 @@ __all__ = [
     "InvalidFileError",
     "PyHangeulError",
     "UnsupportedFileError",
+    "ValidationError",
     "detect_format",
     "extract_text",
     "open",
