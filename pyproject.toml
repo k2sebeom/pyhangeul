@@ -7,10 +7,9 @@ authors = [
     { name = "k2sebeom", email = "moses97@gmail.com" }
 ]
 requires-python = ">=3.13"
-dependencies = []
-
-[project.optional-dependencies]
-lxml = ["lxml>=5"]
+dependencies = [
+    "lxml>=5",
+]
 
 [dependency-groups]
 dev = [

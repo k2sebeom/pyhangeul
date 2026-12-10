@@ -1,23 +1,52 @@
-"""XML backend.
+"""XML backend (lxml).
 
-Benchmarked on the HWPX corpus (1,873 parts, 98 MB): for reading, stdlib
-``xml.etree`` (parse 2.8s + walk 0.2s) is on par with lxml (1.9s + 0.8s), so the
-reader uses the standard library and has no third-party dependency. All XML
-access goes through this module so the backend can be swapped in one place.
+Benchmarked on the HWPX corpus (1,873 parts, 98 MB):
+
+=============  =========  ======
+step           xml.etree  lxml
+=============  =========  ======
+parse          2.8 s      1.9 s
+walk           0.2 s      0.8 s
+serialize      6.3 s      0.8 s
+=============  =========  ======
+
+lxml wins for the read-modify-write cycle and, unlike ``xml.etree``, keeps the
+original namespace prefixes and declarations (Hancom declares every namespace
+on every part root). All XML access goes through this module.
 """
 
 from __future__ import annotations
 
-import xml.etree.ElementTree as ET
+from lxml import etree
 
-Element = ET.Element
-ParseError = ET.ParseError
+Element = etree._Element
+ParseError = etree.XMLSyntaxError
+
+# No DTDs, no entity expansion, no network: HWPX input is untrusted.
+_PARSER = etree.XMLParser(
+    resolve_entities=False, no_network=True, huge_tree=True, remove_blank_text=False
+)
+
+# Hancom writes exactly this declaration (note the space before '?>').
+DECLARATION = b'<?xml version="1.0" encoding="UTF-8" standalone="yes" ?>'
 
 
-def fromstring(data: bytes) -> ET.Element:
-    return ET.fromstring(data)
+def fromstring(data: bytes) -> Element:
+    return etree.fromstring(data, _PARSER)
 
 
-def localname(tag: str) -> str:
-    """'{ns}name' -> 'name'."""
-    return tag.rpartition("}")[2]
+def tostring(root: Element) -> bytes:
+    return DECLARATION + etree.tostring(root, encoding="UTF-8")
+
+
+def localname(tag) -> str:
+    """'{ns}name' -> 'name'; comments / processing instructions -> ''."""
+    return tag.rpartition("}")[2] if isinstance(tag, str) else ""
+
+
+def children(el: Element, name: str) -> list[Element]:
+    return [c for c in el if localname(c.tag) == name]
+
+
+def child(el: Element, name: str) -> Element | None:
+    return next((c for c in el if localname(c.tag) == name), None)

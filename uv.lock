@@ -152,9 +152,7 @@ wheels = [
 name = "pyhangeul"
 version = "0.1.0"
 source = { editable = "." }
-
-[package.optional-dependencies]
-lxml = [
+dependencies = [
     { name = "lxml" },
 ]
 
@@ -167,8 +165,7 @@ dev = [
 ]
 
 [package.metadata]
-requires-dist = [{ name = "lxml", marker = "extra == 'lxml'", specifier = ">=5" }]
-provides-extras = ["lxml"]
+requires-dist = [{ name = "lxml", specifier = ">=5" }]
 
 [package.metadata.requires-dev]
 dev = [
