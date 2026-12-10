@@ -11,6 +11,7 @@ import itertools
 import struct
 from typing import TYPE_CHECKING
 
+from .document import section_tail_start
 from .records import Record
 from .structs import (
     LANGS,
@@ -55,6 +56,9 @@ def check_document(doc: Hwp5Document) -> list[str]:
     for s in doc.sections:
         ctx = f"{s.stream}"
         _check_list(s.roots, None, ctx, limits, problems)
+        body = [r for r in s.roots if r.tag == Tag.PARA_HEADER]
+        if any(section_tail_start(p) is not None for p in body[:-1]):
+            problems.append(f"{ctx}: memo list is not under the section's last paragraph")
     return problems
 
 
@@ -106,6 +110,8 @@ def _check_list(records, header, ctx, limits, problems) -> None:
             problems.append(f"{ctx}: paragraph {i}: lastInList flag is wrong")
         _check_paragraph(p, h, f"{ctx}/p{i}", limits, problems)
         for c in p.children_of(Tag.CTRL_HEADER):
+            if c.child(Tag.TABLE) is not None:
+                _check_table(c, f"{ctx}/p{i}", problems)
             for j, (lh, sub) in enumerate(_lists(c.children)):
                 if len(lh.payload) >= 4:
                     declared = struct.unpack_from("<h", lh.payload)[0]
@@ -114,6 +120,37 @@ def _check_list(records, header, ctx, limits, problems) -> None:
                             f"{ctx}/p{i}: list {j} declares {declared} paragraphs, has {len(sub)}"
                         )
                 _check_list(sub, lh, f"{ctx}/p{i}/list{j}", limits, problems)
+
+
+def _check_table(ctrl: Record, ctx: str, problems: list[str]) -> None:
+    t = ctrl.child(Tag.TABLE)
+    if len(t.payload) < 18:
+        problems.append(f"{ctx}: TABLE record too short")
+        return
+    rows, cols = struct.unpack_from("<HH", t.payload, 4)
+    per_row = (
+        list(struct.unpack_from(f"<{rows}H", t.payload, 18))
+        if len(t.payload) >= 18 + 2 * rows
+        else []
+    )
+    after = False
+    cells = []
+    for r in ctrl.children:
+        if r.tag == Tag.TABLE:
+            after = True
+        elif r.tag == Tag.LIST_HEADER and after:
+            cells.append(CellListHeader.parse(r.payload))
+    if per_row and sum(per_row) != len(cells):
+        problems.append(f"{ctx}: TABLE declares {sum(per_row)} cells, has {len(cells)}")
+    for c in cells:
+        if not (
+            c.row < rows
+            and c.col < cols
+            and c.row + c.row_span <= rows
+            and c.col + c.col_span <= cols
+        ):
+            problems.append(f"{ctx}: cell ({c.row},{c.col}) outside the {rows}x{cols} table")
+            break
 
 
 def _is_cell_like(ctrl: Record, lh: Record) -> bool:

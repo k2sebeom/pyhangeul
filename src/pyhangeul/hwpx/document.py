@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import random
 from collections.abc import Iterator
 from functools import cached_property
 from pathlib import Path
@@ -13,6 +14,7 @@ from .. import _xml
 from .._xml import Element, child, children, localname
 from ..errors import UnsupportedFileError
 from ..model import CharFormat, Underline, parse_color
+from . import table as hwpx_table
 from .extract import _t_text
 from .package import HwpxPackage
 
@@ -71,6 +73,23 @@ class Header:
             if el.get("id") == idref:
                 return el
         return None
+
+    def intern_border_fill(self, template: str) -> str:
+        """id (1-based) of an identical borderFill, appending one when none exists."""
+        fills = next((e for e in self.root.iter() if localname(e.tag) == "borderFills"), None)
+        if fills is None:
+            raise UnsupportedFileError("header has no borderFills list")
+        items = children(fills, "borderFill")
+        new = _xml.fromstring(template.format(hh=_ns(fills)).encode())
+        key = _canon(new)
+        for b in items:
+            if _canon(b) == key:
+                return b.get("id")
+        new.set("id", str(len(items) + 1))
+        (items[-1].addnext(new) if items else fills.append(new))
+        fills.set("itemCnt", str(len(items) + 1))
+        self.dirty = True
+        return new.get("id")
 
     def style_char_pr(self, style_id: str | None) -> str | None:
         for el in self.root.iter():
@@ -249,6 +268,10 @@ class HwpxDocument:
     def add_paragraph(self, text: str = "", **fmt) -> HwpxParagraph:
         return self.sections[-1].add_paragraph(text, **fmt)
 
+    def add_table(self, rows: int, cols: int, **kw) -> HwpxTable:
+        """Append a table (rows × cols, as wide as the column) at the end of the document."""
+        return self.sections[-1].add_table(rows, cols, **kw)
+
     def replace(self, old: str, new: str) -> int:
         if not old:
             raise ValueError("old must not be empty")
@@ -297,6 +320,24 @@ class HwpxSection:
 
     def add_paragraph(self, text: str = "", **fmt) -> HwpxParagraph:
         return self.paragraphs[-1].insert_paragraph_after(text, **fmt)
+
+    def add_table(self, rows: int, cols: int, **kw) -> HwpxTable:
+        return self.paragraphs[-1].insert_table_after(rows, cols, **kw)
+
+    @property
+    def text_width(self) -> int:
+        """Body width of the section's page (paper width minus left/right margins)."""
+        for el in self.root.iter():
+            if localname(el.tag) == "pagePr":
+                m = child(el, "margin")
+                w = int(el.get("width", "59528"))
+                if el.get("landscape") == "NARROWLY":
+                    w = int(el.get("height", "84188"))
+                if m is not None:
+                    w -= int(m.get("left", "0")) + int(m.get("right", "0"))
+                    w -= int(m.get("gutter", "0"))
+                return w
+        return 42520
 
 
 def _make_t(run: Element, text: str) -> Element:
@@ -502,6 +543,49 @@ class HwpxParagraph:
             run.append(_make_t(run, text))
         p._touched()
         return p
+
+    def insert_table_after(
+        self,
+        rows: int,
+        cols: int,
+        *,
+        width: int | None = None,
+        row_height: int | None = None,
+    ) -> HwpxTable:
+        """Insert a new paragraph holding a rows × cols table after this one (see HWP 5)."""
+        if rows < 1 or cols < 1:
+            raise ValueError("a table needs at least one row and one column")
+        header = self.doc.header
+        bf = header.intern_border_fill(hwpx_table.SOLID_BORDER_FILL)
+        anchor = self.insert_paragraph_after()
+        run = children(anchor.element, "run")[0]
+        sec = self.doc._section_of(self.element)
+        width = width or (sec.text_width if sec else 42520) - 2 * hwpx_table.OUT_MARGIN
+        if width < cols:
+            raise ValueError(f"a {width}-unit wide table cannot hold {cols} columns")
+        rh = row_height or 1000 + 141 + 141
+        widths = [width // cols] * cols
+        widths[-1] += width - sum(widths)
+        el = hwpx_table.build_table(
+            _ns(anchor.element),
+            rows=rows,
+            cols=cols,
+            widths=widths,
+            row_height=rh,
+            border_fill=bf,
+            para_pr=anchor.element.get("paraPrIDRef", "0"),
+            style=anchor.element.get("styleIDRef", "0"),
+            char_pr=run.get("charPrIDRef", "0"),
+            inst=random.randint(0x10000000, 0x7FFFFFFF),
+        )
+        for t in children(run, "t"):
+            run.remove(t)
+        run.append(el)
+        run.append(_make(run, "t"))  # Hancom writes <hp:tbl>…</hp:tbl><hp:t/>
+        if children(anchor.element.getparent(), "p")[-1] is anchor.element:
+            anchor.insert_paragraph_after()
+        anchor._touched()
+        return HwpxTable(self.doc, el)
 
     def delete(self) -> None:
         parent = self.element.getparent()

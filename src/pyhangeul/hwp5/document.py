@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import struct
 from collections.abc import Iterator
+from dataclasses import replace
 from functools import cached_property
 from pathlib import Path
 
 from ..model import CharFormat, Underline, color_from_colorref, colorref_from_color
+from . import table as tbl
 from .edit import (
     DEFAULT_TAB_DATA,
     Token,
@@ -27,13 +29,14 @@ from .structs import (
     CharShape,
     FaceName,
     IdMappings,
+    LineSeg,
     ParaHeader,
     Style,
     TableRecord,
     parse_char_shape_runs,
 )
 from .tags import Tag, make_ctrl_id
-from .text import PARA_BREAK, TAB, Segment, decode_para_text, plain_text
+from .text import PARA_BREAK, TAB, Kind, Segment, decode_para_text, plain_text
 
 CTRL_TABLE = make_ctrl_id("tbl ")
 # Section definitions carry the master pages (바탕쪽) as sub-lists; they are not body text
@@ -152,6 +155,18 @@ class DocInfo:
                 raise TypeError(f"unknown character format field {key!r}")
         return self.intern_char_shape(cs)
 
+    def intern_border_fill(self, payload: bytes) -> int:
+        """1-based id of an identical BORDER_FILL, appending one when none exists."""
+        flat = [r for root in self.roots for r in root.walk() if r.tag == Tag.BORDER_FILL]
+        for i, r in enumerate(flat):
+            if r.payload == payload:
+                return i + 1
+        rec = Record(Tag.BORDER_FILL, flat[-1].level, payload)
+        self._insert_after(flat[-1], rec)
+        self._bump("border_fill")
+        self.dirty = True
+        return len(flat) + 1
+
     def style_char_shape(self, style_id: int) -> int:
         """The CharShape a style assigns (what new text in that style uses)."""
         if 0 <= style_id < len(self.styles):
@@ -226,6 +241,10 @@ class Hwp5Document:
         """Append a paragraph to the end of the last section."""
         return self.sections[-1].add_paragraph(text, **fmt)
 
+    def add_table(self, rows: int, cols: int, **kw) -> Hwp5Table:
+        """Append a table (rows × cols, as wide as the column) at the end of the document."""
+        return self.sections[-1].add_table(rows, cols, **kw)
+
     def replace(self, old: str, new: str) -> int:
         """Replace ``old`` with ``new`` everywhere (within runs); returns the count."""
         if not old:
@@ -284,16 +303,49 @@ class _ParaList:
     def remove(self, rec: Record) -> None:
         if len(self.paras()) <= 1:
             raise ValueError("a paragraph list must keep at least one paragraph")
+        if self.header is None:
+            paras = self.paras()
+            keep = paras[-2] if rec is paras[-1] else paras[-1]
+            i = section_tail_start(rec)
+            if i is not None:
+                keep.children.extend(rec.children[i:])
+                del rec.children[i:]
         self.records.pop(_index(self.records, rec))
         self._fix()
 
     def _fix(self) -> None:
         paras = self.paras()
         set_last_in_list(paras)
+        if self.header is None:
+            _move_section_tail(paras)
         if self.header is not None:
             h = CellListHeader.parse(self.header.payload)
             h.para_count = len(paras)
             self.header.payload = h.to_bytes()
+
+
+def section_tail_start(para: Record) -> int | None:
+    """Index of the memo list hanging under a section's last paragraph (MEMO_LIST or, in old
+    files, a bare LIST_HEADER directly under the paragraph), or None."""
+    for i, c in enumerate(para.children):
+        if c.tag in (Tag.MEMO_LIST, Tag.LIST_HEADER):
+            return i
+    return None
+
+
+def _move_section_tail(paras: list[Record]) -> None:
+    """Keep the section's memo list (MEMO_LIST and what follows it) under its last paragraph.
+
+    Hancom stores memos as children of the section's final paragraph; readers look for them
+    there, so after inserting or deleting at the end the tail has to move along.
+    """
+    last = paras[-1]
+    for p in paras[:-1]:
+        i = section_tail_start(p)
+        if i is not None:
+            last.children.extend(p.children[i:])
+            del p.children[i:]
+            return
 
 
 def _index(records: list[Record], rec: Record) -> int:
@@ -315,6 +367,23 @@ class Hwp5Section:
 
     def add_paragraph(self, text: str = "", **fmt) -> Hwp5Paragraph:
         return self.paragraphs[-1].insert_paragraph_after(text, **fmt)
+
+    def add_table(self, rows: int, cols: int, **kw) -> Hwp5Table:
+        return self.paragraphs[-1].insert_table_after(rows, cols, **kw)
+
+    @property
+    def text_width(self) -> int:
+        """Body width of the section's page (paper width minus left/right margins and gutter)."""
+        for r in self.roots:
+            for rec in r.walk():
+                if rec.tag == Tag.PAGE_DEF and len(rec.payload) >= 40:
+                    w, h, left, right, *_rest, gutter, attr = struct.unpack_from(
+                        "<10I", rec.payload
+                    )
+                    if attr & 1:  # landscape: the stored paper size is portrait
+                        w = h
+                    return w - left - right - gutter
+        return 42520
 
 
 _TEXTLIKE = frozenset({9, 10, 24, 30, 31})
@@ -521,6 +590,65 @@ class Hwp5Paragraph:
         self._mark_dirty()
         return p
 
+    def insert_table_after(
+        self,
+        rows: int,
+        cols: int,
+        *,
+        width: int | None = None,
+        row_height: int | None = None,
+    ) -> Hwp5Table:
+        """Insert a new paragraph holding a rows × cols table after this one.
+
+        The table is treated as a character and, by default, spans the column. An empty
+        paragraph follows it when it would otherwise be the last one (Hancom expects it).
+        """
+        if self.container is None:
+            raise ValueError("this paragraph is not in an editable list")
+        if rows < 1 or cols < 1:
+            raise ValueError("a table needs at least one row and one column")
+        info = self.doc.docinfo
+        level = self.record.level
+        bf = info.intern_border_fill(tbl.SOLID_BORDER_FILL)
+        anchor = new_paragraph_record(self.record, level)
+        style_cs = info.style_char_shape(ParaHeader.parse(anchor.payload).style_id)
+        seg = tbl.first_line_seg(anchor) or LineSeg(0, 0, 1000, 1000, 850, 600, 0, 42520, 0x60000)
+        if seg.horz_size <= 2 * tbl.OUT_MARGIN + cols:
+            # e.g. the template paragraph anchors a table itself (segment width 0)
+            seg = replace(seg, horz_size=self.section.text_width)
+        width = width or seg.horz_size - 2 * tbl.OUT_MARGIN
+        if width < cols:
+            raise ValueError(f"a {width}-unit wide table cannot hold {cols} columns")
+        rh = row_height or tbl.TEXT_LINE + tbl.IN_MARGINS[2] + tbl.IN_MARGINS[3]
+        widths = [width // cols] * cols
+        widths[-1] += width - sum(widths)
+        ctrl = tbl.ctrl_header(level + 1, width, rh * rows, tbl.instance_id())
+        ctrl.children = [tbl.table_record(level + 2, rows, cols, bf)]
+        for r in range(rows):
+            for c in range(cols):
+                ctrl.children.append(tbl.cell_list_header(level + 2, r, c, widths[c], rh, bf))
+                cell_p = new_paragraph_record(self.record, level + 2)
+                text_w = widths[c] - tbl.IN_MARGINS[0] - tbl.IN_MARGINS[1]
+                write_tokens(cell_p, [char_token(PARA_BREAK, style_cs)])
+                tbl.set_line_seg(cell_p, replace(seg, vert_pos=0, horz_size=text_w))
+                set_last_in_list([cell_p])
+                ctrl.children.append(cell_p)
+        obj = Token(
+            style_cs,
+            seg=Segment(
+                Kind.EXTENDED, 0, code=11, data=struct.pack("<I", tbl.CTRL_TABLE) + bytes(8)
+            ),
+            ctrl=ctrl,
+        )
+        write_tokens(anchor, [obj, char_token(PARA_BREAK, style_cs)])
+        tbl.set_line_seg(anchor, tbl.anchor_line_seg(seg, seg.vert_pos, rh * rows))
+        self.container.insert_after(self.record, anchor)
+        anchor_p = Hwp5Paragraph(self.doc, anchor, self.section, self.container)
+        if self.container.paras()[-1] is anchor:
+            anchor_p.insert_paragraph_after()
+        self._mark_dirty()
+        return Hwp5Table(self.doc, ctrl, self.section)
+
     def delete(self) -> None:
         if self.container is None:
             raise ValueError("this paragraph is not in an editable list")
@@ -539,8 +667,13 @@ class Hwp5Paragraph:
 
     def _commit(self, tokens: list[Token]) -> None:
         first = next((t.cs for t in tokens if t.is_text), tokens[0].cs if tokens else 0)
-        size = self.doc.docinfo.char_format(first).size
-        write_tokens(self.record, tokens, base_size=size)
+        info = self.doc.docinfo
+        write_tokens(
+            self.record,
+            tokens,
+            base_size=info.char_format(first).size,
+            size_of=lambda cs: info.char_format(cs).size,
+        )
         self._mark_dirty()
 
     def _mark_dirty(self) -> None:

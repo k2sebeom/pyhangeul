@@ -78,6 +78,8 @@ def _check_section(sec, ids, problems) -> None:
                     problems.append(f"{sec.part}: {tag}@{attr}={v} does not exist")
         if name == "p":
             _check_linesegs(sec.part, el, problems)
+        elif name == "tbl":
+            _check_table(sec.part, el, problems)
 
 
 def _check_linesegs(part: str, p, problems) -> None:
@@ -91,3 +93,24 @@ def _check_linesegs(part: str, p, problems) -> None:
         problems.append(f"{part}: paragraph has {breaks} line breaks but {len(pos)} cached lines")
     if any(a > b for a, b in itertools.pairwise(pos)):
         problems.append(f"{part}: lineseg textpos decreases")
+
+
+def _check_table(part: str, tbl, problems) -> None:
+    if tbl.get("rowCnt") is None or tbl.get("colCnt") is None:
+        return
+    rows, cols = int(tbl.get("rowCnt")), int(tbl.get("colCnt"))
+    trs = children(tbl, "tr")
+    if len(trs) != rows:
+        problems.append(f"{part}: table rowCnt={rows} but {len(trs)} rows")
+    for tr in trs:
+        for tc in children(tr, "tc"):
+            addr = next((c for c in tc if localname(c.tag) == "cellAddr"), None)
+            span = next((c for c in tc if localname(c.tag) == "cellSpan"), None)
+            if addr is None:
+                continue
+            r, c = int(addr.get("rowAddr", "0")), int(addr.get("colAddr", "0"))
+            rs = int(span.get("rowSpan", "1")) if span is not None else 1
+            cs = int(span.get("colSpan", "1")) if span is not None else 1
+            if r + rs > rows or c + cs > cols:
+                problems.append(f"{part}: cell ({r},{c}) outside the {rows}x{cols} table")
+                return

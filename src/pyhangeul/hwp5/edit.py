@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import itertools
 import struct
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 
 from .records import Record
@@ -34,6 +35,8 @@ from .text import LINE_BREAK, PARA_BREAK, TAB, Kind, Segment, decode_para_text
 
 # Data bytes of a tab as Hancom writes it (width 4000 HWPUNIT; recomputed on layout).
 DEFAULT_TAB_DATA = bytes.fromhex("a00f00000001000000000000")
+OBJECT = 11  # control code of tables / drawing objects anchored in the text
+FIRST_LINE_FLAGS = 0b11  # LineSeg tag bits: first line of the page / of the column
 _PARA_CHILD_TAGS = (Tag.PARA_TEXT, Tag.PARA_CHAR_SHAPE, Tag.PARA_LINE_SEG, Tag.PARA_RANGE_TAG)
 
 
@@ -152,7 +155,12 @@ def _default_line_seg(size: int, width: int) -> LineSeg:
 
 
 def write_tokens(
-    para: Record, tokens: list[Token], *, base_size: int = 1000, line_width: int = 42520
+    para: Record,
+    tokens: list[Token],
+    *,
+    base_size: int = 1000,
+    line_width: int = 42520,
+    size_of: Callable[[int], int] | None = None,
 ) -> None:
     """Rewrite ``para``'s records from ``tokens`` and fix every derived field."""
     tokens = [t for t in tokens if t.width > 0]
@@ -179,12 +187,56 @@ def write_tokens(
     old_segs_rec = para.child(Tag.PARA_LINE_SEG)
     old_segs = parse_line_segs(old_segs_rec.payload) if old_segs_rec else []
     seg0 = old_segs[0] if old_segs else _default_line_seg(base_size, line_width)
+    has_objects = any(t.code == OBJECT for t in tokens)
+    if size_of is not None and not has_objects and seg0.text_height > 0:
+        # Line metrics follow the largest font on each line, in Hancom's proportions.
+        ratio_base = seg0.baseline / seg0.text_height
+        ratio_space = seg0.spacing / seg0.text_height
+        sizes = _line_sizes(tokens, line_starts, size_of) or [seg0.text_height]
+        segs, vpos = [], seg0.vert_pos
+        for k, (start, size) in enumerate(zip(line_starts, sizes, strict=True)):
+            seg = replace(
+                seg0,
+                text_pos=start,
+                vert_pos=vpos,
+                vert_size=size,
+                text_height=size,
+                baseline=round(size * ratio_base),
+                spacing=round(size * ratio_space),
+                flags=seg0.flags if k == 0 else seg0.flags & ~FIRST_LINE_FLAGS,
+            )
+            segs.append(seg)
+            vpos += seg.vert_size + seg.spacing
+        return _finish(para, tokens, payload, nchars, runs, segs, mask)
     pitch = seg0.vert_size + seg0.spacing
     segs = [
-        replace(seg0, text_pos=start, vert_pos=seg0.vert_pos + k * max(pitch, 0))
+        replace(
+            seg0,
+            text_pos=start,
+            vert_pos=seg0.vert_pos + k * max(pitch, 0),
+            # bits 0/1 mark the first line of a page/column; only the original line may.
+            flags=seg0.flags if k == 0 else seg0.flags & ~FIRST_LINE_FLAGS,
+        )
         for k, start in enumerate(line_starts)
     ]
 
+    return _finish(para, tokens, payload, nchars, runs, segs, mask)
+
+
+def _line_sizes(tokens, line_starts, size_of) -> list[int]:
+    sizes = [0] * len(line_starts)
+    pos, line = 0, 0
+    for t in tokens:
+        while line + 1 < len(line_starts) and pos >= line_starts[line + 1]:
+            line += 1
+        if t.is_text or t.code in (9, 24, 30, 31):
+            sizes[line] = max(sizes[line], size_of(t.cs))
+        pos += t.width
+    fallback = max(sizes) or 0
+    return [s or fallback for s in sizes] if fallback else []
+
+
+def _finish(para, tokens, payload, nchars, runs, segs, mask) -> None:
     level = para.level + 1
     new_children: list[Record] = []
     if nchars > 1:
@@ -192,14 +244,10 @@ def write_tokens(
     new_children.append(Record(Tag.PARA_CHAR_SHAPE, level, serialize_char_shape_runs(runs)))
     new_children.append(Record(Tag.PARA_LINE_SEG, level, serialize_line_segs(segs)))
 
-    kept_ctrls = [t.ctrl for t in tokens if t.ctrl is not None]
-    kept_ids = {id(c) for c in kept_ctrls}
-    others = [
-        c
-        for c in para.children
-        if c.tag not in _PARA_CHILD_TAGS and (c.tag != Tag.CTRL_HEADER or id(c) in kept_ids)
-    ]
-    para.children = new_children + others
+    # CTRL_HEADERs follow the extended controls of the text, in the same order.
+    ctrls = [t.ctrl for t in tokens if t.ctrl is not None]
+    others = [c for c in para.children if c.tag not in (*_PARA_CHILD_TAGS, Tag.CTRL_HEADER)]
+    para.children = new_children + ctrls + others
 
     h = ParaHeader.parse(para.payload)
     h.nchars = nchars
@@ -212,6 +260,7 @@ def write_tokens(
 
 def new_paragraph_record(template: Record, level: int) -> Record:
     """An empty paragraph that copies ``template``'s paragraph shape and style."""
+    th = ParaHeader.parse(template.payload)
     h = ParaHeader.parse(template.payload)
     h.nchars_raw = 1
     h.ctrl_mask = 0
@@ -227,8 +276,21 @@ def new_paragraph_record(template: Record, level: int) -> Record:
     runs = parse_char_shape_runs(cs_rec.payload) if cs_rec else []
     cs = runs[-1][1] if runs else 0
     old = template.child(Tag.PARA_LINE_SEG)
-    if old is not None:
-        rec.children.append(Record(Tag.PARA_LINE_SEG, level + 1, old.payload[: LineSeg.SIZE]))
+    segs = parse_line_segs(old.payload) if old is not None else []
+    if segs:
+        last = segs[-1]
+        # Flow position right below the template paragraph (rhwp: vpos chaining rule).
+        first = segs[0]
+        if th.ctrl_mask & (1 << OBJECT) or first.text_height <= 0:
+            # The template line is as tall as an object: fall back to one text line.
+            first = _default_line_seg(1000, first.horz_size)
+        seg = replace(
+            first,
+            text_pos=0,
+            vert_pos=last.vert_pos + last.vert_size + last.spacing,
+            flags=first.flags & ~FIRST_LINE_FLAGS,
+        )
+        rec.children = [Record(Tag.PARA_LINE_SEG, level + 1, serialize_line_segs([seg]))]
     write_tokens(rec, [char_token(PARA_BREAK, cs)])
     return rec
 
