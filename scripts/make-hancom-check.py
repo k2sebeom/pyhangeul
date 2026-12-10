@@ -1,0 +1,142 @@
+"""Write sample documents to open by hand in Hancom Office / the Hancom viewer.
+
+Tier-1 checks run without Hancom; this is the manual final step. Every write
+feature gets one file per format, plus edits of Hancom-saved corpus documents
+when the reference submodules are present.
+
+    uv run python scripts/make-hancom-check.py [out_dir]   # default: hancom-check/
+
+Open each file and compare with CHECKLIST.md written next to them. A file that
+opens with "파일이 손상되었습니다" or looks different from the checklist is a bug.
+"""
+
+from __future__ import annotations
+
+import struct
+import sys
+import zlib
+from pathlib import Path
+
+import pyhangeul
+from pyhangeul.units import mm, pt
+
+ROOT = Path(__file__).resolve().parents[1]
+REFERENCES = ROOT / "references"
+
+
+def png(w: int, h: int) -> bytes:
+    """A w×h gradient PNG (no imaging library needed)."""
+    rows = []
+    for y in range(h):
+        row = bytearray(b"\x00")
+        for x in range(w):
+            row += bytes((255 * x // max(1, w - 1), 255 * y // max(1, h - 1), 160))
+        rows.append(bytes(row))
+
+    def chunk(tag: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data))
+
+    ihdr = struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)
+    body = chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(b"".join(rows)))
+    return b"\x89PNG\r\n\x1a\n" + body + chunk(b"IEND", b"")
+
+
+def text_doc(fmt):
+    d = pyhangeul.new(fmt)
+    d.paragraphs[0].text = "pyhangeul 확인 문서"
+    d.paragraphs[0].runs[0].set_format(bold=True, size=pt(18))
+    p = d.add_paragraph("보통 글자, ")
+    p.add_run("굵게", bold=True)
+    p.add_run(", ")
+    p.add_run("기울임", italic=True)
+    p.add_run(", ")
+    p.add_run("빨간 밑줄", underline=True, color="#FF0000")
+    p.add_run(", ")
+    p.add_run("14pt 돋움", size=pt(14), font="돋움")
+    d.add_paragraph("탭 앞\t탭 뒤\n강제 줄바꿈 뒤")
+    for i in range(1, 4):
+        d.add_paragraph(f"{i}. 목록처럼 쓴 문단")
+    return d, (
+        "제목이 18pt 굵게. 둘째 줄에 굵게/기울임/빨간 밑줄/14pt 돋움이 차례로 보인다. "
+        "탭 뒤 글자가 띄어져 있고 '강제 줄바꿈 뒤'가 다음 줄에 있다. 마지막에 문단 3개."
+    )
+
+
+def table_doc(fmt):
+    d = pyhangeul.new(fmt)
+    d.paragraphs[0].text = "표 앞 문단"
+    t = d.add_table(3, 4)
+    for r in range(3):
+        for c in range(4):
+            t.cell(r, c).text = f"{r + 1}행 {c + 1}열"
+    t.cell(2, 3).text = "여러 줄\n셀"
+    d.add_paragraph("두 표 사이")
+    d.add_table(1, 1).cell(0, 0).text = "1×1 표"
+    d.add_paragraph("표 뒤 문단")
+    return d, (
+        "실선 테두리의 3×4 표(셀마다 'N행 M열', 오른쪽 아래 셀은 두 줄), 그 아래 1×1 표. "
+        "표 앞·사이·뒤 문단이 겹치지 않는다. 표 안을 클릭해 글자를 입력할 수 있다."
+    )
+
+
+def picture_doc(fmt):
+    d = pyhangeul.new(fmt)
+    d.paragraphs[0].text = "그림 앞 글자 "
+    d.paragraphs[0].add_picture(png(64, 32))
+    d.add_paragraph("가로 50mm 그림:")
+    d.add_picture(png(120, 80), width=mm(50))
+    d.add_paragraph("단보다 넓은 그림(단 너비로 줄어듦):")
+    d.add_picture(png(1600, 200))
+    d.add_paragraph("그림 뒤 문단")
+    return d, (
+        "첫 줄 글자 뒤에 작은 그라데이션 그림(글자처럼 취급). 가로 50mm 그림, "
+        "단 너비에 맞춘 넓은 그림. 그림이 글자와 겹치지 않고, 그림을 클릭하면 '글자처럼 취급'."
+    )
+
+
+def corpus_edits():
+    added = "끝에 문단·표·그림 추가"
+    picks = [
+        ("hwp2hwpx/test/memo/from.hwp", f"메모 문서: 메모가 그대로 있고 {added}"),
+        ("hwp2hwpx/test/table/from.hwp", f"표 문서: 첫 셀 글자 변경, {added}"),
+        ("hwp2hwpx/test/header_footer/from.hwp", f"머리말/꼬리말 문서: 그대로 있고 {added}"),
+        ("hwp2hwpx/test/memo/from.hwpx", f"HWPX 메모 문서: 메모가 그대로 있고 {added}"),
+        ("hwp2hwpx/test/table/from.hwpx", f"HWPX 표 문서: 첫 셀 글자 변경, {added}"),
+    ]
+    for rel, what in picks:
+        src = REFERENCES / rel
+        if not src.exists():
+            continue
+        d = pyhangeul.open(src)
+        if d.tables:
+            d.tables[0].cells[0].text = "pyhangeul이 바꾼 셀"
+        d.add_paragraph("pyhangeul이 추가한 문단 ").add_run("굵게", bold=True)
+        d.add_table(2, 2).cell(0, 0).text = "추가한 표"
+        d.add_picture(png(48, 48))
+        yield rel.replace("/", "_"), d, what
+
+
+def main() -> None:
+    out = Path(sys.argv[1] if len(sys.argv) > 1 else "hancom-check")
+    out.mkdir(parents=True, exist_ok=True)
+    lines = ["# 한컴 뷰어 확인표", "", "| 파일 | 확인할 것 |", "|---|---|"]
+    for name, build in (("text", text_doc), ("table", table_doc), ("picture", picture_doc)):
+        for fmt in ("hwp", "hwpx"):
+            d, what = build(fmt)
+            path = out / f"{name}.{fmt}"
+            d.save(path)
+            lines.append(f"| {path.name} | {what} |")
+    for name, d, what in corpus_edits():
+        path = out / f"edited_{name}"
+        d.save(path)
+        lines.append(f"| {path.name} | {what} |")
+    lines += [
+        "",
+        "모든 파일이 손상 경고 없이 열리고, 저장(Ctrl+S) 후 다시 열어도 같아야 한다.",
+    ]
+    (out / "CHECKLIST.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    print(f"wrote {len(lines) - 6} files to {out}/ (see CHECKLIST.md)")
+
+
+if __name__ == "__main__":
+    main()
