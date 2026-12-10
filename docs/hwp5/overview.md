@@ -182,5 +182,7 @@ PARA_HEADER            (level n)
 4. 문단은 항상 문단 끝 문자(13)로 끝나야 한다. 각 문단 리스트(구역, 셀, 글상자 등)의 마지막 문단에는 lastInList 비트(nchars bit 31)를 켠다. hwplib `writer/autosetter/ForParagraph.java`가 이 값들을 자동으로 맞춰 주므로 참고한다.
 5. 개체에는 `instance_id` 같은 문서화되지 않은 필드가 있다. hwplib 저자는 실제 파일을 읽어 기본값(`0x5bb840e1` 등)을 찾았다(hwplib issue #21).
 6. CFB 디렉터리 엔트리 이름 순서와 레드블랙트리, 미니스트림(4096바이트 미만 스트림) 처리를 정확히 한다.
+   - 코퍼스 조사(`hwp5/cfb_check.py`): 한글이 저장한 파일은 v3/512바이트 섹터이고 **이름 순서(길이 → 대문자 코드 단위)는 항상 지키지만**,
+     레드블랙 black-height 규칙은 자주 어긴다(약 30개 파일). 즉 한글은 RB 색을 검증하지 않는다. pyhangeul writer는 둘 다 지킨다.
 7. `\x05HwpSummaryInformation`, `PrvText`, `PrvImage`는 없어도 열리지만, 기존 파일을 편집할 때는 보존하는 것이 좋다.
 8. 검증할 정답(oracle)은 한글 오피스뿐이다(Windows/Mac 한글, 한컴독스, 무료 한글 뷰어). 테스트 픽스처는 `references/*/` 아래의 샘플 hwp 약 150개를 활용한다.
