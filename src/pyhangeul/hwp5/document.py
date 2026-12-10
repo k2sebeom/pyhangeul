@@ -11,6 +11,7 @@ from ..model import CharFormat, Underline, color_from_colorref, colorref_from_co
 from .edit import (
     DEFAULT_TAB_DATA,
     Token,
+    char_token,
     new_paragraph_record,
     read_tokens,
     run_groups,
@@ -27,6 +28,7 @@ from .structs import (
     FaceName,
     IdMappings,
     ParaHeader,
+    Style,
     TableRecord,
     parse_char_shape_runs,
 )
@@ -49,6 +51,7 @@ class DocInfo:
         self._id_rec = next((r for r in flat if r.tag == Tag.ID_MAPPINGS), None)
         self.id_mappings = IdMappings.parse(self._id_rec.payload) if self._id_rec else None
         self.char_shape_records = [r for r in flat if r.tag == Tag.CHAR_SHAPE]
+        self.styles = [Style.parse(r.payload) for r in flat if r.tag == Tag.STYLE]
         self.char_shapes = [CharShape.parse(r.payload) for r in self.char_shape_records]
         faces = [FaceName.parse(r.payload) for r in flat if r.tag == Tag.FACE_NAME]
         self.face_names: dict[str, list[FaceName]] = {}
@@ -148,6 +151,14 @@ class DocInfo:
             else:
                 raise TypeError(f"unknown character format field {key!r}")
         return self.intern_char_shape(cs)
+
+    def style_char_shape(self, style_id: int) -> int:
+        """The CharShape a style assigns (what new text in that style uses)."""
+        if 0 <= style_id < len(self.styles):
+            cs = self.styles[style_id].char_shape_id
+            if cs < len(self.char_shapes):
+                return cs
+        return 0
 
     def face(self, lang: str, idx: int) -> str | None:
         names = self.face_names.get(lang, [])
@@ -433,9 +444,11 @@ class Hwp5Paragraph:
         """Replace the text. Objects anchored in the paragraph (tables, pictures, section
         definitions, fields …) are kept, in order, before the new text."""
         tokens = self._tokens()
-        text_cs = next((t.cs for t in tokens if t.is_text), tokens[0].cs if tokens else 0)
+        end_cs = tokens[-1].cs if tokens else 0
+        text_cs = next((t.cs for t in tokens if t.is_text), end_cs)
         kept = [t for t in tokens if not t.is_text and t.code not in _TEXTLIKE | {PARA_BREAK}]
-        self._commit(kept + text_tokens(value, text_cs, self._tab_data(tokens)))
+        new = kept + text_tokens(value, text_cs, self._tab_data(tokens))
+        self._commit([*new, char_token(PARA_BREAK, end_cs)])
 
     @property
     def char_shape_runs(self) -> list[tuple[int, int]]:
@@ -497,10 +510,13 @@ class Hwp5Paragraph:
         if self.container is None:
             raise ValueError("this paragraph is not in an editable list")
         rec = new_paragraph_record(self.record, self.record.level)
+        # New text uses the style's character shape (like a fresh "Normal" paragraph),
+        # not whatever direct formatting the reference paragraph happens to carry.
+        cs = self.doc.docinfo.style_char_shape(ParaHeader.parse(rec.payload).style_id)
+        write_tokens(rec, [char_token(PARA_BREAK, cs)])
         self.container.insert_after(self.record, rec)
         p = Hwp5Paragraph(self.doc, rec, self.section, self.container)
         if text or fmt:
-            p.text = ""
             p.add_run(text, **fmt)
         self._mark_dirty()
         return p

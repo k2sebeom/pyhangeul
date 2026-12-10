@@ -72,6 +72,12 @@ class Header:
                 return el
         return None
 
+    def style_char_pr(self, style_id: str | None) -> str | None:
+        for el in self.root.iter():
+            if localname(el.tag) == "style" and el.get("id") == style_id:
+                return el.get("charPrIDRef")
+        return None
+
     def face(self, lang: str, idref: str | None) -> str | None:
         ff = self.fontfaces.get(lang)
         if ff is None or idref is None:
@@ -488,7 +494,8 @@ class HwpxParagraph:
             el.set(k, "0")
         self.element.addnext(el)
         p = HwpxParagraph(self.doc, el)
-        base = self._base_char_pr()
+        # New text uses the style's character shape (as in the HWP 5 backend).
+        base = self.doc.header.style_char_pr(el.get("styleIDRef")) or self._base_char_pr()
         cs = self.doc.header.derive_char_pr(base, **fmt) if fmt else base
         run = p._new_run(cs)
         if text:

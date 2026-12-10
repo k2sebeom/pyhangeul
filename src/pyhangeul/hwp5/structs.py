@@ -220,3 +220,28 @@ class CellListHeader(BinStruct):
         ("margins", "4H"),
         ("border_fill_id", "H"),
     ]
+
+
+class Style:
+    """STYLE: names, then attr, next style, language, para shape id, char shape id."""
+
+    def __init__(self, name: str, eng_name: str, rest: bytes):
+        self.name, self.eng_name, self.rest = name, eng_name, rest
+
+    @classmethod
+    def parse(cls, payload: bytes) -> Style:
+        pos = 0
+        names = []
+        for _ in range(2):
+            (n,) = struct.unpack_from("<H", payload, pos)
+            names.append(payload[pos + 2 : pos + 2 + n * 2].decode("utf-16-le", "replace"))
+            pos += 2 + n * 2
+        return cls(names[0], names[1], payload[pos:])
+
+    @property
+    def para_shape_id(self) -> int:
+        return struct.unpack_from("<H", self.rest, 4)[0] if len(self.rest) >= 6 else 0
+
+    @property
+    def char_shape_id(self) -> int:
+        return struct.unpack_from("<H", self.rest, 6)[0] if len(self.rest) >= 8 else 0
