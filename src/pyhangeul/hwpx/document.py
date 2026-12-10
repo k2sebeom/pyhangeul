@@ -1,13 +1,17 @@
-"""High-level read model for HWPX documents (views over lxml elements)."""
+"""High-level model for HWPX documents: views over lxml elements, with editing."""
 
 from __future__ import annotations
 
+import copy
 from collections.abc import Iterator
 from functools import cached_property
 from pathlib import Path
 
+from lxml import etree
+
 from .. import _xml
 from .._xml import Element, child, children, localname
+from ..errors import UnsupportedFileError
 from ..model import CharFormat, Underline, parse_color
 from .extract import _t_text
 from .package import HwpxPackage
@@ -21,34 +25,64 @@ _LANG = {
     "SYMBOL": "symbol",
     "USER": "user",
 }
+_LANG_ATTRS = ("hangul", "latin", "hanja", "japanese", "other", "symbol", "user")
 _UNDERLINE = {u.value: u for u in Underline}
+# OWPML CharShapeType child order.
+_CHARPR_ORDER = (
+    "fontRef", "ratio", "spacing", "relSz", "offset", "italic", "bold", "underline",
+    "strikeout", "outline", "shadow", "emboss", "engrave", "supscript", "subscript",
+)  # fmt: skip
+
+
+def _ns(el: Element) -> str:
+    return el.tag[1:].split("}")[0] if el.tag.startswith("{") else ""
+
+
+def _make(parent: Element, name: str, **attrs) -> Element:
+    """A new element in ``parent``'s namespace (not yet attached)."""
+    ns = _ns(parent)
+    el = etree.Element(f"{{{ns}}}{name}" if ns else name, nsmap=None)
+    for k, v in attrs.items():
+        el.set(k, v)
+    return el
 
 
 class Header:
-    """Typed access to Contents/header.xml."""
+    """Typed access to Contents/header.xml, with interning of new charPr / fonts."""
 
     def __init__(self, root: Element):
         self.root = root
-        self.fonts: dict[str, list[Element]] = {}
-        self.char_props: dict[str, Element] = {}
+        self.dirty = False
+        self.fontfaces: dict[str, Element] = {}
+        self.char_properties: Element | None = None
         for el in root.iter():
             name = localname(el.tag)
             if name == "fontface":
-                lang = _LANG.get(el.get("lang", ""), el.get("lang", "").lower())
-                self.fonts[lang] = children(el, "font")
-            elif name == "charPr":
-                self.char_props[el.get("id", "")] = el
+                self.fontfaces[_LANG.get(el.get("lang", ""), el.get("lang", "").lower())] = el
+            elif name == "charProperties":
+                self.char_properties = el
+
+    @property
+    def char_props(self) -> list[Element]:
+        return children(self.char_properties, "charPr") if self.char_properties is not None else []
+
+    def _char_pr(self, idref: str | None) -> Element | None:
+        for el in self.char_props:
+            if el.get("id") == idref:
+                return el
+        return None
 
     def face(self, lang: str, idref: str | None) -> str | None:
-        if idref is None:
+        ff = self.fontfaces.get(lang)
+        if ff is None or idref is None:
             return None
-        for f in self.fonts.get(lang, []):
+        for f in children(ff, "font"):
             if f.get("id") == idref:
                 return f.get("face")
         return None
 
     def char_format(self, idref: str | None) -> CharFormat:
-        el = self.char_props.get(idref or "")
+        el = self._char_pr(idref)
         if el is None:
             return CharFormat()
         font_ref = child(el, "fontRef")
@@ -69,6 +103,100 @@ class Header:
             subscript=child(el, "subscript") is not None,
             color=parse_color(color) if color.startswith("#") else "#000000",
         )
+
+    # -- interning ------------------------------------------------------------
+
+    def font_id(self, lang: str, name: str) -> str:
+        ff = self.fontfaces.get(lang)
+        if ff is None:
+            raise ValueError(f"header has no fontface for {lang}")
+        fonts = children(ff, "font")
+        for f in fonts:
+            if f.get("face") == name:
+                return f.get("id")
+        new = _make(ff, "font", id=str(len(fonts)), face=name, type="TTF", isEmbedded="0")
+        (fonts[-1].addnext(new) if fonts else ff.append(new))
+        ff.set("fontCnt", str(len(fonts) + 1))
+        self.dirty = True
+        return new.get("id")
+
+    def intern_char_pr(self, el: Element) -> str:
+        key = _canon(el)
+        props = self.char_props
+        for p in props:
+            if _canon(p) == key:
+                return p.get("id")
+        el.set("id", str(len(props)))  # Hancom resolves IDRefs by position
+        props[-1].addnext(el)
+        self.char_properties.set("itemCnt", str(len(props) + 1))
+        self.dirty = True
+        return el.get("id")
+
+    def derive_char_pr(self, base_id: str | None, **changes) -> str:
+        base = self._char_pr(base_id)
+        if base is None:
+            if not self.char_props:
+                raise UnsupportedFileError("document has no charPr list to derive formats from")
+            base = self.char_props[0]
+        el = copy.deepcopy(base)
+        for key, value in changes.items():
+            if key == "font":
+                ref = child(el, "fontRef")
+                if ref is None:
+                    ref = _make(el, "fontRef")
+                    el.insert(0, ref)
+                for lang in _LANG_ATTRS:
+                    if lang in self.fontfaces:
+                        ref.set(lang, self.font_id(lang, value))
+            elif key == "size":
+                el.set("height", str(int(value)))
+            elif key == "color":
+                el.set("textColor", parse_color(value))
+            elif key in ("bold", "italic", "superscript", "subscript"):
+                name = {"superscript": "supscript"}.get(key, key)
+                _set_flag(el, name, bool(value))
+                if value and key in ("superscript", "subscript"):
+                    _set_flag(el, "subscript" if key == "superscript" else "supscript", False)
+            elif key == "underline":
+                u = value if isinstance(value, Underline) else Underline(value)
+                ul = child(el, "underline")
+                if ul is None:
+                    ul = _make(el, "underline", type="NONE", shape="SOLID", color="#000000")
+                    _insert_ordered(el, ul)
+                ul.set("type", u.value)
+            elif key == "strike":
+                st = child(el, "strikeout")
+                if st is None:
+                    st = _make(el, "strikeout", shape="NONE", color="#000000")
+                    _insert_ordered(el, st)
+                st.set("shape", "SOLID" if value else "NONE")
+            else:
+                raise TypeError(f"unknown character format field {key!r}")
+        return self.intern_char_pr(el)
+
+
+def _canon(el: Element) -> bytes:
+    c = copy.deepcopy(el)
+    c.attrib.pop("id", None)
+    return etree.tostring(c, method="c14n")
+
+
+def _insert_ordered(parent: Element, el: Element) -> None:
+    rank = _CHARPR_ORDER.index(localname(el.tag))
+    for i, c in enumerate(parent):
+        name = localname(c.tag)
+        if name in _CHARPR_ORDER and _CHARPR_ORDER.index(name) > rank:
+            parent.insert(i, el)
+            return
+    parent.append(el)
+
+
+def _set_flag(el: Element, name: str, on: bool) -> None:
+    cur = child(el, name)
+    if on and cur is None:
+        _insert_ordered(el, _make(el, name))
+    elif not on and cur is not None:
+        el.remove(cur)
 
 
 class HwpxDocument:
@@ -110,20 +238,92 @@ class HwpxDocument:
     def text(self) -> str:
         return "\n".join(p.text for p in self.iter_paragraphs())
 
-    def to_bytes(self) -> bytes:
+    # -- editing --------------------------------------------------------------
+
+    def add_paragraph(self, text: str = "", **fmt) -> HwpxParagraph:
+        return self.sections[-1].add_paragraph(text, **fmt)
+
+    def replace(self, old: str, new: str) -> int:
+        if not old:
+            raise ValueError("old must not be empty")
+        return sum(p.replace(old, new) for p in list(self.iter_paragraphs()))
+
+    def _section_of(self, el: Element) -> HwpxSection | None:
+        root = el.getroottree().getroot()
+        return next((s for s in self.sections if s.root is root), None)
+
+    # -- saving ---------------------------------------------------------------
+
+    def validate(self) -> list[str]:
+        from .validate import check_document
+
+        return check_document(self)
+
+    def to_bytes(self, *, validate: bool = True) -> bytes:
+        if "sections" in self.__dict__:
+            for s in self.sections:
+                if s.dirty:
+                    self.pkg.set_part(s.part, _xml.tostring(s.root))
+                    s.dirty = False
+        if "header" in self.__dict__ and self.header.dirty:
+            self.pkg.set_part(self.pkg.header_name, _xml.tostring(self.header.root))
+            self.header.dirty = False
+        if validate:
+            problems = self.validate()
+            if problems:
+                from ..errors import ValidationError
+
+                raise ValidationError(problems)
         return self.pkg.to_bytes()
 
-    def save(self, path: str | Path) -> None:
-        Path(path).write_bytes(self.to_bytes())
+    def save(self, path: str | Path, *, validate: bool = True) -> None:
+        Path(path).write_bytes(self.to_bytes(validate=validate))
 
 
 class HwpxSection:
     def __init__(self, doc: HwpxDocument, part: str, root: Element):
         self.doc, self.part, self.root = doc, part, root
+        self.dirty = False
 
     @property
     def paragraphs(self) -> list[HwpxParagraph]:
         return [HwpxParagraph(self.doc, p) for p in children(self.root, "p")]
+
+    def add_paragraph(self, text: str = "", **fmt) -> HwpxParagraph:
+        return self.paragraphs[-1].insert_paragraph_after(text, **fmt)
+
+
+def _make_t(run: Element, text: str) -> Element:
+    """<hp:t> with mixed content: tabs and line breaks become child elements."""
+    t = _make(run, "t")
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    last: Element | None = None
+    buf: list[str] = []
+
+    def flush() -> None:
+        s = "".join(buf)
+        buf.clear()
+        if not s:
+            return
+        if last is None:
+            t.text = (t.text or "") + s
+        else:
+            last.tail = (last.tail or "") + s
+
+    for ch in text:
+        if ch in "\t\n":
+            flush()
+            el = (
+                _make(run, "tab", width="4000", leader="0", type="1")
+                if ch == "\t"
+                else _make(run, "lineBreak")
+            )
+            t.append(el)
+            last = el
+        elif ord(ch) >= 32:
+            buf.append(ch)
+    flush()
+    return t
 
 
 class HwpxRun:
@@ -138,17 +338,62 @@ class HwpxRun:
     def text(self) -> str:
         return "".join(_t_text(t) for t in children(self.element, "t"))
 
+    @text.setter
+    def text(self, value: str) -> None:
+        for t in children(self.element, "t"):
+            self.element.remove(t)
+        if value:
+            self.element.append(_make_t(self.element, value))
+        self.paragraph._touched()
+
     @property
     def char_format(self) -> CharFormat:
         return self.paragraph.doc.header.char_format(self.char_pr_id)
+
+    def set_format(self, **changes) -> None:
+        new = self.paragraph.doc.header.derive_char_pr(self.char_pr_id, **changes)
+        self.element.set("charPrIDRef", new)
+        self.paragraph._touched()
 
     def __repr__(self) -> str:
         return f"<Run {self.text!r} charPr={self.char_pr_id}>"
 
 
+def _add_run_props(cls):
+    for name in (
+        "bold",
+        "italic",
+        "underline",
+        "strike",
+        "superscript",
+        "subscript",
+        "size",
+        "color",
+        "font",
+    ):
+
+        def getter(self, _n=name):
+            return getattr(self.char_format, _n)
+
+        def setter(self, value, _n=name):
+            self.set_format(**{_n: value})
+
+        setattr(cls, name, property(getter, setter))
+    return cls
+
+
+_add_run_props(HwpxRun)
+
+
 class HwpxParagraph:
     def __init__(self, doc: HwpxDocument, el: Element):
         self.doc, self.element = doc, el
+
+    def __eq__(self, other) -> bool:
+        return isinstance(other, HwpxParagraph) and other.element is self.element
+
+    def __hash__(self) -> int:
+        return hash(self.element)
 
     @property
     def runs(self) -> list[HwpxRun]:
@@ -157,6 +402,47 @@ class HwpxParagraph:
     @property
     def text(self) -> str:
         return "".join(r.text for r in self.runs)
+
+    @text.setter
+    def text(self, value: str) -> None:
+        """Replace the text. Objects in the runs (section definition, tables, pictures,
+        controls …) are kept; the text goes into the first run that held text."""
+        runs = children(self.element, "run")
+        if not runs:
+            runs = [self._new_run(self._base_char_pr())]
+        target = next((r for r in runs if child(r, "t") is not None), runs[-1])
+        for r in runs:
+            for t in children(r, "t"):
+                r.remove(t)
+            if r is not target and len(r) == 0 and len(runs) > 1:
+                self.element.remove(r)
+        if value:
+            target.append(_make_t(target, value))
+        self._touched()
+
+    def add_run(self, text: str, **fmt) -> HwpxRun:
+        base = self._base_char_pr()
+        cs = self.doc.header.derive_char_pr(base, **fmt) if fmt else base
+        run = self._new_run(cs)
+        if text:
+            run.append(_make_t(run, text))
+        self._touched()
+        return HwpxRun(self, run)
+
+    def _base_char_pr(self) -> str:
+        runs = children(self.element, "run")
+        with_text = next((r for r in runs if child(r, "t") is not None), None)
+        src = with_text if with_text is not None else (runs[-1] if runs else None)
+        return src.get("charPrIDRef", "0") if src is not None else "0"
+
+    def _new_run(self, char_pr: str) -> Element:
+        run = _make(self.element, "run", charPrIDRef=char_pr)
+        runs = children(self.element, "run")
+        if runs:
+            runs[-1].addnext(run)
+        else:
+            self.element.insert(0, run)
+        return run
 
     def _objects(self) -> Iterator[Element]:
         for r in children(self.element, "run"):
@@ -172,12 +458,67 @@ class HwpxParagraph:
         for o in self._objects():
             yield from _nested_paragraphs(self.doc, o)
 
+    def replace(self, old: str, new: str) -> int:
+        count = 0
+        own_ts = [t for r in children(self.element, "run") for t in children(r, "t")]
+        for t in own_ts:
+            here = 0
+            for n in [t, *t]:
+                attr = "text" if n is t else "tail"
+                s = getattr(n, attr)
+                if s and old in s:
+                    here += s.count(old)
+                    setattr(n, attr, s.replace(old, new))
+            if here and ("\n" in new or "\t" in new):
+                run = t.getparent()
+                run.replace(t, _make_t(run, _t_text(t)))
+            count += here
+        if count:
+            self._touched()
+        return count
 
-def _is_memo(el: Element) -> bool:
-    return localname(el.tag) == "fieldBegin" and el.get("type") == "MEMO"
+    # -- structure ------------------------------------------------------------
+
+    def insert_paragraph_after(self, text: str = "", **fmt) -> HwpxParagraph:
+        el = _make(self.element, "p", id="0")  # Hancom's attribute order: id first
+        for k in ("paraPrIDRef", "styleIDRef"):
+            if self.element.get(k) is not None:
+                el.set(k, self.element.get(k))
+        for k in ("pageBreak", "columnBreak", "merged"):
+            el.set(k, "0")
+        self.element.addnext(el)
+        p = HwpxParagraph(self.doc, el)
+        base = self._base_char_pr()
+        cs = self.doc.header.derive_char_pr(base, **fmt) if fmt else base
+        run = p._new_run(cs)
+        if text:
+            run.append(_make_t(run, text))
+        p._touched()
+        return p
+
+    def delete(self) -> None:
+        parent = self.element.getparent()
+        if any(localname(e.tag) == "secPr" for e in self.element.iter()):
+            raise ValueError("cannot delete the paragraph holding the section definition")
+        if len(children(parent, "p")) <= 1:
+            raise ValueError("a paragraph list must keep at least one paragraph")
+        self._touched()
+        parent.remove(self.element)
+
+    def _touched(self) -> None:
+        """Text changed: drop the stale layout cache and mark the section dirty."""
+        for ls in children(self.element, "linesegarray"):
+            self.element.remove(ls)
+        sec = self.doc._section_of(self.element)
+        if sec is not None:
+            sec.dirty = True
 
     def __repr__(self) -> str:
         return f"<Paragraph {self.text[:30]!r}>"
+
+
+def _is_memo(el: Element) -> bool:
+    return localname(el.tag) == "fieldBegin" and el.get("type") == "MEMO"
 
 
 def _nested_paragraphs(doc: HwpxDocument, el: Element) -> Iterator[HwpxParagraph]:
@@ -212,6 +553,18 @@ class HwpxCell:
     def text(self) -> str:
         return "\n".join(p.text for p in self.paragraphs)
 
+    @text.setter
+    def text(self, value: str) -> None:
+        lines = value.replace("\r\n", "\n").split("\n")
+        paras = self.paragraphs
+        for p in paras[1:]:
+            p.delete()
+        first = paras[0]
+        first.text = lines[0]
+        last = first
+        for line in lines[1:]:
+            last = last.insert_paragraph_after(line)
+
 
 class HwpxTable:
     def __init__(self, doc: HwpxDocument, el: Element):
@@ -225,7 +578,7 @@ class HwpxTable:
     def cols(self) -> int:
         return int(self.element.get("colCnt", 0))
 
-    @cached_property
+    @property
     def cells(self) -> list[HwpxCell]:
         return [
             HwpxCell(self.doc, tc)
@@ -238,6 +591,3 @@ class HwpxTable:
             if c.row <= row < c.row + c.row_span and c.col <= col < c.col + c.col_span:
                 return c
         raise IndexError(f"no cell at ({row}, {col})")
-
-
-__all__ = ["HwpxDocument", "_xml"]
