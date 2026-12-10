@@ -1,0 +1,61 @@
+"""Format-neutral value types shared by the HWP 5 and HWPX backends."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from enum import Enum
+
+
+class Underline(Enum):
+    NONE = "NONE"
+    BOTTOM = "BOTTOM"
+    CENTER = "CENTER"
+    TOP = "TOP"
+
+
+def color_from_colorref(v: int) -> str | None:
+    """HWP 5 ``COLORREF`` (0x00BBGGRR) → ``"#RRGGBB"``; values with a high byte mean 'none'."""
+    if v >> 24:
+        return None
+    return f"#{v & 0xFF:02X}{(v >> 8) & 0xFF:02X}{(v >> 16) & 0xFF:02X}"
+
+
+def colorref_from_color(c: str | None) -> int:
+    if c is None:
+        return 0xFFFFFFFF
+    c = parse_color(c)
+    r, g, b = int(c[1:3], 16), int(c[3:5], 16), int(c[5:7], 16)
+    return r | (g << 8) | (b << 16)
+
+
+def parse_color(c: str) -> str:
+    """Normalize '#rgb', '#rrggbb' or 'rrggbb' to '#RRGGBB'."""
+    s = c.strip().lstrip("#")
+    if len(s) == 3:
+        s = "".join(ch * 2 for ch in s)
+    if len(s) != 6 or any(ch not in "0123456789abcdefABCDEF" for ch in s):
+        raise ValueError(f"invalid color {c!r}")
+    return "#" + s.upper()
+
+
+@dataclass(frozen=True)
+class CharFormat:
+    """Character formatting of a run, as a comparable value.
+
+    ``size`` is in HWPUNIT (1 pt = 100). ``font`` is the Hangul face name
+    (the face used for the Korean script slot).
+    """
+
+    font: str | None = None
+    size: int = 1000
+    bold: bool = False
+    italic: bool = False
+    underline: Underline = Underline.NONE
+    strike: bool = False
+    superscript: bool = False
+    subscript: bool = False
+    color: str = "#000000"
+
+    @property
+    def size_pt(self) -> float:
+        return self.size / 100

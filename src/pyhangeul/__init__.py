@@ -17,6 +17,7 @@ __all__ = [
     "UnsupportedFileError",
     "detect_format",
     "extract_text",
+    "open",
 ]
 
 Source = str | PathLike[str] | bytes
@@ -43,3 +44,17 @@ def extract_text(source: Source) -> str:
     from .hwpx.package import HwpxPackage
 
     return hwpx_text(HwpxPackage(data))
+
+
+def open(source: Source):
+    """Open an HWP 5.0 or HWPX document (format detected from content)."""
+    data = _read(source)
+    if detect(data) is Format.HWP5:
+        from .hwp5.document import Hwp5Document
+        from .hwp5.file import Hwp5File
+
+        return Hwp5Document(Hwp5File(data))
+    from .hwpx.document import HwpxDocument
+    from .hwpx.package import HwpxPackage
+
+    return HwpxDocument(HwpxPackage(data))
