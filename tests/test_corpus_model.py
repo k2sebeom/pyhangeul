@@ -142,3 +142,17 @@ def test_hwp5_and_hwpx_versions_agree(folder: Path):
         assert [(key(c), c.row_span, c.col_span, c.text) for c in sorted(ta.cells, key=key)] == [
             (key(c), c.row_span, c.col_span, c.text) for c in sorted(tb.cells, key=key)
         ]
+
+
+@pytest.mark.parametrize(
+    "folder",
+    [pytest.param(p, id=p.name) for p in _pairs()]
+    or [pytest.param(None, marks=pytest.mark.skip(reason="corpus not fetched"))],
+)
+def test_hwp5_and_hwpx_paragraph_formats_agree(folder: Path):
+    """Hancom saved each pair from one document: the paragraph formats must read the same."""
+    a = pyhangeul.open(folder / "from.hwp")
+    b = pyhangeul.open(folder / "from.hwpx")
+    fa = [p.para_format for p in a.iter_paragraphs()]
+    fb = [p.para_format for p in b.iter_paragraphs()]
+    assert fa == fb

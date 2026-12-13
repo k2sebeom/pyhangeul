@@ -48,6 +48,19 @@ class Para(NamedTuple):
     spacing: int
 
 
+class Chars(NamedTuple):
+    """Character shape of the first run of a top-level body paragraph (Hangul slot values)."""
+
+    spacing: int
+    ratio: int
+    relative_size: int
+    offset: int
+    shade: str  # "#RRGGBB" or "none"
+    mark: str  # NONE, DOT_ABOVE …
+    hangul: str  # face names
+    latin: str
+
+
 class Result(NamedTuple):
     ok: bool
     text: str  # extracted text, or the error message
@@ -55,6 +68,7 @@ class Result(NamedTuple):
     headers_footers: list[HeaderFooter]
     tables: list[Table]  # nested ones right after their parent
     paras: list[Para]
+    chars: list[Chars]
 
 
 def java_read_full(paths: list[Path]) -> dict[str, tuple[bool, str, list[Picture]]]:
@@ -74,8 +88,8 @@ def java_read_results(paths: list[Path]) -> dict[str, Result]:
             timeout=900,
         )
         for line in res.stdout.splitlines():
-            fields = [*line.split("\t", 6), "", "", "", "", ""]
-            status, path, payload, pics, hfs, tbls, prs = fields[:7]
+            fields = [*line.split("\t", 7), "", "", "", "", "", ""]
+            status, path, payload, pics, hfs, tbls, prs, chs = fields[:8]
             if status == "OK":
                 found = []
                 for item in filter(None, pics.split(";")):
@@ -100,10 +114,14 @@ def java_read_results(paths: list[Path]) -> dict[str, Result]:
                 for item in filter(None, prs.split(";")):
                     a, *nums, kind, val = item.split(":")
                     paras.append(Para(a, *map(int, nums), kind, int(val)))
+                chars = []
+                for item in filter(None, chs.split(";")):
+                    *nums, shade, mark, hangul, latin = item.split(":", 7)
+                    chars.append(Chars(*map(int, nums), shade, mark, hangul, latin))
                 text = base64.b64decode(payload).decode("utf-8", "replace")
-                out[path] = Result(True, text, found, heads, tables, paras)
+                out[path] = Result(True, text, found, heads, tables, paras, chars)
             elif status == "FAIL":
-                out[path] = Result(False, payload, [], [], [], [])
+                out[path] = Result(False, payload, [], [], [], [], [])
     return out
 
 

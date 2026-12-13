@@ -6,6 +6,8 @@
 // headers: "H|F:BOTH|EVEN|ODD:base64(text)" for each top-level header/footer, ";"-separated.
 // paras: "ALIGN:left:right:indent:before:after:KIND:value" for each top-level body paragraph
 // (lengths in HWPUNIT: the HWPX case branch, HWP 5 values halved), ";"-separated.
+// chars: "spacing:ratio:relSz:offset:shade:MARK:hangulFace:latinFace" (Hangul slot values) of
+// the first run of each top-level body paragraph, ";"-separated (shade: #RRGGBB or none).
 // tables: "depth:rows:cols:width:cells" for each table (nested ones after their parent),
 // ";"-separated; cells are "row.col.rowSpan.colSpan.width.height", ","-separated.
 import java.io.FileInputStream;
@@ -174,6 +176,53 @@ public class Oracle {
             ps.getBottomParaSpace() / 2, kinds[kind], value);
     }
 
+    static final String[] MARKS = {"NONE", "DOT_ABOVE", "RING_ABOVE", "TILDE", "CARON", "SIDE", "COLON",
+        "GRAVE_ACCENT", "ACUTE_ACCENT", "CIRCUMFLEX", "MACRON", "HOOK_ABOVE", "DOT_BELOW"};
+
+    static void addChar(StringBuilder out, long spacing, long ratio, long relSz, long offset, String shade,
+                        String mark, String hangul, String latin) {
+        if (out.length() > 0) out.append(';');
+        out.append(spacing).append(':').append(ratio).append(':').append(relSz).append(':').append(offset)
+            .append(':').append(shade).append(':').append(mark).append(':').append(hangul).append(':').append(latin);
+    }
+
+    static String hwpxFace(kr.dogfoot.hwpxlib.object.HWPXFile f, String lang, String id) {
+        kr.dogfoot.hwpxlib.object.content.header_xml.references.Fontfaces ffs = f.headerXMLFile().refList().fontfaces();
+        for (int i = 0; i < ffs.countOfFontface(); i++) {
+            kr.dogfoot.hwpxlib.object.content.header_xml.references.Fontface ff = ffs.getFontface(i);
+            if (!ff.lang().toString().equalsIgnoreCase(lang)) continue;
+            for (kr.dogfoot.hwpxlib.object.content.header_xml.references.fontface.Font font : ff.fonts()) {
+                if (font.id().equals(id)) return font.face();
+            }
+        }
+        return "?";
+    }
+
+    static void hwpxChar(kr.dogfoot.hwpxlib.object.HWPXFile f, kr.dogfoot.hwpxlib.object.content.section_xml.paragraph.Para para, StringBuilder out) {
+        String id = para.countOfRun() > 0 ? para.getRun(0).charPrIDRef() : "0";
+        for (kr.dogfoot.hwpxlib.object.content.header_xml.references.CharPr cp :
+                f.headerXMLFile().refList().charProperties().items()) {
+            if (!cp.id().equals(id)) continue;
+            String shade = cp.shadeColor() == null ? "none" : cp.shadeColor();
+            addChar(out, cp.spacing().hangul(), cp.ratio().hangul(), cp.relSz().hangul(), cp.offset().hangul(),
+                shade.startsWith("#") ? shade.toUpperCase() : "none", cp.symMark() == null ? "NONE" : cp.symMark().str(),
+                hwpxFace(f, "HANGUL", cp.fontRef().hangul()), hwpxFace(f, "LATIN", cp.fontRef().latin()));
+            return;
+        }
+        addChar(out, 0, 0, 0, 0, "?", "?", "?", "?");
+    }
+
+    static void hwpChar(kr.dogfoot.hwplib.object.HWPFile f, kr.dogfoot.hwplib.object.bodytext.paragraph.Paragraph para, StringBuilder out) {
+        int id = (int) para.getCharShape().getPositonShapeIdPairList().get(0).getShapeId();
+        kr.dogfoot.hwplib.object.docinfo.CharShape cs = f.getDocInfo().getCharShapeList().get(id);
+        long shade = cs.getShadeColor().getValue();
+        String shadeStr = (shade >>> 24) != 0 ? "none" : String.format("#%02X%02X%02X", shade & 0xFF, (shade >> 8) & 0xFF, (shade >> 16) & 0xFF);
+        addChar(out, cs.getCharSpaces().getHangul(), cs.getRatios().getHangul(), cs.getRelativeSizes().getHangul(),
+            cs.getCharOffsets().getHangul(), shadeStr, MARKS[cs.getProperty().getEmphasisSort().getValue()],
+            f.getDocInfo().getHangulFaceNameList().get(cs.getFaceNameIds().getHangul()).getName(),
+            f.getDocInfo().getEnglishFaceNameList().get(cs.getFaceNameIds().getLatin()).getName());
+    }
+
     public static void main(String[] args) {
         for (String path : args) {
             try {
@@ -184,6 +233,7 @@ public class Oracle {
                 StringBuilder hfs = new StringBuilder();
                 StringBuilder tables = new StringBuilder();
                 StringBuilder paras = new StringBuilder();
+                StringBuilder chars = new StringBuilder();
                 if (magic[0] == 'P' && magic[1] == 'K') {
                     kr.dogfoot.hwpxlib.object.HWPXFile f =
                         kr.dogfoot.hwpxlib.reader.HWPXReader.fromFilepath(path);
@@ -197,6 +247,7 @@ public class Oracle {
                     for (kr.dogfoot.hwpxlib.object.content.section_xml.SectionXMLFile sec : f.sectionXMLFileList().items()) {
                         for (kr.dogfoot.hwpxlib.object.content.section_xml.paragraph.Para para : sec.paras()) {
                             hwpxPara(f, para.paraPrIDRef(), paras);
+                            hwpxChar(f, para, chars);
                             for (kr.dogfoot.hwpxlib.object.content.section_xml.paragraph.Run run : para.runs()) {
                                 for (kr.dogfoot.hwpxlib.object.content.section_xml.paragraph.RunItem item : run.runItems()) {
                                     if (item instanceof kr.dogfoot.hwpxlib.object.content.section_xml.paragraph.Ctrl) {
@@ -231,6 +282,7 @@ public class Oracle {
                     for (kr.dogfoot.hwplib.object.bodytext.Section sec : f.getBodyText().getSectionList()) {
                         for (kr.dogfoot.hwplib.object.bodytext.paragraph.Paragraph para : sec.getParagraphs()) {
                             hwpPara(f, para.getHeader().getParaShapeId(), paras);
+                            hwpChar(f, para, chars);
                             if (para.getControlList() == null) continue;
                             for (kr.dogfoot.hwplib.object.bodytext.control.Control c : para.getControlList()) {
                                 if (c instanceof kr.dogfoot.hwplib.object.bodytext.control.ControlHeader) {
@@ -249,7 +301,7 @@ public class Oracle {
                 }
                 System.out.println("OK\t" + path + "\t"
                     + Base64.getEncoder().encodeToString(text.getBytes(StandardCharsets.UTF_8))
-                    + "\t" + pics + "\t" + hfs + "\t" + tables + "\t" + paras);
+                    + "\t" + pics + "\t" + hfs + "\t" + tables + "\t" + paras + "\t" + chars);
             } catch (Throwable e) {
                 String msg = (e.getClass().getSimpleName() + ": " + e.getMessage()).replace('\n', ' ').replace('\t', ' ');
                 System.out.println("FAIL\t" + path + "\t" + msg);

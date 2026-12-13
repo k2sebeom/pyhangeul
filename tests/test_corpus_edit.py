@@ -52,6 +52,7 @@ def _edit(doc, rng: random.Random) -> list[str]:
     doc.add_picture(PNG)
     p = doc.add_paragraph(rng.choice(WORDS))
     p.add_run("굵게", bold=True, size=rng.choice([900, 1000, 1400]))
+    p.add_run("좁게", spacing=rng.choice([-8, -3]), ratio=rng.choice([90, 100]), shade_color="#FFFF00")
     p.add_run("색", color=rng.choice(["#FF0000", "#00AA00"]), italic=rng.random() < 0.5)
     return expected
 
@@ -113,7 +114,7 @@ def test_java_oracle_reads_edited_corpus(tmp_path):
     for src, out in zip(originals, outputs, strict=True):
         if str(src) not in res or not res[str(src)].ok:
             continue  # the oracle cannot read the Hancom original either
-        ok, text, pics, hfs, *_ = res.get(str(out), (False, "no answer", [], [], [], []))
+        ok, text, pics, hfs, *_ = res.get(str(out), (False, "no answer", [], [], [], [], []))
         name = str(src.relative_to(REFERENCES))
         if not ok:
             bad.append((name, text[:200]))
