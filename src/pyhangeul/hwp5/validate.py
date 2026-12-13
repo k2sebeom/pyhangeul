@@ -12,6 +12,7 @@ import struct
 from typing import TYPE_CHECKING
 
 from .document import section_tail_start
+from .headerfooter import CTRL_FOOT, CTRL_HEAD
 from .records import Record
 from .structs import (
     LANGS,
@@ -126,10 +127,12 @@ def _check_list(records, header, ctx, limits, problems) -> None:
         for c in p.children_of(Tag.CTRL_HEADER):
             if c.child(Tag.TABLE) is not None:
                 _check_table(c, f"{ctx}/p{i}", problems)
+            if _is_header_footer(c):
+                _check_header_footer(c, f"{ctx}/p{i}", problems)
             for j, (lh, sub) in enumerate(_lists(c.children)):
                 if len(lh.payload) >= 4:
                     declared = struct.unpack_from("<h", lh.payload)[0]
-                    if declared != len(sub) and _is_cell_like(c, lh):
+                    if declared != len(sub) and (_is_cell_like(c, lh) or _is_header_footer(c)):
                         problems.append(
                             f"{ctx}/p{i}: list {j} declares {declared} paragraphs, has {len(sub)}"
                         )
@@ -165,6 +168,27 @@ def _check_table(ctrl: Record, ctx: str, problems: list[str]) -> None:
         ):
             problems.append(f"{ctx}: cell ({c.row},{c.col}) outside the {rows}x{cols} table")
             break
+
+
+def _is_header_footer(ctrl: Record) -> bool:
+    return len(ctrl.payload) >= 4 and struct.unpack_from("<I", ctrl.payload)[0] in (
+        CTRL_HEAD,
+        CTRL_FOOT,
+    )
+
+
+def _check_header_footer(ctrl: Record, ctx: str, problems: list[str]) -> None:
+    kind = "footer" if struct.unpack_from("<I", ctrl.payload)[0] == CTRL_FOOT else "header"
+    if len(ctrl.payload) < 8:
+        problems.append(f"{ctx}: {kind} CTRL_HEADER too short")
+    elif struct.unpack_from("<I", ctrl.payload, 4)[0] & 3 == 3:
+        problems.append(f"{ctx}: {kind} applies to an unknown page type")
+    if not ctrl.children or ctrl.children[0].tag != Tag.LIST_HEADER:
+        problems.append(f"{ctx}: {kind} does not start with a LIST_HEADER")
+    elif len(ctrl.children[0].payload) < 16:
+        problems.append(f"{ctx}: {kind} LIST_HEADER too short")
+    elif not any(r.tag == Tag.PARA_HEADER for r in ctrl.children):
+        problems.append(f"{ctx}: {kind} has no paragraphs")
 
 
 def _is_cell_like(ctrl: Record, lh: Record) -> bool:

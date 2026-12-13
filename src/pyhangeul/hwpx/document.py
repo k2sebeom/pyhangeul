@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import itertools
 import posixpath
 import random
 from collections.abc import Iterator
@@ -15,7 +16,8 @@ from .. import _xml
 from .. import image as img
 from .._xml import Element, child, children, localname
 from ..errors import UnsupportedFileError
-from ..model import CharFormat, Underline, parse_color
+from ..model import CharFormat, PageType, Underline, parse_color
+from . import headerfooter as hwpx_hf
 from . import picture as hwpx_picture
 from . import table as hwpx_table
 from .extract import _t_text
@@ -93,6 +95,15 @@ class Header:
         fills.set("itemCnt", str(len(items) + 1))
         self.dirty = True
         return new.get("id")
+
+    def find_style(self, *names: str) -> Element | None:
+        """The first style whose name or engName is one of ``names``."""
+        for el in self.root.iter():
+            if localname(el.tag) == "style" and (
+                el.get("name") in names or el.get("engName") in names
+            ):
+                return el
+        return None
 
     def style_char_pr(self, style_id: str | None) -> str | None:
         for el in self.root.iter():
@@ -283,6 +294,24 @@ class HwpxDocument:
     def pictures(self) -> list[HwpxPicture]:
         return [x for p in self.iter_paragraphs() for x in p.pictures]
 
+    @property
+    def headers(self) -> list[HwpxHeaderFooter]:
+        """Every header (머리말) in the document, in reading order."""
+        return [h for s in self.sections for h in s.headers]
+
+    @property
+    def footers(self) -> list[HwpxHeaderFooter]:
+        """Every footer (꼬리말) in the document, in reading order."""
+        return [f for s in self.sections for f in s.footers]
+
+    def add_header(self, text: str = "", *, page="both") -> HwpxHeaderFooter:
+        """Add a header from the first page on (``page``: 'both', 'even' or 'odd')."""
+        return self.sections[0].add_header(text, page=page)
+
+    def add_footer(self, text: str = "", *, page="both") -> HwpxHeaderFooter:
+        """Add a footer from the first page on (``page``: 'both', 'even' or 'odd')."""
+        return self.sections[0].add_footer(text, page=page)
+
     def _embed(self, data: bytes) -> tuple[str, img.ImageInfo]:
         info = img.probe(data)
         taken = set(self.pkg.manifest) | {
@@ -306,6 +335,12 @@ class HwpxDocument:
         if not old:
             raise ValueError("old must not be empty")
         return sum(p.replace(old, new) for p in list(self.iter_paragraphs()))
+
+    def _header_footer_elements(self) -> Iterator[Element]:
+        for s in self.sections:
+            for el in s.root.iter():
+                if localname(el.tag) in ("header", "footer"):
+                    yield el
 
     def _section_of(self, el: Element) -> HwpxSection | None:
         root = el.getroottree().getroot()
@@ -358,19 +393,49 @@ class HwpxSection:
         return self.paragraphs[-1].insert_paragraph_after().add_picture(image, **kw)
 
     @property
+    def headers(self) -> list[HwpxHeaderFooter]:
+        return [x for x in self._headers_footers() if not x.is_footer]
+
+    @property
+    def footers(self) -> list[HwpxHeaderFooter]:
+        return [x for x in self._headers_footers() if x.is_footer]
+
+    def _headers_footers(self) -> list[HwpxHeaderFooter]:
+        out = []
+        for p in self.paragraphs:
+            for q in (p, *p.iter_nested()):
+                out += q.headers_footers
+        return out
+
+    def add_header(self, text: str = "", *, page="both") -> HwpxHeaderFooter:
+        """Add a header to the section's first paragraph (it applies from the section start)."""
+        return self.paragraphs[0].add_header_footer(text, footer=False, page=page)
+
+    def add_footer(self, text: str = "", *, page="both") -> HwpxHeaderFooter:
+        return self.paragraphs[0].add_header_footer(text, footer=True, page=page)
+
+    def _page_pr(self) -> Element | None:
+        return next((e for e in self.root.iter() if localname(e.tag) == "pagePr"), None)
+
+    @property
     def text_width(self) -> int:
         """Body width of the section's page (paper width minus left/right margins)."""
-        for el in self.root.iter():
-            if localname(el.tag) == "pagePr":
-                m = child(el, "margin")
-                w = int(el.get("width", "59528"))
-                if el.get("landscape") == "NARROWLY":
-                    w = int(el.get("height", "84188"))
-                if m is not None:
-                    w -= int(m.get("left", "0")) + int(m.get("right", "0"))
-                    w -= int(m.get("gutter", "0"))
-                return w
-        return 42520
+        el = self._page_pr()
+        if el is None:
+            return 42520
+        m = child(el, "margin")
+        w = int(el.get("width", "59528"))
+        if el.get("landscape") == "NARROWLY":
+            w = int(el.get("height", "84188"))
+        if m is not None:
+            w -= int(m.get("left", "0")) + int(m.get("right", "0"))
+            w -= int(m.get("gutter", "0"))
+        return w
+
+    def _margin(self, footer: bool) -> int:
+        el = self._page_pr()
+        m = child(el, "margin") if el is not None else None
+        return int(m.get("footer" if footer else "header", "4252")) if m is not None else 4252
 
 
 def _make_t(run: Element, text: str) -> Element:
@@ -646,6 +711,66 @@ class HwpxParagraph:
         self._touched()
         return HwpxPicture(self.doc, el)
 
+    @property
+    def headers_footers(self) -> list[HwpxHeaderFooter]:
+        """Headers and footers defined in this paragraph (they apply from its page on)."""
+        return [
+            HwpxHeaderFooter(self.doc, el, self)
+            for o in self._objects()
+            if localname(o.tag) == "ctrl"
+            for el in o
+            if localname(el.tag) in ("header", "footer")
+        ]
+
+    def add_header_footer(self, text: str = "", *, footer: bool, page="both") -> HwpxHeaderFooter:
+        """Define a header (or footer) here, after the section/column definitions."""
+        page = PageType.coerce(page)
+        kind = "footer" if footer else "header"
+        if any(x.is_footer == footer and x.page is page for x in self.headers_footers):
+            raise ValueError(f"this paragraph already has a {kind} for {page.name} pages")
+        doc, header = self.doc, self.doc.header
+        sec = doc._section_of(self.element)
+        style = header.find_style(*_HEADER_STYLE_NAMES)
+        if style is None:
+            style_id = self.element.get("styleIDRef", "0")
+            para_pr = self.element.get("paraPrIDRef", "0")
+            char_pr = header.style_char_pr(style_id) or self._base_char_pr()
+        else:
+            style_id, para_pr = style.get("id"), style.get("paraPrIDRef", "0")
+            char_pr = style.get("charPrIDRef", "0")
+        ctrl, el = hwpx_hf.build(
+            _ns(self.element),
+            footer=footer,
+            page=page,
+            index=max((_int(e.get("id")) for e in doc._header_footer_elements()), default=0) + 1,
+            width=sec.text_width if sec else 42520,
+            height=sec._margin(footer) if sec else 4252,
+            para_pr=para_pr,
+            style=style_id,
+            char_pr=char_pr,
+        )
+        # After the section/column definitions and earlier headers, before any text.
+        runs = children(self.element, "run")
+        anchor = None
+        for r in runs:
+            items = [i for i in r if localname(i.tag) != ""]
+            lead = list(itertools.takewhile(_is_definition, items))
+            if lead:
+                anchor = lead[-1]
+            if len(lead) < len(items):
+                break
+        if anchor is not None:
+            anchor.addnext(ctrl)
+        elif runs:
+            runs[0].insert(0, ctrl)
+        else:
+            self._new_run(self._base_char_pr()).append(ctrl)
+        self._touched()
+        made = HwpxHeaderFooter(doc, el, self)
+        if text:
+            made.text = text
+        return made
+
     def delete(self) -> None:
         parent = self.element.getparent()
         if any(localname(e.tag) == "secPr" for e in self.element.iter()):
@@ -667,6 +792,26 @@ class HwpxParagraph:
         return f"<Paragraph {self.text[:30]!r}>"
 
 
+_HEADER_STYLE_NAMES = ("머리말", "Header")
+
+
+def _is_definition(el: Element) -> bool:
+    """Section/column definitions and header/footer controls at the start of a section."""
+    name = localname(el.tag)
+    if name == "secPr":
+        return True
+    return name == "ctrl" and all(
+        localname(c.tag) in ("colPr", "header", "footer") for c in el if localname(c.tag)
+    )
+
+
+def _int(v: str | None) -> int:
+    try:
+        return int(v or 0)
+    except ValueError:
+        return 0
+
+
 def _is_memo(el: Element) -> bool:
     return localname(el.tag) == "fieldBegin" and el.get("type") == "MEMO"
 
@@ -683,21 +828,19 @@ def _nested_paragraphs(doc: HwpxDocument, el: Element) -> Iterator[HwpxParagraph
             yield from _nested_paragraphs(doc, c)
 
 
-class HwpxCell:
-    def __init__(self, doc: HwpxDocument, el: Element):
-        self.doc, self.element = doc, el
-        addr, span = child(el, "cellAddr"), child(el, "cellSpan")
-        self.row = int(addr.get("rowAddr", 0)) if addr is not None else 0
-        self.col = int(addr.get("colAddr", 0)) if addr is not None else 0
-        self.row_span = int(span.get("rowSpan", 1)) if span is not None else 1
-        self.col_span = int(span.get("colSpan", 1)) if span is not None else 1
+class _SubList:
+    """A paragraph list owned by an object: a table cell, a header or a footer."""
+
+    doc: HwpxDocument
+    element: Element
+
+    def _sub_list(self) -> Element:
+        sub = child(self.element, "subList")
+        return self.element if sub is None else sub  # bare <hp:p> children: third-party files
 
     @property
     def paragraphs(self) -> list[HwpxParagraph]:
-        sub = child(self.element, "subList")
-        if sub is None:  # not Hancom-conformant, but seen in third-party files
-            sub = self.element
-        return [HwpxParagraph(self.doc, p) for p in children(sub, "p")]
+        return [HwpxParagraph(self.doc, p) for p in children(self._sub_list(), "p")]
 
     @property
     def text(self) -> str:
@@ -705,6 +848,7 @@ class HwpxCell:
 
     @text.setter
     def text(self, value: str) -> None:
+        """Set the text; each line becomes a paragraph (the first one's format is kept)."""
         lines = value.replace("\r\n", "\n").split("\n")
         paras = self.paragraphs
         for p in paras[1:]:
@@ -714,6 +858,71 @@ class HwpxCell:
         last = first
         for line in lines[1:]:
             last = last.insert_paragraph_after(line)
+
+
+class HwpxHeaderFooter(_SubList):
+    """A header (``hp:header``) or footer (``hp:footer``) with its paragraphs."""
+
+    def __init__(self, doc: HwpxDocument, el: Element, owner: HwpxParagraph):
+        self.doc, self.element, self.owner = doc, el, owner
+
+    def __eq__(self, other) -> bool:
+        return isinstance(other, HwpxHeaderFooter) and other.element is self.element
+
+    def __hash__(self) -> int:
+        return hash(self.element)
+
+    @property
+    def is_footer(self) -> bool:
+        return localname(self.element.tag) == "footer"
+
+    @property
+    def kind(self) -> str:
+        return "footer" if self.is_footer else "header"
+
+    @property
+    def page(self) -> PageType:
+        """Pages it applies to: ``PageType.BOTH``, ``EVEN`` or ``ODD``."""
+        try:
+            return PageType(self.element.get("applyPageType", "BOTH"))
+        except ValueError:
+            return PageType.BOTH
+
+    @page.setter
+    def page(self, value) -> None:
+        page = PageType.coerce(value)
+        if page is self.page:
+            return
+        if any(
+            x.is_footer == self.is_footer and x.page is page for x in self.owner.headers_footers
+        ):
+            raise ValueError(f"this paragraph already has a {self.kind} for {page.name} pages")
+        self.element.set("applyPageType", page.value)
+        self.owner._touched()
+
+    def delete(self) -> None:
+        """Remove this header/footer from the document."""
+        ctrl = self.element.getparent()
+        ctrl.remove(self.element)
+        if not any(localname(c.tag) for c in ctrl):  # an empty <hp:ctrl> goes too
+            run = ctrl.getparent()
+            run.remove(ctrl)
+            if len(run) == 0 and len(children(self.owner.element, "run")) > 1:
+                self.owner.element.remove(run)
+        self.owner._touched()
+
+    def __repr__(self) -> str:
+        return f"<{self.kind.title()} {self.page.name} {self.text[:30]!r}>"
+
+
+class HwpxCell(_SubList):
+    def __init__(self, doc: HwpxDocument, el: Element):
+        self.doc, self.element = doc, el
+        addr, span = child(el, "cellAddr"), child(el, "cellSpan")
+        self.row = int(addr.get("rowAddr", 0)) if addr is not None else 0
+        self.col = int(addr.get("colAddr", 0)) if addr is not None else 0
+        self.row_span = int(span.get("rowSpan", 1)) if span is not None else 1
+        self.col_span = int(span.get("colSpan", 1)) if span is not None else 1
 
 
 class HwpxTable:

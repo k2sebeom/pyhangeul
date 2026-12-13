@@ -20,6 +20,28 @@ class Underline(Enum):
         return value if isinstance(value, cls) else cls(value)
 
 
+class PageType(Enum):
+    """Pages a header or footer applies to."""
+
+    BOTH = "BOTH"
+    EVEN = "EVEN"
+    ODD = "ODD"
+
+    @classmethod
+    def coerce(cls, value) -> PageType:
+        """PageType or its name in any case ('both', 'even', 'odd')."""
+        if isinstance(value, cls):
+            return value
+        try:
+            return cls(str(value).upper())
+        except ValueError:
+            raise ValueError(f"page must be 'both', 'even' or 'odd', not {value!r}") from None
+
+
+# HWP 5 stores the page type as 0/1/2 (hwplib HeaderFooterApplyPage).
+PAGE_TYPE_CODES = {PageType.BOTH: 0, PageType.EVEN: 1, PageType.ODD: 2}
+
+
 def color_from_colorref(v: int) -> str | None:
     """HWP 5 ``COLORREF`` (0x00BBGGRR) → ``"#RRGGBB"``; values with a high byte mean 'none'."""
     if v >> 24:

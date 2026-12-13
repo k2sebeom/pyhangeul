@@ -9,7 +9,8 @@ from functools import cached_property
 from pathlib import Path
 
 from .. import image as img
-from ..model import CharFormat, Underline, color_from_colorref, colorref_from_color
+from ..model import CharFormat, PageType, Underline, color_from_colorref, colorref_from_color
+from . import headerfooter as hf
 from . import picture as pic
 from . import table as tbl
 from .edit import (
@@ -210,6 +211,17 @@ class DocInfo:
                 return cs
         return 0
 
+    def find_style(self, *names: str) -> int | None:
+        """Id of the first style whose Korean or English name is one of ``names``."""
+        for i, s in enumerate(self.styles):
+            if s.name in names or s.eng_name in names:
+                return i
+        return None
+
+    def para_shape_payload(self, para_shape_id: int) -> bytes:
+        flat = [r for root in self.roots for r in root.walk() if r.tag == Tag.PARA_SHAPE]
+        return flat[para_shape_id].payload if 0 <= para_shape_id < len(flat) else b""
+
     def face(self, lang: str, idx: int) -> str | None:
         names = self.face_names.get(lang, [])
         return names[idx].name if 0 <= idx < len(names) else None
@@ -287,6 +299,31 @@ class Hwp5Document:
     @property
     def pictures(self) -> list[Hwp5Picture]:
         return [x for p in self.iter_paragraphs() for x in p.pictures]
+
+    @property
+    def headers(self) -> list[Hwp5HeaderFooter]:
+        """Every header (머리말) in the document, in reading order."""
+        return [h for s in self.sections for h in s.headers]
+
+    @property
+    def footers(self) -> list[Hwp5HeaderFooter]:
+        """Every footer (꼬리말) in the document, in reading order."""
+        return [f for s in self.sections for f in s.footers]
+
+    def add_header(self, text: str = "", *, page="both") -> Hwp5HeaderFooter:
+        """Add a header from the first page on (``page``: 'both', 'even' or 'odd')."""
+        return self.sections[0].add_header(text, page=page)
+
+    def add_footer(self, text: str = "", *, page="both") -> Hwp5HeaderFooter:
+        """Add a footer from the first page on (``page``: 'both', 'even' or 'odd')."""
+        return self.sections[0].add_footer(text, page=page)
+
+    def _header_footer_ctrls(self) -> Iterator[Record]:
+        for s in self.sections:
+            for root in s.roots:
+                for r in root.walk():
+                    if r.tag == Tag.CTRL_HEADER and _ctrl_id(r) in (hf.CTRL_HEAD, hf.CTRL_FOOT):
+                        yield r
 
     def _embed(self, data: bytes) -> tuple[int, img.ImageInfo]:
         info = img.probe(data)
@@ -381,9 +418,8 @@ class _ParaList:
         if self.header is None:
             _move_section_tail(paras)
         if self.header is not None:
-            h = CellListHeader.parse(self.header.payload)
-            h.para_count = len(paras)
-            self.header.payload = h.to_bytes()
+            # Every LIST_HEADER (cell, header/footer, note …) starts with the paragraph count.
+            self.header.payload = struct.pack("<i", len(paras)) + self.header.payload[4:]
 
 
 def section_tail_start(para: Record) -> int | None:
@@ -438,18 +474,49 @@ class Hwp5Section:
         return p.add_picture(image, **kw)
 
     @property
-    def text_width(self) -> int:
-        """Body width of the section's page (paper width minus left/right margins and gutter)."""
+    def headers(self) -> list[Hwp5HeaderFooter]:
+        return [x for x in self._headers_footers() if not x.is_footer]
+
+    @property
+    def footers(self) -> list[Hwp5HeaderFooter]:
+        return [x for x in self._headers_footers() if x.is_footer]
+
+    def _headers_footers(self) -> list[Hwp5HeaderFooter]:
+        out = []
+        for p in self.paragraphs:
+            for q in (p, *p.iter_nested()):
+                out += q.headers_footers
+        return out
+
+    def add_header(self, text: str = "", *, page="both") -> Hwp5HeaderFooter:
+        """Add a header to the section's first paragraph (it applies from the section start)."""
+        return self.paragraphs[0].add_header_footer(text, footer=False, page=page)
+
+    def add_footer(self, text: str = "", *, page="both") -> Hwp5HeaderFooter:
+        return self.paragraphs[0].add_header_footer(text, footer=True, page=page)
+
+    def _page_def(self) -> tuple[int, ...] | None:
+        """PAGE_DEF: width, height, left, right, top, bottom, header, footer, gutter, attr."""
         for r in self.roots:
             for rec in r.walk():
                 if rec.tag == Tag.PAGE_DEF and len(rec.payload) >= 40:
-                    w, h, left, right, *_rest, gutter, attr = struct.unpack_from(
-                        "<10I", rec.payload
-                    )
-                    if attr & 1:  # landscape: the stored paper size is portrait
-                        w = h
-                    return w - left - right - gutter
-        return 42520
+                    return struct.unpack_from("<10I", rec.payload)
+        return None
+
+    @property
+    def text_width(self) -> int:
+        """Body width of the section's page (paper width minus left/right margins and gutter)."""
+        pd = self._page_def()
+        if pd is None:
+            return 42520
+        w, h, left, right, *_rest, gutter, attr = pd
+        if attr & 1:  # landscape: the stored paper size is portrait
+            w = h
+        return w - left - right - gutter
+
+    def _margin(self, footer: bool) -> int:
+        pd = self._page_def()
+        return pd[7 if footer else 6] if pd else 4252
 
 
 _TEXTLIKE = frozenset({9, 10, 24, 30, 31})
@@ -653,6 +720,62 @@ class Hwp5Paragraph:
         _fit_last_line(self.record, h)
         return Hwp5Picture(self.doc, ctrl)
 
+    @property
+    def headers_footers(self) -> list[Hwp5HeaderFooter]:
+        """Headers and footers defined in this paragraph (they apply from its page on)."""
+        return [
+            Hwp5HeaderFooter(self.doc, c, self)
+            for c in self.controls
+            if _ctrl_id(c) in (hf.CTRL_HEAD, hf.CTRL_FOOT)
+        ]
+
+    def add_header_footer(self, text: str = "", *, footer: bool, page="both") -> Hwp5HeaderFooter:
+        """Define a header (or footer) here, after the section/column definitions."""
+        page = PageType.coerce(page)
+        kind = "footer" if footer else "header"
+        if any(x.is_footer == footer and x.page is page for x in self.headers_footers):
+            raise ValueError(f"this paragraph already has a {kind} for {page.name} pages")
+        doc, level = self.doc, self.record.level
+        version = doc.file.header.version
+        width = self.section.text_width if self.section else 42520
+        height = self.section._margin(footer) if self.section else 4252
+        index = max((hf.create_index(c) for c in doc._header_footer_ctrls()), default=0) + 1
+        ctrl = hf.ctrl_header(level + 1, footer, page, index, version)
+        ctrl.children = [
+            hf.list_header(level + 2, footer, width, height, version),
+            self._header_paragraph(level + 2, width),
+        ]
+        tokens = self._tokens()
+        i = 0
+        while i < len(tokens) and tokens[i].code in (2, hf.CODE):  # secd/cold, other headers
+            i += 1
+        cs = tokens[min(i, len(tokens) - 1)].cs if tokens else 0
+        data = struct.pack("<I", hf.CTRL_FOOT if footer else hf.CTRL_HEAD) + bytes(8)
+        seg = Segment(Kind.EXTENDED, 0, code=hf.CODE, data=data)
+        tokens.insert(i, Token(cs, seg=seg, ctrl=ctrl))
+        self._commit(tokens)
+        made = Hwp5HeaderFooter(doc, ctrl, self)
+        if text:
+            made.text = text
+        return made
+
+    def _header_paragraph(self, level: int, width: int) -> Record:
+        """An empty paragraph in the "머리말" style, laid out for a ``width``-wide list."""
+        info = self.doc.docinfo
+        style = info.find_style(*hf.HEADER_STYLE_NAMES)
+        rec = new_paragraph_record(self.record, level)
+        h = ParaHeader.parse(rec.payload)
+        if style is not None:
+            h.style_id = style
+            h.para_shape_id = info.styles[style].para_shape_id
+        rec.payload = h.to_bytes()
+        cs = info.style_char_shape(h.style_id)
+        write_tokens(rec, [char_token(PARA_BREAK, cs)])
+        spacing = hf.line_spacing(info.para_shape_payload(h.para_shape_id))
+        tbl.set_line_seg(rec, hf.line_seg(info.char_format(cs).size, width, spacing))
+        set_last_in_list([rec])
+        return rec
+
     def iter_nested(self) -> Iterator[Hwp5Paragraph]:
         """Paragraphs inside this paragraph's controls (cells, text boxes, notes …)."""
         for c in self.controls:
@@ -801,10 +924,89 @@ def _ctrl_id(r: Record) -> int:
     return struct.unpack_from("<I", r.payload)[0] if len(r.payload) >= 4 else 0
 
 
-class Hwp5Cell:
+class _SubList:
+    """A paragraph list owned by a control: a table cell, a header or a footer."""
+
+    doc: Hwp5Document
+    section: Hwp5Section | None
+    _list: _ParaList
+
+    @property
+    def paragraphs(self) -> list[Hwp5Paragraph]:
+        return [Hwp5Paragraph(self.doc, r, self.section, self._list) for r in self._list.paras()]
+
+    @property
+    def text(self) -> str:
+        return "\n".join(p.text for p in self.paragraphs)
+
+    @text.setter
+    def text(self, value: str) -> None:
+        """Set the text; each line becomes a paragraph (the first one's format is kept)."""
+        lines = value.replace("\r\n", "\n").split("\n")
+        paras = self.paragraphs
+        first = paras[0]
+        for p in paras[1:]:
+            p.delete()
+        first.text = lines[0]
+        last = first
+        for line in lines[1:]:
+            last = last.insert_paragraph_after()
+            last.text = line
+
+
+class Hwp5HeaderFooter(_SubList):
+    """A header (머리말) or footer (꼬리말): a 'head'/'foot' control with its paragraphs."""
+
+    def __init__(self, doc: Hwp5Document, ctrl: Record, owner: Hwp5Paragraph):
+        self.doc, self.ctrl, self.owner = doc, ctrl, owner
+        self.section = owner.section
+        self._list = _ParaList(ctrl.children, ctrl.child(Tag.LIST_HEADER))
+
+    def __eq__(self, other) -> bool:
+        return isinstance(other, Hwp5HeaderFooter) and other.ctrl is self.ctrl
+
+    def __hash__(self) -> int:
+        return id(self.ctrl)
+
+    @property
+    def is_footer(self) -> bool:
+        return _ctrl_id(self.ctrl) == hf.CTRL_FOOT
+
+    @property
+    def kind(self) -> str:
+        return "footer" if self.is_footer else "header"
+
+    @property
+    def page(self) -> PageType:
+        """Pages it applies to: ``PageType.BOTH``, ``EVEN`` or ``ODD``."""
+        return hf.page_type(self.ctrl)
+
+    @page.setter
+    def page(self, value) -> None:
+        page = PageType.coerce(value)
+        if page is self.page:
+            return
+        if any(
+            x.is_footer == self.is_footer and x.page is page for x in self.owner.headers_footers
+        ):
+            raise ValueError(f"this paragraph already has a {self.kind} for {page.name} pages")
+        hf.set_page_type(self.ctrl, page)
+        self.owner._mark_dirty()
+
+    def delete(self) -> None:
+        """Remove this header/footer from the document."""
+        tokens = [t for t in self.owner._tokens() if t.ctrl is not self.ctrl]
+        self.owner._commit(tokens)
+
+    def __repr__(self) -> str:
+        return f"<{self.kind.title()} {self.page.name} {self.text[:30]!r}>"
+
+
+class Hwp5Cell(_SubList):
     def __init__(self, table: Hwp5Table, list_header: Record):
         self.table = table
         self.doc = table.doc
+        self.section = table.section
         self.list_header = list_header
         self._list = _ParaList(table.ctrl.children, list_header)
 
@@ -827,30 +1029,6 @@ class Hwp5Cell:
     @property
     def col_span(self) -> int:
         return self.props.col_span
-
-    @property
-    def paragraphs(self) -> list[Hwp5Paragraph]:
-        return [
-            Hwp5Paragraph(self.doc, r, self.table.section, self._list) for r in self._list.paras()
-        ]
-
-    @property
-    def text(self) -> str:
-        return "\n".join(p.text for p in self.paragraphs)
-
-    @text.setter
-    def text(self, value: str) -> None:
-        """Set the cell text; each line becomes a paragraph."""
-        lines = value.replace("\r\n", "\n").split("\n")
-        paras = self.paragraphs
-        first = paras[0]
-        for p in paras[1:]:
-            p.delete()
-        first.text = lines[0]
-        last = first
-        for line in lines[1:]:
-            last = last.insert_paragraph_after()
-            last.text = line
 
 
 class Hwp5Table:

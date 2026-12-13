@@ -84,6 +84,8 @@ def _check_section(sec, ids, problems) -> None:
             _check_linesegs(sec.part, el, problems)
         elif name == "tbl":
             _check_table(sec.part, el, problems)
+        elif name in ("header", "footer") and localname(el.getparent().tag) == "ctrl":
+            _check_header_footer(sec.part, el, problems)
 
 
 def _check_linesegs(part: str, p, problems) -> None:
@@ -97,6 +99,18 @@ def _check_linesegs(part: str, p, problems) -> None:
         problems.append(f"{part}: paragraph has {breaks} line breaks but {len(pos)} cached lines")
     if any(a > b for a, b in itertools.pairwise(pos)):
         problems.append(f"{part}: lineseg textpos decreases")
+
+
+def _check_header_footer(part: str, el, problems) -> None:
+    name = localname(el.tag)
+    page = el.get("applyPageType")
+    if page is not None and page not in ("BOTH", "EVEN", "ODD"):
+        problems.append(f"{part}: {name} applyPageType={page!r} is not BOTH, EVEN or ODD")
+    subs = children(el, "subList")
+    if len(subs) != 1:
+        problems.append(f"{part}: {name} has {len(subs)} subList elements, expected 1")
+    elif not children(subs[0], "p"):
+        problems.append(f"{part}: {name} has no paragraphs")
 
 
 def _check_table(part: str, tbl, problems) -> None:
