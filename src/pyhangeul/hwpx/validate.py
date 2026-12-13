@@ -5,6 +5,7 @@ from __future__ import annotations
 import itertools
 from typing import TYPE_CHECKING
 
+from .._tables import grid_problems
 from .._xml import children, localname
 from .extract import _t_text
 
@@ -154,15 +155,21 @@ def _check_table(part: str, tbl, problems) -> None:
     trs = children(tbl, "tr")
     if len(trs) != rows:
         problems.append(f"{part}: table rowCnt={rows} but {len(trs)} rows")
-    for tr in trs:
+    spans = []
+    for i, tr in enumerate(trs):
         for tc in children(tr, "tc"):
             addr = next((c for c in tc if localname(c.tag) == "cellAddr"), None)
             span = next((c for c in tc if localname(c.tag) == "cellSpan"), None)
             if addr is None:
-                continue
+                return
             r, c = int(addr.get("rowAddr", "0")), int(addr.get("colAddr", "0"))
             rs = int(span.get("rowSpan", "1")) if span is not None else 1
             cs = int(span.get("colSpan", "1")) if span is not None else 1
             if r + rs > rows or c + cs > cols:
                 problems.append(f"{part}: cell ({r},{c}) outside the {rows}x{cols} table")
                 return
+            if r != i:
+                problems.append(f"{part}: cell ({r},{c}) is in hp:tr {i}")
+                return
+            spans.append((r, c, rs, cs))
+    problems += [f"{part}: {p}" for p in grid_problems(rows, cols, spans)]

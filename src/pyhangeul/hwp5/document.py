@@ -1311,6 +1311,85 @@ class Hwp5Cell(_SubList, CellFormatMixin):
         self._write(props)
         self._refit()
 
+    def _set_addr(self, row: int, col: int) -> None:
+        props = self.props
+        props.row, props.col = row, col
+        self._write(props)
+
+    def _set_span(self, rows: int, cols: int) -> None:
+        props = self.props
+        props.row_span, props.col_span = rows, cols
+        self._write(props)
+
+    def _is_blank(self) -> bool:
+        """One paragraph holding nothing but its end mark."""
+        paras = self._list.paras()
+        if len(paras) != 1:
+            return False
+        h = ParaHeader.parse(paras[0].payload)
+        return (h.nchars_raw & 0x7FFFFFFF) <= 1 and h.ctrl_mask == 0
+
+    def _absorb(self, cells: list[Hwp5Cell]) -> None:
+        """Move the paragraphs of ``cells`` (in order) to the end of this cell."""
+        records = self.table.ctrl.children
+        moved = [p for c in cells for p in c._list.paras()]
+        if not moved:
+            return
+        blank = self._is_blank()
+        for p in moved:
+            records.pop(_index(records, p))
+        last = self._list.paras()[-1]
+        at = _index(records, last) + 1
+        records[at:at] = moved
+        if blank:
+            records.pop(_index(records, last))
+        self._list._fix()  # the emptied cells are removed right after (merge)
+        paras = self._list.paras()
+        if not blank:
+            rechain(paras, moved[0], self.doc.docinfo.para_format)
+        else:
+            first = _segs(paras[0])
+            if first and first[0].vert_pos != 0:
+                rec = paras[0].child(Tag.PARA_LINE_SEG)
+                shift = first[0].vert_pos
+                rec.payload = serialize_line_segs(
+                    [replace(sg, vert_pos=sg.vert_pos - shift) for sg in first]
+                )
+            if len(paras) > 1:
+                rechain(paras, paras[1], self.doc.docinfo.para_format)
+        self.table._mark_dirty()
+
+    def _clone_blank(self, row: int, col: int, rows: int, cols: int, w: int, h: int) -> None:
+        """Insert an empty cell with this one's properties at (row, col), row-major."""
+        props = self.props
+        props.para_count = 1
+        props.row, props.col, props.row_span, props.col_span = row, col, rows, cols
+        props.width, props.height = w, h
+        if len(props.tail) >= 4:
+            props.tail = struct.pack("<I", w) + props.tail[4:]
+        header = Record(Tag.LIST_HEADER, self.list_header.level, props.to_bytes())
+        first = self._list.paras()[0]
+        para = new_paragraph_record(first, first.level)
+        runs = parse_char_shape_runs(first.child(Tag.PARA_CHAR_SHAPE).payload)
+        write_tokens(para, [char_token(PARA_BREAK, runs[0][1] if runs else 0)])
+        seg = tbl.first_line_seg(first)
+        if seg is not None:
+            tbl.set_line_seg(para, replace(seg, vert_pos=0))
+        set_last_in_list([para])
+        records = self.table.ctrl.children
+        later = next((c for c in self.table.cells if (c.row, c.col) > (row, col)), None)
+        at = _index(records, later.list_header) if later is not None else len(records)
+        records[at:at] = [header, para]
+        Hwp5Cell(self.table, header)._refit()
+        self.table._mark_dirty()
+
+    def _remove(self) -> None:
+        records = self.table.ctrl.children
+        for p in self._list.paras():
+            records.pop(_index(records, p))
+        records.pop(_index(records, self.list_header))
+        self.table._mark_dirty()
+
     def _refit(self) -> None:
         width = tbl.cell_inner_width(self.table.ctrl.child(Tag.TABLE), self.list_header)
         _refit_lines(self._list.paras(), width, self.doc.docinfo.para_format)
@@ -1444,6 +1523,33 @@ class Hwp5Table(TableFormatMixin):
             for s in self.doc.sections:
                 s.dirty = True
 
+    def _grid_changed(self, rows_out: list[int], cols_out: list[int]) -> None:
+        """Rewrite the TABLE record after cells were removed and rows ``rows_out`` / columns
+        ``cols_out`` (old indices) dropped: counts, per-row cell counts, cell zones."""
+        rec = self.ctrl.child(Tag.TABLE)
+        data = rec.payload
+        rows, cols = struct.unpack_from("<HH", data, 4)
+        new_rows = rows - len(rows_out)
+        counts = [0] * new_rows
+        for c in self.cells:
+            counts[c.row] += 1
+        tail = bytearray(data[18 + 2 * rows :])  # border fill id, zone count, zones
+        if len(tail) >= 4:
+            (n_zones,) = struct.unpack_from("<H", tail, 2)
+            for z in range(n_zones):
+                at = 4 + 10 * z
+                if len(tail) < at + 10:
+                    break
+                sc, sr, ec, er, bf = struct.unpack_from("<5H", tail, at)
+                sr, er = _shrink_range(sr, er, rows_out)
+                sc, ec = _shrink_range(sc, ec, cols_out)
+                struct.pack_into("<5H", tail, at, sc, sr, ec, er, bf)
+        head = bytearray(data[:18])
+        struct.pack_into("<HH", head, 4, new_rows, cols - len(cols_out))
+        rec.payload = bytes(head) + struct.pack(f"<{new_rows}H", *counts) + bytes(tail)
+        self.props = TableRecord.parse(rec.payload)
+        self._mark_dirty()
+
     @property
     def align(self):
         """Horizontal position of a table treated as a character: its paragraph's alignment."""
@@ -1466,6 +1572,13 @@ class Hwp5Table(TableFormatMixin):
         rec.payload = props.to_bytes()
         self.props = props
         self._mark_dirty()
+
+
+def _shrink_range(start: int, end: int, dropped: list[int]) -> tuple[int, int]:
+    """Inclusive index range ``start``–``end`` after removing the indices ``dropped``."""
+    start -= sum(1 for i in dropped if i < start)
+    end -= sum(1 for i in dropped if i <= end)
+    return start, max(start, end)
 
 
 def _relayout(para: Record, old: ParaFormat, new: ParaFormat) -> None:

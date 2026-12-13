@@ -11,6 +11,7 @@ import itertools
 import struct
 from typing import TYPE_CHECKING
 
+from .._tables import grid_problems
 from .document import section_tail_start
 from .headerfooter import CTRL_FOOT, CTRL_HEAD
 from .records import Record
@@ -168,7 +169,15 @@ def _check_table(ctrl: Record, ctx: str, limits, problems: list[str]) -> None:
             and c.col + c.col_span <= cols
         ):
             problems.append(f"{ctx}: cell ({c.row},{c.col}) outside the {rows}x{cols} table")
-            break
+            return
+    anchored = [sum(1 for c in cells if c.row == r) for r in range(rows)]
+    if per_row and per_row != anchored:
+        problems.append(f"{ctx}: TABLE per-row cell counts {per_row} but cells start {anchored}")
+    keys = [(c.row, c.col) for c in cells]
+    if keys != sorted(keys):
+        problems.append(f"{ctx}: cells are not in row-major order")
+    spans = [(c.row, c.col, c.row_span, c.col_span) for c in cells]
+    problems += [f"{ctx}: {p}" for p in grid_problems(rows, cols, spans)]
     # Border fill ids are 1-based positions in DocInfo's BORDER_FILL list.
     n = limits["border_fill"]
     for c in cells:

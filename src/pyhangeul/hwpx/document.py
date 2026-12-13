@@ -1254,6 +1254,82 @@ class HwpxCell(_SubList, CellFormatMixin):
         sz.set("height", str(height))
         self._changed()
 
+    def _set_addr(self, row: int, col: int) -> None:
+        addr = child(self.element, "cellAddr")
+        addr.set("rowAddr", str(row))
+        addr.set("colAddr", str(col))
+        self.row, self.col = row, col
+        self._changed()
+
+    def _set_span(self, rows: int, cols: int) -> None:
+        span = child(self.element, "cellSpan")
+        if span is None:
+            span = _make(self.element, "cellSpan")
+            self.element.append(span)
+        span.set("rowSpan", str(rows))
+        span.set("colSpan", str(cols))
+        self.row_span, self.col_span = rows, cols
+        self._changed()
+
+    def _is_blank(self) -> bool:
+        """One paragraph with no text and nothing but runs in it."""
+        paras = children(self._sub_list(), "p")
+        if len(paras) != 1:
+            return False
+        p = paras[0]
+        plain = ("run", "t", "linesegarray", "lineseg")
+        if any(localname(e.tag) not in plain for e in p.iterdescendants()):
+            return False
+        return not HwpxParagraph(self.doc, p).text
+
+    def _absorb(self, cells: list[HwpxCell]) -> None:
+        """Move the paragraphs of ``cells`` (in order) to the end of this cell."""
+        moved = [p for c in cells for p in children(c._sub_list(), "p")]
+        if not moved:
+            return
+        sub = self._sub_list()
+        blank = self._is_blank()
+        old = children(sub, "p")
+        for p in moved:
+            sub.append(p)  # lxml moves the element
+        if blank:
+            sub.remove(old[0])
+        self._changed()
+
+    def _remove(self) -> None:
+        self._changed()
+        self.element.getparent().remove(self.element)
+
+    def _clone_blank(self, row: int, col: int, rows: int, cols: int, w: int, h: int) -> None:
+        """Insert an empty cell with this one's properties at (row, col), row-major."""
+        tc = copy.deepcopy(self.element)
+        new = HwpxCell(self.doc, tc)
+        sub = new._sub_list()
+        paras = children(sub, "p")
+        for p in paras[1:]:
+            sub.remove(p)
+        p = paras[0]
+        run = child(p, "run")
+        for e in list(p):
+            if e is not run:
+                p.remove(e)
+        if run is None:
+            run = _make(p, "run")
+            p.append(run)
+        for e in list(run):
+            run.remove(e)
+        run.append(_make(run, "t"))
+        new._set_addr(row, col)
+        new._set_span(rows, cols)
+        new._set_size(w, h)
+        tr = children(self.element.getparent().getparent(), "tr")[row]
+        later = next((t for t in children(tr, "tc") if HwpxCell(self.doc, t).col > col), None)
+        if later is not None:
+            later.addprevious(tc)
+        else:
+            tr.append(tc)
+        self._changed()
+
     def _border_fill(self) -> BorderFill:
         el = self.doc.header.border_fill(self.element.get("borderFillIDRef"))
         return BorderFill.from_hwpx(el) if el is not None else BorderFill(Borders.none())
@@ -1360,6 +1436,25 @@ class HwpxTable(TableFormatMixin):
         if sz is not None:
             sz.set("width", str(width))
             sz.set("height", str(height))
+        self._anchor()._touched()
+
+    def _grid_changed(self, rows_out: list[int], cols_out: list[int]) -> None:
+        """Remove the (now empty) ``hp:tr`` of rows ``rows_out``, fix ``rowCnt``/``colCnt``
+        and the cell zones (old indices)."""
+        trs = children(self.element, "tr")
+        for r in sorted(rows_out, reverse=True):
+            if r < len(trs) and not children(trs[r], "tc"):
+                self.element.remove(trs[r])
+        self.element.set("rowCnt", str(self.rows - len(rows_out)))
+        self.element.set("colCnt", str(self.cols - len(cols_out)))
+        for zone in (e for e in self.element.iter() if localname(e.tag) == "cellzone"):
+            for kind, dropped in (("Row", rows_out), ("Col", cols_out)):
+                start = int(zone.get(f"start{kind}Addr", 0))
+                end = int(zone.get(f"end{kind}Addr", 0))
+                start -= sum(1 for i in dropped if i < start)
+                end -= sum(1 for i in dropped if i <= end)
+                zone.set(f"start{kind}Addr", str(start))
+                zone.set(f"end{kind}Addr", str(max(start, end)))
         self._anchor()._touched()
 
     def _anchor(self) -> HwpxParagraph:
