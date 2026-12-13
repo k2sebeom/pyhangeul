@@ -214,10 +214,29 @@ class Header:
         return self.intern_char_pr(el)
 
 
-def _canon(el: Element) -> bytes:
-    c = copy.deepcopy(el)
-    c.attrib.pop("id", None)
-    return etree.tostring(c, method="c14n")
+def _canon(el: Element) -> tuple:
+    """Comparison key for interning: tag, attributes (except ``id``), text and children.
+
+    Namespace declarations do not count (a template parsed on its own declares its
+    namespaces itself; the same element in header.xml inherits them from the root), and
+    neither does whitespace-only text between elements.
+    """
+    attrs = tuple(sorted((k, v) for k, v in el.attrib.items() if k != "id"))
+    return (el.tag, attrs, *_content_key(el))
+
+
+def _content_key(el: Element) -> tuple:
+    text = el.text if el.text and el.text.strip() else None
+    kids = tuple(
+        (c.tag, tuple(sorted(c.attrib.items())), *_content_key(c), _tail(c))
+        for c in el
+        if isinstance(c.tag, str)
+    )
+    return text, kids
+
+
+def _tail(el: Element) -> str | None:
+    return el.tail if el.tail and el.tail.strip() else None
 
 
 def _insert_ordered(parent: Element, el: Element) -> None:
