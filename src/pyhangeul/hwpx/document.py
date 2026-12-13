@@ -511,6 +511,7 @@ class HwpxDocument:
 
     @property
     def tables(self) -> list[HwpxTable]:
+        """Tables in the body text (not those inside cells: see ``iter_tables``)."""
         return [t for p in self.paragraphs for t in p.tables]
 
     @property
@@ -518,6 +519,16 @@ class HwpxDocument:
         return "\n".join(p.text for p in self.iter_paragraphs())
 
     # -- editing --------------------------------------------------------------
+
+    def iter_tables(self, *, nested: bool = True) -> Iterator[HwpxTable]:
+        """Every table in reading order; ``nested``: also those inside cells (and headers,
+        footers, text boxes), each right after the paragraph holding it."""
+        for p in self.iter_paragraphs(nested=nested):
+            yield from p.tables
+
+    def iter_pictures(self, *, nested: bool = True) -> Iterator[HwpxPicture]:
+        for p in self.iter_paragraphs(nested=nested):
+            yield from p.pictures
 
     def add_paragraph(self, text: str = "", **fmt) -> HwpxParagraph:
         return self.sections[-1].add_paragraph(text, **fmt)
@@ -1143,6 +1154,62 @@ class _SubList:
     def paragraphs(self) -> list[HwpxParagraph]:
         return [HwpxParagraph(self.doc, p) for p in children(self._sub_list(), "p")]
 
+    def _is_blank(self) -> bool:
+        """One paragraph with no text and nothing but runs in it."""
+        paras = children(self._sub_list(), "p")
+        if len(paras) != 1:
+            return False
+        p = paras[0]
+        plain = ("run", "t", "linesegarray", "lineseg")
+        if any(localname(e.tag) not in plain for e in p.iterdescendants()):
+            return False
+        return not HwpxParagraph(self.doc, p).text
+
+    def _spare(self) -> HwpxParagraph | None:
+        """The last paragraph if it is empty and only there as a placeholder: the only one
+        of a blank list, or the one following a table at the end."""
+        paras = self.paragraphs
+        plain = ("run", "t", "linesegarray", "lineseg")
+        last = paras[-1]
+        if last.text or any(localname(e.tag) not in plain for e in last.element.iterdescendants()):
+            return None
+        return last if len(paras) == 1 or paras[-2].tables else None
+
+    @property
+    def tables(self) -> list[HwpxTable]:
+        """Tables directly in this list (not those inside their cells)."""
+        return [t for p in self.paragraphs for t in p.tables]
+
+    @property
+    def pictures(self) -> list[HwpxPicture]:
+        return [x for p in self.paragraphs for x in p.pictures]
+
+    def add_paragraph(self, text: str = "", **fmt) -> HwpxParagraph:
+        """Append a paragraph; a placeholder empty paragraph (a blank
+        list's, or the one after a final table) is replaced."""
+        spare = self._spare()
+        p = self.paragraphs[-1].insert_paragraph_after(text, **fmt)
+        if spare is not None:
+            spare.delete()
+        return p
+
+    def add_table(self, rows: int, cols: int, **kw) -> HwpxTable:
+        """Append a table sized to the room in the list (a cell: its inner width);
+        see ``HwpxParagraph.insert_table_after``. A placeholder empty
+        paragraph is replaced."""
+        spare = self._spare()
+        t = self.paragraphs[-1].insert_table_after(rows, cols, **kw)
+        if spare is not None:
+            spare.delete()
+        return t
+
+    def add_picture(self, image, **kw) -> HwpxPicture:
+        """Append an inline picture (in a placeholder empty paragraph, else in a new one)."""
+        spare = self._spare()
+        if spare is not None:
+            return spare.add_picture(image, **kw)
+        return self.paragraphs[-1].insert_paragraph_after().add_picture(image, **kw)
+
     @property
     def text(self) -> str:
         return "\n".join(p.text for p in self.paragraphs)
@@ -1270,17 +1337,6 @@ class HwpxCell(_SubList, CellFormatMixin):
         span.set("colSpan", str(cols))
         self.row_span, self.col_span = rows, cols
         self._changed()
-
-    def _is_blank(self) -> bool:
-        """One paragraph with no text and nothing but runs in it."""
-        paras = children(self._sub_list(), "p")
-        if len(paras) != 1:
-            return False
-        p = paras[0]
-        plain = ("run", "t", "linesegarray", "lineseg")
-        if any(localname(e.tag) not in plain for e in p.iterdescendants()):
-            return False
-        return not HwpxParagraph(self.doc, p).text
 
     def _absorb(self, cells: list[HwpxCell]) -> None:
         """Move the paragraphs of ``cells`` (in order) to the end of this cell."""

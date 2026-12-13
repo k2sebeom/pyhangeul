@@ -428,7 +428,18 @@ class Hwp5Document:
 
     @property
     def tables(self) -> list[Hwp5Table]:
+        """Tables in the body text (not those inside cells: see ``iter_tables``)."""
         return [t for p in self.paragraphs for t in p.tables]
+
+    def iter_tables(self, *, nested: bool = True) -> Iterator[Hwp5Table]:
+        """Every table in reading order; ``nested``: also those inside cells (and headers,
+        footers, text boxes), each right after the paragraph holding it."""
+        for p in self.iter_paragraphs(nested=nested):
+            yield from p.tables
+
+    def iter_pictures(self, *, nested: bool = True) -> Iterator[Hwp5Picture]:
+        for p in self.iter_paragraphs(nested=nested):
+            yield from p.pictures
 
     @property
     def text(self) -> str:
@@ -1186,6 +1197,63 @@ class _SubList:
     section: Hwp5Section | None
     _list: _ParaList
 
+    def _is_blank(self) -> bool:
+        """One paragraph holding nothing but its end mark."""
+        paras = self._list.paras()
+        if len(paras) != 1:
+            return False
+        h = ParaHeader.parse(paras[0].payload)
+        return (h.nchars_raw & 0x7FFFFFFF) <= 1 and h.ctrl_mask == 0
+
+    def _spare(self) -> Hwp5Paragraph | None:
+        """The last paragraph if it is empty and only there as a placeholder: the only one
+        of a blank list, or the one following a table at the end."""
+        paras = self.paragraphs
+        h = ParaHeader.parse(paras[-1].record.payload)
+        if (h.nchars_raw & 0x7FFFFFFF) > 1 or h.ctrl_mask:
+            return None
+        return paras[-1] if len(paras) == 1 or paras[-2].tables else None
+
+    def _drop(self, spare: Hwp5Paragraph) -> None:
+        """Remove a placeholder paragraph once something follows it."""
+        self._list.remove(spare.record)
+        _restart(self._list.paras(), self.doc.docinfo.para_format)
+
+    @property
+    def tables(self) -> list[Hwp5Table]:
+        """Tables directly in this list (not those inside their cells)."""
+        return [t for p in self.paragraphs for t in p.tables]
+
+    @property
+    def pictures(self) -> list[Hwp5Picture]:
+        return [x for p in self.paragraphs for x in p.pictures]
+
+    def add_paragraph(self, text: str = "", **fmt) -> Hwp5Paragraph:
+        """Append a paragraph; a placeholder empty paragraph (a blank
+        list's, or the one after a final table) is replaced."""
+        spare = self._spare()
+        p = self.paragraphs[-1].insert_paragraph_after(text, **fmt)
+        if spare is not None:
+            self._drop(spare)
+        return p
+
+    def add_table(self, rows: int, cols: int, **kw) -> Hwp5Table:
+        """Append a table sized to the room in the list (a cell: its inner width);
+        see ``Hwp5Paragraph.insert_table_after``. A placeholder empty
+        paragraph is replaced."""
+        spare = self._spare()
+        t = self.paragraphs[-1].insert_table_after(rows, cols, **kw)
+        if spare is not None:
+            self._drop(spare)
+        return t
+
+    def add_picture(self, image, **kw) -> Hwp5Picture:
+        """Append an inline picture (in a placeholder empty paragraph, else in a new one)."""
+        spare = self._spare()
+        if spare is not None:
+            return spare.add_picture(image, **kw)
+        return self.paragraphs[-1].insert_paragraph_after().add_picture(image, **kw)
+
     @property
     def paragraphs(self) -> list[Hwp5Paragraph]:
         return [Hwp5Paragraph(self.doc, r, self.section, self._list) for r in self._list.paras()]
@@ -1321,14 +1389,6 @@ class Hwp5Cell(_SubList, CellFormatMixin):
         props.row_span, props.col_span = rows, cols
         self._write(props)
 
-    def _is_blank(self) -> bool:
-        """One paragraph holding nothing but its end mark."""
-        paras = self._list.paras()
-        if len(paras) != 1:
-            return False
-        h = ParaHeader.parse(paras[0].payload)
-        return (h.nchars_raw & 0x7FFFFFFF) <= 1 and h.ctrl_mask == 0
-
     def _absorb(self, cells: list[Hwp5Cell]) -> None:
         """Move the paragraphs of ``cells`` (in order) to the end of this cell."""
         records = self.table.ctrl.children
@@ -1344,19 +1404,10 @@ class Hwp5Cell(_SubList, CellFormatMixin):
         if blank:
             records.pop(_index(records, last))
         self._list._fix()  # the emptied cells are removed right after (merge)
-        paras = self._list.paras()
-        if not blank:
-            rechain(paras, moved[0], self.doc.docinfo.para_format)
+        if blank:
+            _restart(self._list.paras(), self.doc.docinfo.para_format)
         else:
-            first = _segs(paras[0])
-            if first and first[0].vert_pos != 0:
-                rec = paras[0].child(Tag.PARA_LINE_SEG)
-                shift = first[0].vert_pos
-                rec.payload = serialize_line_segs(
-                    [replace(sg, vert_pos=sg.vert_pos - shift) for sg in first]
-                )
-            if len(paras) > 1:
-                rechain(paras, paras[1], self.doc.docinfo.para_format)
+            rechain(self._list.paras(), moved[0], self.doc.docinfo.para_format)
         self.table._mark_dirty()
 
     def _clone_blank(self, row: int, col: int, rows: int, cols: int, w: int, h: int) -> None:
@@ -1572,6 +1623,18 @@ class Hwp5Table(TableFormatMixin):
         rec.payload = props.to_bytes()
         self.props = props
         self._mark_dirty()
+
+
+def _restart(paras: list[Record], para_format) -> None:
+    """Re-chain a cell/header list whose first paragraph changed: it starts at the top."""
+    first = _segs(paras[0]) if paras else []
+    if first and first[0].vert_pos != 0:
+        shift = first[0].vert_pos
+        paras[0].child(Tag.PARA_LINE_SEG).payload = serialize_line_segs(
+            [replace(sg, vert_pos=sg.vert_pos - shift) for sg in first]
+        )
+    if len(paras) > 1:
+        rechain(paras, paras[1], para_format)
 
 
 def _shrink_range(start: int, end: int, dropped: list[int]) -> tuple[int, int]:
