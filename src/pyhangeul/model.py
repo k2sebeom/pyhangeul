@@ -67,12 +67,93 @@ def parse_color(c: str) -> str:
     return "#" + s.upper()
 
 
+class Emphasis(Enum):
+    """Emphasis mark (강조점) drawn with each character."""
+
+    NONE = "NONE"
+    DOT_ABOVE = "DOT_ABOVE"
+    RING_ABOVE = "RING_ABOVE"
+    TILDE = "TILDE"
+    CARON = "CARON"
+    SIDE = "SIDE"
+    COLON = "COLON"
+    GRAVE_ACCENT = "GRAVE_ACCENT"
+    ACUTE_ACCENT = "ACUTE_ACCENT"
+    CIRCUMFLEX = "CIRCUMFLEX"
+    MACRON = "MACRON"
+    HOOK_ABOVE = "HOOK_ABOVE"
+    DOT_BELOW = "DOT_BELOW"
+
+    @classmethod
+    def coerce(cls, value) -> Emphasis:
+        """Emphasis, its name in any case, ``"dot"``/``"ring"`` or None (no mark)."""
+        if isinstance(value, cls):
+            return value
+        if value is None or value is False:
+            return cls.NONE
+        name = str(value).upper()
+        name = {"DOT": "DOT_ABOVE", "RING": "RING_ABOVE"}.get(name, name)
+        try:
+            return cls(name)
+        except ValueError:
+            raise ValueError(f"unknown emphasis mark {value!r}") from None
+
+
+# HWP 5 CHAR_SHAPE attr bits 21-24 (hwplib EmphasisSort), in this order.
+EMPHASIS_CODES = {e: i for i, e in enumerate(Emphasis)}
+
+LANGS = ("hangul", "latin", "hanja", "japanese", "other", "symbol", "user")
+
+
+@dataclass(frozen=True)
+class Fonts:
+    """Face names per script slot (한글, 영문, 한자, 일어, 외국어, 기호, 사용자)."""
+
+    hangul: str | None = None
+    latin: str | None = None
+    hanja: str | None = None
+    japanese: str | None = None
+    other: str | None = None
+    symbol: str | None = None
+    user: str | None = None
+
+    @classmethod
+    def coerce(cls, value) -> Fonts:
+        """Fonts, a mapping of slot → face, or one face name for every slot."""
+        if isinstance(value, cls):
+            return value
+        if isinstance(value, str):
+            return cls(*([value] * len(LANGS)))
+        if isinstance(value, dict):
+            unknown = set(value) - set(LANGS)
+            if unknown:
+                raise ValueError(f"unknown font slots {sorted(unknown)}; use {LANGS}")
+            return cls(**value)
+        raise TypeError(f"fonts must be Fonts, a dict or a face name, not {value!r}")
+
+    def items(self) -> list[tuple[str, str]]:
+        """(slot, face) for the slots that name a face."""
+        return [(lang, getattr(self, lang)) for lang in LANGS if getattr(self, lang)]
+
+
+# Ranges HWP 5 can store (CHAR_SHAPE byte arrays); HWPX uses the same.
+CHAR_RANGES = {
+    "spacing": (-50, 50),
+    "ratio": (50, 200),
+    "relative_size": (10, 250),
+    "offset": (-100, 100),
+}
+
+
 @dataclass(frozen=True)
 class CharFormat:
     """Character formatting of a run, as a comparable value.
 
     ``size`` is in HWPUNIT (1 pt = 100). ``font`` is the Hangul face name
-    (the face used for the Korean script slot).
+    (the face used for the Korean script slot); ``fonts`` names the face of every slot.
+    ``spacing`` (자간), ``ratio`` (장평), ``relative_size`` (상대 크기) and ``offset``
+    (글자 위치) are percentages; they are stored per script slot, and reading returns the
+    Hangul slot's value. ``shade_color`` is the highlight behind the text (None: none).
     """
 
     font: str | None = None
@@ -84,10 +165,37 @@ class CharFormat:
     superscript: bool = False
     subscript: bool = False
     color: str = "#000000"
+    spacing: int = 0
+    ratio: int = 100
+    relative_size: int = 100
+    offset: int = 0
+    shade_color: str | None = None
+    emphasis: Emphasis = Emphasis.NONE
+    fonts: Fonts = Fonts()
 
     @property
     def size_pt(self) -> float:
         return self.size / 100
+
+
+CHAR_FORMAT_FIELDS = tuple(CharFormat.__dataclass_fields__)
+
+
+def check_char_value(key: str, value):
+    """Validate one ``set_format`` keyword; returns the normalized value."""
+    if key in CHAR_RANGES:
+        lo, hi = CHAR_RANGES[key]
+        v = int(value)
+        if not lo <= v <= hi:
+            raise ValueError(f"{key} must be between {lo} and {hi}, not {value!r}")
+        return v
+    if key == "shade_color":
+        return None if value is None else parse_color(value)
+    if key == "emphasis":
+        return Emphasis.coerce(value)
+    if key == "fonts":
+        return Fonts.coerce(value)
+    return value
 
 
 class Align(Enum):

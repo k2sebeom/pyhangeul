@@ -17,14 +17,18 @@ from .._ids import IdSource
 from .._xml import Element, child, children, localname
 from ..errors import UnsupportedFileError
 from ..model import (
+    CHAR_FORMAT_FIELDS,
     LINE_SPACING_TYPES,
     Align,
     CharFormat,
+    Emphasis,
+    Fonts,
     LineSpacing,
     PageType,
     ParaFormat,
     Underline,
     add_para_props,
+    check_char_value,
     check_para_changes,
     parse_color,
     split_format,
@@ -143,8 +147,11 @@ class Header:
         underline = child(el, "underline")
         strike = child(el, "strikeout")
         color = el.get("textColor", "#000000")
+        shade = el.get("shadeColor", "none")
+        refs = font_ref if font_ref is not None else {}
+        fonts = Fonts(**{lang: self.face(lang, refs.get(lang)) for lang in _LANG_ATTRS})
         return CharFormat(
-            font=self.face("hangul", font_ref.get("hangul") if font_ref is not None else None),
+            font=fonts.hangul,
             size=int(el.get("height", "1000")),
             bold=child(el, "bold") is not None,
             italic=child(el, "italic") is not None,
@@ -156,6 +163,13 @@ class Header:
             superscript=child(el, "supscript") is not None,
             subscript=child(el, "subscript") is not None,
             color=parse_color(color) if color.startswith("#") else "#000000",
+            spacing=_lang_value(el, "spacing", 0),
+            ratio=_lang_value(el, "ratio", 100),
+            relative_size=_lang_value(el, "relSz", 100),
+            offset=_lang_value(el, "offset", 0),
+            shade_color=parse_color(shade) if shade.startswith("#") else None,
+            emphasis=_EMPHASIS.get(el.get("symMark", "NONE"), Emphasis.NONE),
+            fonts=fonts,
         )
 
     @property
@@ -301,9 +315,41 @@ class Header:
                     st = _make(el, "strikeout", shape="NONE", color="#000000")
                     _insert_ordered(el, st)
                 st.set("shape", "SOLID" if value else "NONE")
+            elif key in _PER_LANG:
+                name = _PER_LANG[key]
+                item = child(el, name)
+                if item is None:
+                    item = _make(el, name)
+                    _insert_ordered(el, item)
+                v = str(check_char_value(key, value))
+                for lang in _LANG_ATTRS:
+                    item.set(lang, v)
+            elif key == "shade_color":
+                v = check_char_value(key, value)
+                el.set("shadeColor", v if v is not None else "none")
+            elif key == "emphasis":
+                el.set("symMark", check_char_value(key, value).value)
+            elif key == "fonts":
+                ref = child(el, "fontRef")
+                if ref is None:
+                    ref = _make(el, "fontRef")
+                    el.insert(0, ref)
+                for lang, face in check_char_value(key, value).items():
+                    if lang in self.fontfaces:
+                        ref.set(lang, self.font_id(lang, face))
             else:
                 raise TypeError(f"unknown character format field {key!r}")
         return self.intern_char_pr(el)
+
+
+_EMPHASIS = {e.value: e for e in Emphasis}
+_PER_LANG = {"spacing": "spacing", "ratio": "ratio", "relative_size": "relSz", "offset": "offset"}
+
+
+def _lang_value(char_pr: Element, name: str, default: int) -> int:
+    """The Hangul slot's value of a per-language charPr child (ratio, spacing …)."""
+    item = child(char_pr, name)
+    return _int(item.get("hangul")) if item is not None and item.get("hangul") else default
 
 
 def _canon(el: Element) -> tuple:
@@ -706,17 +752,7 @@ class HwpxRun:
 
 
 def _add_run_props(cls):
-    for name in (
-        "bold",
-        "italic",
-        "underline",
-        "strike",
-        "superscript",
-        "subscript",
-        "size",
-        "color",
-        "font",
-    ):
+    for name in CHAR_FORMAT_FIELDS:
 
         def getter(self, _n=name):
             return getattr(self.char_format, _n)

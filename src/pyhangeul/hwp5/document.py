@@ -12,13 +12,18 @@ from .. import image as img
 from .._ids import IdSource
 from ..model import (
     ALIGN_CODES,
+    CHAR_FORMAT_FIELDS,
+    EMPHASIS_CODES,
     LINE_SPACING_CODES,
     CharFormat,
+    Emphasis,
+    Fonts,
     LineSpacing,
     PageType,
     ParaFormat,
     Underline,
     add_para_props,
+    check_char_value,
     check_para_changes,
     color_from_colorref,
     colorref_from_color,
@@ -173,6 +178,17 @@ class DocInfo:
                     cs.set_bit(CharShape.SUPERSCRIPT, False)
             elif key == "color":
                 cs.text_color = colorref_from_color(value)
+            elif key in _PER_LANG:
+                setattr(cs, _PER_LANG[key], [check_char_value(key, value)] * len(LANGS))
+            elif key == "shade_color":
+                cs.shade_color = colorref_from_color(check_char_value(key, value))
+            elif key == "emphasis":
+                cs.set_field(21, 24, EMPHASIS_CODES[check_char_value(key, value)])
+            elif key == "fonts":
+                ids = list(cs.face_ids)
+                for lang, face in check_char_value(key, value).items():
+                    ids[LANGS.index(lang)] = self.face_id(lang, face)
+                cs.face_ids = ids
             else:
                 raise TypeError(f"unknown character format field {key!r}")
         return self.intern_char_shape(cs)
@@ -314,8 +330,9 @@ class DocInfo:
         if not 0 <= char_shape_id < len(self.char_shapes):
             return CharFormat()
         cs = self.char_shapes[char_shape_id]
+        fonts = Fonts(*(self.face(lang, i) for lang, i in zip(LANGS, cs.face_ids, strict=True)))
         return CharFormat(
-            font=self.face("hangul", cs.face_ids[0]),
+            font=fonts.hangul,
             size=cs.base_size,
             bold=cs.bit(CharShape.BOLD),
             italic=cs.bit(CharShape.ITALIC),
@@ -324,10 +341,24 @@ class DocInfo:
             superscript=cs.bit(CharShape.SUPERSCRIPT),
             subscript=cs.bit(CharShape.SUBSCRIPT),
             color=color_from_colorref(cs.text_color) or "#000000",
+            spacing=cs.spacings[0],
+            ratio=cs.ratios[0],
+            relative_size=cs.rel_sizes[0],
+            offset=cs.offsets[0],
+            shade_color=color_from_colorref(cs.shade_color),
+            emphasis=_EMPHASIS.get(cs.field(21, 24), Emphasis.NONE),
+            fonts=fonts,
         )
 
 
 _ALIGNS = {v: k for k, v in ALIGN_CODES.items()}
+_EMPHASIS = {v: k for k, v in EMPHASIS_CODES.items()}
+_PER_LANG = {
+    "spacing": "spacings",
+    "ratio": "ratios",
+    "relative_size": "rel_sizes",
+    "offset": "offsets",
+}
 _SPACING_NAMES = {v: k for k, v in LINE_SPACING_CODES.items()}
 _LATIN = {0: "word", 1: "hyphen", 2: "char"}
 _LENGTHS = {
@@ -705,17 +736,7 @@ def _visible_groups(tokens: list[Token]) -> list[tuple[int, int]]:
 
 
 def _add_run_props(cls):
-    for name in (
-        "bold",
-        "italic",
-        "underline",
-        "strike",
-        "superscript",
-        "subscript",
-        "size",
-        "color",
-        "font",
-    ):
+    for name in CHAR_FORMAT_FIELDS:
 
         def getter(self, _n=name):
             return getattr(self.char_format, _n)

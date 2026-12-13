@@ -10,13 +10,15 @@ from pathlib import Path
 
 from ._detect import Format, detect
 from .errors import InvalidFileError, PyHangeulError, UnsupportedFileError, ValidationError
-from .model import Align, CharFormat, LineSpacing, ParaFormat, Underline
+from .model import Align, CharFormat, Emphasis, Fonts, LineSpacing, ParaFormat, Underline
 
 __version__ = "0.1.0"
 
 __all__ = [
     "Align",
     "CharFormat",
+    "Emphasis",
+    "Fonts",
     "Format",
     "InvalidFileError",
     "LineSpacing",
