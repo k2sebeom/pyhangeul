@@ -89,6 +89,20 @@ class Page(NamedTuple):
     number: tuple[str, str, int] | None  # position, format (HWPX names / HWP 5 codes), side
 
 
+class Head(NamedTuple):
+    """Paragraph head of a top-level body paragraph as the Java library read it."""
+
+    kind: str  # NONE, OUTLINE, NUMBER, BULLET
+    id: int
+    level: int
+    definition: str  # bullet char, or "format|NUMFORMAT" of the level
+    marker: str  # what the library's own ParaHeadMaker draws
+
+
+def _b64(s: str) -> str:
+    return base64.b64decode(s).decode("utf-8", "replace")
+
+
 class Result(NamedTuple):
     ok: bool
     text: str  # extracted text, or the error message
@@ -99,6 +113,7 @@ class Result(NamedTuple):
     chars: list[Chars]
     pages: list[Page]
     breaks: list[list[bool]]  # per section, the page-break flag of each body paragraph
+    heads: list[Head]  # paragraph heads of the top-level body paragraphs
 
 
 def java_read_full(paths: list[Path]) -> dict[str, tuple[bool, str, list[Picture]]]:
@@ -118,8 +133,8 @@ def java_read_results(paths: list[Path]) -> dict[str, Result]:
             timeout=900,
         )
         for line in res.stdout.splitlines():
-            fields = [*line.split("\t", 9), "", "", "", "", "", "", "", ""]
-            status, path, payload, pics, hfs, tbls, prs, chs, pgs, brks = fields[:10]
+            fields = [*line.split("\t", 10), "", "", "", "", "", "", "", "", ""]
+            status, path, payload, pics, hfs, tbls, prs, chs, pgs, brks, hds = fields[:11]
             if status == "OK":
                 found = []
                 for item in filter(None, pics.split(";")):
@@ -157,10 +172,18 @@ def java_read_results(paths: list[Path]) -> dict[str, Result]:
                     number = None if pos == "-" else (pos, fmt, int(side))
                     pages.append(Page(w, h, bool(land), tuple(margins), start, number))
                 breaks = [[c == "1" for c in sec] for sec in brks.split(";")[:-1]]
+                paras_heads = []
+                for item in filter(None, hds.split(";")):
+                    kind, id_, level, definition, marker = item.split(":")
+                    paras_heads.append(
+                        Head(kind, int(id_ or 0), int(level), _b64(definition), _b64(marker))
+                    )
                 text = base64.b64decode(payload).decode("utf-8", "replace")
-                out[path] = Result(True, text, found, heads, tables, paras, chars, pages, breaks)
+                out[path] = Result(
+                    True, text, found, heads, tables, paras, chars, pages, breaks, paras_heads
+                )
             elif status == "FAIL":
-                out[path] = Result(False, payload, [], [], [], [], [], [], [])
+                out[path] = Result(False, payload, [], [], [], [], [], [], [], [])
     return out
 
 

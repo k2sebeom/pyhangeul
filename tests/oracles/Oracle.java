@@ -11,6 +11,9 @@
 // pages: per section "w:h:landscape:left:right:top:bottom:header:footer:gutter:startPage:
 // numPos:numFormat:sideChar" (HWPX enum names, HWP 5 codes; "-:-:-1" without a page number).
 // breaks: per section, one 0/1 page-break flag per body paragraph, ";"-terminated.
+// heads: "KIND:id:level:b64(def):b64(marker)" for each top-level body paragraph, ";"-separated:
+// KIND NONE/OUTLINE/NUMBER/BULLET, def the bullet char or "format|NUMFORMAT" of the level,
+// marker what the library's own ParaHeadMaker draws (its counting is simpler than Hancom's).
 // tables: "depth:rows:cols:width:cells" for each table (nested ones after their parent),
 // ";"-separated; cells are "row.col.rowSpan.colSpan.width.height" plus the cell format
 // (see hwpxCellFormat), ","-separated.
@@ -239,6 +242,67 @@ public class Oracle {
         addPara(out, "?", 0, 0, 0, 0, 0, "?", 0);
     }
 
+    static String b64(String s) {
+        return Base64.getEncoder().encodeToString((s == null ? "" : s).getBytes(StandardCharsets.UTF_8));
+    }
+
+    static void addHead(StringBuilder out, String kind, String id, int level, String def, String marker) {
+        if (out.length() > 0) out.append(';');
+        out.append(kind).append(':').append(id).append(':').append(level).append(':')
+            .append(b64(def)).append(':').append(b64(marker));
+    }
+
+    static void hwpxHead(kr.dogfoot.hwpxlib.object.HWPXFile f, kr.dogfoot.hwpxlib.object.content.section_xml.paragraph.Para para,
+                         kr.dogfoot.hwpxlib.tool.textextractor.paraHead.ParaHeadMaker maker, StringBuilder out) {
+        kr.dogfoot.hwpxlib.object.content.header_xml.RefList refs = f.headerXMLFile().refList();
+        String marker = maker.make(para);
+        for (kr.dogfoot.hwpxlib.object.content.header_xml.references.ParaPr pp : refs.paraProperties().items()) {
+            if (!pp.id().equals(para.paraPrIDRef())) continue;
+            kr.dogfoot.hwpxlib.object.content.header_xml.references.parapr.Heading h = pp.heading();
+            String kind = h == null || h.type() == null ? "NONE" : h.type().str();
+            String id = h == null ? "0" : h.idRef();
+            int level = h == null || h.level() == null ? 0 : h.level();
+            String def = "";
+            if ("BULLET".equals(kind) && refs.bullets() != null) {
+                for (kr.dogfoot.hwpxlib.object.content.header_xml.references.Bullet b : refs.bullets().items())
+                    if (b.id().equals(id)) def = b._char();
+            } else if ("NUMBER".equals(kind) && refs.numberings() != null) {
+                for (kr.dogfoot.hwpxlib.object.content.header_xml.references.Numbering n : refs.numberings().items()) {
+                    if (!n.id().equals(id)) continue;
+                    for (kr.dogfoot.hwpxlib.object.content.header_xml.references.numbering.ParaHead ph : n.paraHeads())
+                        if (ph.level() != null && ph.level() == level + 1)
+                            def = (ph.text() == null ? "" : ph.text()) + "|" + ph.numFormat().str();
+                }
+            }
+            addHead(out, kind, id, level, def, marker);
+            return;
+        }
+        addHead(out, "NONE", "0", 0, "", marker);
+    }
+
+    static void hwpHead(kr.dogfoot.hwplib.object.HWPFile f, kr.dogfoot.hwplib.object.bodytext.paragraph.Paragraph para,
+                        kr.dogfoot.hwplib.tool.textextractor.paraHead.ParaHeadMaker maker, StringBuilder out) throws Exception {
+        String[] kinds = {"NONE", "OUTLINE", "NUMBER", "BULLET"};
+        String[] formats = {"DIGIT", "CIRCLED_DIGIT", "ROMAN_CAPITAL", "ROMAN_SMALL", "LATIN_CAPITAL", "LATIN_SMALL",
+            "CIRCLED_LATIN_CAPITAL", "CIRCLED_LATIN_SMALL", "HANGUL_SYLLABLE", "CIRCLED_HANGUL_SYLLABLE",
+            "HANGUL_JAMO", "CIRCLED_HANGUL_JAMO", "HANGUL_PHONETIC", "IDEOGRAPH", "CIRCLED_IDEOGRAPH"};
+        kr.dogfoot.hwplib.object.docinfo.ParaShape ps =
+            f.getDocInfo().getParaShapeList().get(para.getHeader().getParaShapeId());
+        int k = ps.getProperty1().getParaHeadShape().getValue();
+        int id = ps.getParaHeadId();
+        int level = ps.getProperty1().getParaLevel();
+        String def = "";
+        if (k == 3 && id >= 1 && id <= f.getDocInfo().getBulletList().size()) {
+            def = f.getDocInfo().getBulletList().get(id - 1).getBulletChar().toUTF16LEString();
+        } else if (k == 2 && id >= 1 && id <= f.getDocInfo().getNumberingList().size()) {
+            kr.dogfoot.hwplib.object.docinfo.numbering.LevelNumbering lv =
+                f.getDocInfo().getNumberingList().get(id - 1).getLevelNumbering(level + 1);
+            def = lv.getNumberFormat().toUTF16LEString() + "|"
+                + formats[lv.getParagraphHeadInfo().getProperty().getParagraphNumberFormat().getValue()];
+        }
+        addHead(out, kinds[k], String.valueOf(id), level, def, maker.paraHeadString(para));
+    }
+
     static void hwpPara(kr.dogfoot.hwplib.object.HWPFile f, int id, StringBuilder out) {
         kr.dogfoot.hwplib.object.docinfo.ParaShape ps = f.getDocInfo().getParaShapeList().get(id);
         String[] aligns = {"JUSTIFY", "LEFT", "RIGHT", "CENTER", "DISTRIBUTE", "DISTRIBUTE_SPACE"};
@@ -311,6 +375,7 @@ public class Oracle {
                 StringBuilder chars = new StringBuilder();
                 StringBuilder pages = new StringBuilder();
                 StringBuilder breaks = new StringBuilder();
+                StringBuilder heads = new StringBuilder();
                 if (magic[0] == 'P' && magic[1] == 'K') {
                     kr.dogfoot.hwpxlib.object.HWPXFile f =
                         kr.dogfoot.hwpxlib.reader.HWPXReader.fromFilepath(path);
@@ -321,11 +386,15 @@ public class Oracle {
                     for (kr.dogfoot.hwpxlib.object.content.context_hpf.ManifestItem it : f.contentHPFFile().manifest().items()) {
                         if (it.attachedFile() != null) sizes.put(it.id(), it.attachedFile().data().length);
                     }
+                    kr.dogfoot.hwpxlib.tool.textextractor.paraHead.ParaHeadMaker xmaker =
+                        new kr.dogfoot.hwpxlib.tool.textextractor.paraHead.ParaHeadMaker(f);
                     for (kr.dogfoot.hwpxlib.object.content.section_xml.SectionXMLFile sec : f.sectionXMLFileList().items()) {
+                        xmaker.startSection();
                         kr.dogfoot.hwpxlib.object.content.section_xml.paragraph.secpr.SecPr secPr = null;
                         kr.dogfoot.hwpxlib.object.content.section_xml.paragraph.ctrl.PageNum pageNum = null;
                         for (kr.dogfoot.hwpxlib.object.content.section_xml.paragraph.Para para : sec.paras()) {
                             hwpxPara(f, para.paraPrIDRef(), paras);
+                            hwpxHead(f, para, xmaker, heads);
                             hwpxChar(f, para, chars);
                             breaks.append(Boolean.TRUE.equals(para.pageBreak()) ? '1' : '0');
                             for (kr.dogfoot.hwpxlib.object.content.section_xml.paragraph.Run run : para.runs()) {
@@ -376,11 +445,15 @@ public class Oracle {
                     for (kr.dogfoot.hwplib.object.bindata.EmbeddedBinaryData b : f.getBinData().getEmbeddedBinaryDataList()) {
                         sizes.put(b.getName(), b.getData() == null ? -1 : b.getData().length);
                     }
+                    kr.dogfoot.hwplib.tool.textextractor.paraHead.ParaHeadMaker maker =
+                        new kr.dogfoot.hwplib.tool.textextractor.paraHead.ParaHeadMaker(f);
                     for (kr.dogfoot.hwplib.object.bodytext.Section sec : f.getBodyText().getSectionList()) {
+                        maker.startSection(sec);
                         kr.dogfoot.hwplib.object.bodytext.control.ControlSectionDefine secd = null;
                         kr.dogfoot.hwplib.object.bodytext.control.ControlPageNumberPosition pgnp = null;
                         for (kr.dogfoot.hwplib.object.bodytext.paragraph.Paragraph para : sec.getParagraphs()) {
                             hwpPara(f, para.getHeader().getParaShapeId(), paras);
+                            hwpHead(f, para, maker, heads);
                             hwpChar(f, para, chars);
                             breaks.append(para.getHeader().getDivideSort().isDividePage() ? '1' : '0');
                             if (para.getControlList() == null) continue;
@@ -424,7 +497,7 @@ public class Oracle {
                 System.out.println("OK\t" + path + "\t"
                     + Base64.getEncoder().encodeToString(text.getBytes(StandardCharsets.UTF_8))
                     + "\t" + pics + "\t" + hfs + "\t" + tables + "\t" + paras + "\t" + chars
-                    + "\t" + pages + "\t" + breaks);
+                    + "\t" + pages + "\t" + breaks + "\t" + heads);
             } catch (Throwable e) {
                 String msg = (e.getClass().getSimpleName() + ": " + e.getMessage()).replace('\n', ' ').replace('\t', ' ');
                 System.out.println("FAIL\t" + path + "\t" + msg);
