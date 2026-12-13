@@ -60,6 +60,10 @@ c.margin = Margins(mm(2), mm(2), mm(1), mm(1))
 c.borders = Borders(top=Border("double", mm(0.5), "#FF0000"), bottom=None)
 c.set_border("left", "dash")
 c.fill = None
+# 셀 병합/나누기: 덮인 셀 내용은 남는 셀 끝으로, 셀이 남지 않은 행·열은 한컴처럼 사라진다
+t.merge(1, 0, 2, 0).text = "구분"  # (1,0)–(2,0), 왼쪽 위 셀을 돌려준다
+t.cell(2, 0)  # → 병합된 셀(row=1, row_span=2)
+t.cell(1, 0).split()  # 다시 한 칸씩(내용은 첫 칸에). split(rows=, cols=)는 격자를 따라
 # 글자처럼 취급하는 그림(PNG/JPEG/GIF/BMP), 높이는 비율대로
 doc.add_picture("로고.png", width=mm(30))
 # 문단 끝에 붙이기. 크기를 안 주면 96 dpi, 단보다 넓으면 줄임

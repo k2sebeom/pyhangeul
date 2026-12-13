@@ -227,6 +227,45 @@ def table_format_doc(fmt):
     )
 
 
+def table_merge_doc(fmt):
+    d = pyhangeul.new(fmt)
+    d.paragraphs[0].text = "셀 병합 확인 문서"
+    t = d.add_table(2, 4, col_widths=[mm(12), mm(25), mm(25), mm(25)])
+    t.set_row_height(1, mm(15))
+    t.merge(0, 0, 1, 0).text = "결재"
+    for c, who in enumerate(("담당", "과장", "국장"), start=1):
+        t.cell(0, c).text = who
+    t.align = "right"
+    d.add_paragraph("두 단 머리행 표")
+    t = d.add_table(4, 5)
+    t.merge(0, 0, 1, 0).text = "구분"
+    t.merge(0, 1, 0, 2).text = "2025년"
+    t.merge(0, 3, 0, 4).text = "2026년"
+    for c, head in enumerate(("상반기", "하반기", "상반기", "하반기"), start=1):
+        t.cell(1, c).text = head
+    for r in (2, 3):
+        t.cell(r, 0).text = f"항목 {r - 1}"
+        for c in range(1, 5):
+            t.cell(r, c).text = str(r * 10 + c)
+    t.set_fill("#E7E6E6", rows=[0, 1])
+    d.add_paragraph("나눈 표")
+    t = d.add_table(3, 3)
+    for r in range(3):
+        for c in range(3):
+            t.cell(r, c).text = f"{r}{c}"
+    t.merge(0, 0, 1, 1)
+    t.cell(0, 0).split()
+    t.merge(1, 2, 2, 2)
+    d.add_paragraph("표 아래 문단")
+    return d, (
+        "오른쪽에 결재란: '결재' 칸이 두 줄 높이, 담당·과장·국장 아래 서명 칸(15mm). "
+        "두 단 머리행 표: '구분'이 두 줄, '2025년'·'2026년'이 각각 두 칸을 덮고 "
+        "아래에 상반기/하반기. "
+        "나눈 표: (0,0) 칸에 00·01·10·11 네 줄, 그 옆 세 칸은 비어 있고, 오른쪽 열의 아래 두 칸이 "
+        "합쳐져 '12'·'22' 두 줄. 표/셀 속성에서 칸 수와 너비가 맞고, 셀을 클릭해 편집할 수 있다"
+    )
+
+
 def corpus_edits():
     added = "끝에 문단·표·그림 추가"
     headers = "첫 머리말이 바뀌고 짝수 쪽 꼬리말 추가"
@@ -267,6 +306,7 @@ def main() -> None:
         ("para_format", para_format_doc),
         ("char_format", char_format_doc),
         ("table_format", table_format_doc),
+        ("table_merge", table_merge_doc),
     )
     for name, build in builds:
         for fmt in ("hwp", "hwpx"):
