@@ -657,8 +657,7 @@ class HwpxParagraph:
         bf = header.intern_border_fill(hwpx_table.SOLID_BORDER_FILL)
         anchor = self.insert_paragraph_after()
         run = children(anchor.element, "run")[0]
-        sec = self.doc._section_of(self.element)
-        width = width or (sec.text_width if sec else 42520) - 2 * hwpx_table.OUT_MARGIN
+        width = width or self.available_width - 2 * hwpx_table.OUT_MARGIN
         if width < cols:
             raise ValueError(f"a {width}-unit wide table cannot hold {cols} columns")
         rh = row_height or 1000 + 141 + 141
@@ -689,13 +688,22 @@ class HwpxParagraph:
     def pictures(self) -> list[HwpxPicture]:
         return [HwpxPicture(self.doc, o) for o in self._objects() if localname(o.tag) == "pic"]
 
+    @property
+    def available_width(self) -> int:
+        """Width a line of this paragraph can use: the cell's inner width inside a table
+        cell, otherwise the section's body width."""
+        tc = next((a for a in self.element.iterancestors() if localname(a.tag) == "tc"), None)
+        if tc is not None:
+            return cell_inner_width(tc)
+        sec = self.doc._section_of(self.element)
+        return sec.text_width if sec else 42520
+
     def add_picture(
         self, image: bytes | str | Path, *, width: int | None = None, height: int | None = None
     ) -> HwpxPicture:
         """Append an inline picture at the end of this paragraph (see the HWP 5 version)."""
         ref, info = self.doc._embed(img.load(image))
-        sec = self.doc._section_of(self.element)
-        w, h = img.fit_size(info, width, height, sec.text_width if sec else 42520)
+        w, h = img.fit_size(info, width, height, self.available_width)
         run = self._new_run(self._base_char_pr())
         el = hwpx_picture.build_pic(
             _ns(self.element),
@@ -803,6 +811,21 @@ def _is_definition(el: Element) -> bool:
     return name == "ctrl" and all(
         localname(c.tag) in ("colPr", "header", "footer") for c in el if localname(c.tag)
     )
+
+
+def cell_inner_width(tc: Element) -> int:
+    """Cell width minus its left/right inner margins (the table's ``inMargin`` unless the
+    cell has its own: ``hasMargin="1"`` selects ``cellMargin``)."""
+    sz = child(tc, "cellSz")
+    width = _int(sz.get("width")) if sz is not None else 0
+    if tc.get("hasMargin") == "1":
+        m = child(tc, "cellMargin")
+    else:
+        tbl = tc.getparent().getparent() if tc.getparent() is not None else None
+        m = child(tbl, "inMargin") if tbl is not None else None
+    if m is not None:
+        width -= _int(m.get("left")) + _int(m.get("right"))
+    return max(width, 0)
 
 
 def _int(v: str | None) -> int:

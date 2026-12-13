@@ -702,11 +702,7 @@ class Hwp5Paragraph:
         ``width`` or ``height`` keeps the aspect ratio. Sizes are HWPUNIT (see ``units``).
         """
         bin_id, info = self.doc._embed(img.load(image))
-        seg = tbl.last_line_seg(self.record)
-        line = seg.horz_size if seg and seg.horz_size > 0 else 0
-        if line <= 0 and self.section is not None:
-            line = self.section.text_width
-        w, h = img.fit_size(info, width, height, line or 42520)
+        w, h = img.fit_size(info, width, height, self.available_width)
         ctrl = pic.build(self.record.level + 1, w, h, info.size, bin_id, tbl.instance_id())
         tokens = self._tokens()
         end = tokens.pop() if tokens and tokens[-1].code == PARA_BREAK else None
@@ -719,6 +715,20 @@ class Hwp5Paragraph:
         self._commit(tokens)
         _fit_last_line(self.record, h)
         return Hwp5Picture(self.doc, ctrl)
+
+    @property
+    def available_width(self) -> int:
+        """Width a line of this paragraph can use: the cell's inner width inside a table
+        cell, otherwise the cached line width (or the section's body width)."""
+        c = self.container
+        if c is not None and c.header is not None:
+            table = next((r for r in c.records if r.tag == Tag.TABLE), None)
+            if table is not None:
+                return tbl.cell_inner_width(table, c.header)
+        seg = tbl.last_line_seg(self.record)
+        if seg and seg.horz_size > 0:
+            return seg.horz_size
+        return self.section.text_width if self.section is not None else 42520
 
     @property
     def headers_footers(self) -> list[Hwp5HeaderFooter]:
@@ -837,9 +847,9 @@ class Hwp5Paragraph:
         anchor = new_paragraph_record(self.record, level)
         style_cs = info.style_char_shape(ParaHeader.parse(anchor.payload).style_id)
         seg = tbl.first_line_seg(anchor) or LineSeg(0, 0, 1000, 1000, 850, 600, 0, 42520, 0x60000)
-        if seg.horz_size <= 2 * tbl.OUT_MARGIN + cols:
+        if seg.horz_size != self.available_width:
             # e.g. the template paragraph anchors a table itself (segment width 0)
-            seg = replace(seg, horz_size=self.section.text_width)
+            seg = replace(seg, horz_size=self.available_width)
         width = width or seg.horz_size - 2 * tbl.OUT_MARGIN
         if width < cols:
             raise ValueError(f"a {width}-unit wide table cannot hold {cols} columns")

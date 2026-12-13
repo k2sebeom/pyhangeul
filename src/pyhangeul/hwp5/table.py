@@ -18,7 +18,14 @@ import random
 import struct
 
 from .records import Record
-from .structs import LineSeg, ParaHeader, parse_line_segs, serialize_line_segs
+from .structs import (
+    CellListHeader,
+    LineSeg,
+    ParaHeader,
+    TableRecord,
+    parse_line_segs,
+    serialize_line_segs,
+)
 from .tags import Tag, make_ctrl_id
 
 CTRL_TABLE = make_ctrl_id("tbl ")
@@ -86,6 +93,19 @@ def cell_list_header(
     ) + bytes(9)
     assert len(payload) == 47
     return Record(Tag.LIST_HEADER, level, payload)
+
+
+# LIST_HEADER attribute bit: the cell uses its own inner margins, not the table's.
+CELL_OWN_MARGINS = 1 << 16
+
+
+def cell_inner_width(table: Record, cell: Record) -> int:
+    """Cell width minus its left/right inner margins (hwplib ``isApplyInnerMagin``)."""
+    props = CellListHeader.parse(cell.payload)
+    margins = props.margins
+    if not props.list_attr & CELL_OWN_MARGINS:
+        margins = TableRecord.parse(table.payload).margins
+    return max(props.width - margins[0] - margins[1], 0)
 
 
 def anchor_line_seg(
