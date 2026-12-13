@@ -182,9 +182,10 @@ def main() -> None:
     lines += [
         "",
         "모든 파일이 손상 경고 없이 열리고, 저장(Ctrl+S) 후 다시 열어도 같아야 한다.",
+        "탐색기 미리보기(또는 파일 > 문서 정보)의 글이 본문 앞부분과 같다(표 셀은 <…>).",
     ]
     (out / "CHECKLIST.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
-    print(f"wrote {len(lines) - 6} files to {out}/ (see CHECKLIST.md)")
+    print(f"wrote {len(lines) - 7} files to {out}/ (see CHECKLIST.md)")
 
 
 if __name__ == "__main__":
