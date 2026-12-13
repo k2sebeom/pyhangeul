@@ -37,6 +37,16 @@ from ..model import (
     colorref_from_color,
     split_format,
 )
+from ..page import (
+    A4,
+    PAGE_NUMBER_FORMATS,
+    PAGE_NUMBER_POSITIONS,
+    PageMargins,
+    PageNumber,
+    PageSetupMixin,
+    PageSize,
+    check_page,
+)
 from . import headerfooter as hf
 from . import picture as pic
 from . import table as tbl
@@ -77,6 +87,12 @@ CTRL_TABLE = make_ctrl_id("tbl ")
 # Section definitions carry the master pages (바탕쪽) as sub-lists; they are not body text
 # (HWPX keeps them in separate masterpageN.xml parts).
 CTRL_SECTION = make_ctrl_id("secd")
+CTRL_COLUMN = make_ctrl_id("cold")
+CTRL_PAGE_NUMBER = make_ctrl_id("pgnp")  # 쪽 번호 위치
+_PAGE_CTRL_CODE = 21  # extended control char of pgnp / pghd / nwno …
+# PARA_HEADER break type bits: 1 section, 2 multi-column, 4 page, 8 column
+_PAGE_BREAK, _COLUMN_BREAK = 0x04, 0x08
+_PAGE_OR_COLUMN_BREAK = _PAGE_BREAK | _COLUMN_BREAK
 _UNDERLINE = {0: Underline.NONE, 1: Underline.BOTTOM, 2: Underline.CENTER, 3: Underline.TOP}
 
 
@@ -637,7 +653,7 @@ def _index(records: list[Record], rec: Record) -> int:
     raise ValueError("record is not in this list")
 
 
-class Hwp5Section:
+class Hwp5Section(PageSetupMixin):
     def __init__(self, doc: Hwp5Document, index: int, stream: str, roots: list[Record]):
         self.doc, self.index, self.stream, self.roots = doc, index, stream, roots
         self.dirty = False
@@ -679,13 +695,17 @@ class Hwp5Section:
     def add_footer(self, text: str = "", *, page="both") -> Hwp5HeaderFooter:
         return self.paragraphs[0].add_header_footer(text, footer=True, page=page)
 
-    def _page_def(self) -> tuple[int, ...] | None:
-        """PAGE_DEF: width, height, left, right, top, bottom, header, footer, gutter, attr."""
+    def _page_def_record(self) -> Record | None:
         for r in self.roots:
             for rec in r.walk():
                 if rec.tag == Tag.PAGE_DEF and len(rec.payload) >= 40:
-                    return struct.unpack_from("<10I", rec.payload)
+                    return rec
         return None
+
+    def _page_def(self) -> tuple[int, ...] | None:
+        """PAGE_DEF: width, height, left, right, top, bottom, header, footer, gutter, attr."""
+        rec = self._page_def_record()
+        return struct.unpack_from("<10I", rec.payload) if rec is not None else None
 
     @property
     def text_width(self) -> int:
@@ -697,6 +717,124 @@ class Hwp5Section:
         if attr & 1:  # landscape: the stored paper size is portrait
             w = h
         return w - left - right - gutter
+
+    def _page(self) -> tuple[PageSize, bool, PageMargins]:
+        pd = self._page_def()
+        if pd is None:
+            return A4, False, PageMargins()
+        w, h, left, right, top, bottom, header, footer, gutter, attr = pd
+        return (
+            PageSize(w, h),
+            bool(attr & 1),
+            PageMargins(left, right, top, bottom, header, footer, gutter),
+        )
+
+    def _set_page(self, size: PageSize, landscape: bool, m: PageMargins) -> None:
+        check_page(size, landscape, m)
+        rec = self._page_def_record()
+        if rec is None:
+            raise ValueError("this section has no page definition (PAGE_DEF)")
+        old_width = self.text_width
+        attr = struct.unpack_from("<I", rec.payload, 36)[0]
+        attr = attr | 1 if landscape else attr & ~1
+        vals = (size.width, size.height, m.left, m.right, m.top, m.bottom)
+        hf_ = (m.header & 0xFFFFFFFF, m.footer & 0xFFFFFFFF)  # may be negative
+        rec.payload = struct.pack("<10I", *vals, *hf_, m.gutter, attr) + rec.payload[40:]
+        self._page_width_changed(self.text_width - old_width, m)
+        self.dirty = True
+
+    def _page_width_changed(self, delta: int, m: PageMargins) -> None:
+        """Keep the cached layout in step with a new body width: line widths of the body
+        (single-column sections) and the header/footer lists (width, margin height)."""
+        width = self.text_width
+        for p in self.paragraphs[0].headers_footers:
+            lh = p.ctrl.child(Tag.LIST_HEADER)
+            if lh is not None and len(lh.payload) >= 16:
+                height = max(m.footer if p.is_footer else m.header, 0)
+                lh.payload = lh.payload[:8] + struct.pack("<II", width, height) + lh.payload[16:]
+            _widen_lines(p._list.paras(), delta)
+        if delta and self._columns() == 1:
+            _widen_lines(self._list.paras(), delta)
+
+    def _columns(self) -> int:
+        for c in self.paragraphs[0].controls:
+            if _ctrl_id(c) == CTRL_COLUMN and len(c.payload) >= 6:
+                return (struct.unpack_from("<H", c.payload, 4)[0] >> 2) & 0xFF or 1
+        return 1
+
+    # -- page numbers ----------------------------------------------------------
+
+    def _page_number_ctrl(self) -> tuple[Hwp5Paragraph, Record] | None:
+        for p in self.paragraphs:
+            for c in p.controls:
+                if _ctrl_id(c) == CTRL_PAGE_NUMBER:
+                    return p, c
+        return None
+
+    @property
+    def page_number(self) -> PageNumber | None:
+        """쪽 번호 매기기 of this section (the ``pgnp`` control), None when there is none."""
+        found = self._page_number_ctrl()
+        if found is None or len(found[1].payload) < 16:
+            return None
+        attr, _num, _user, _before, after = struct.unpack_from("<IHHHH", found[1].payload, 4)
+        pos, fmt = (attr >> 8) & 0xF, attr & 0xFF
+        return PageNumber(
+            PAGE_NUMBER_POSITIONS[pos] if pos < len(PAGE_NUMBER_POSITIONS) else "none",
+            PAGE_NUMBER_FORMATS[fmt] if fmt < len(PAGE_NUMBER_FORMATS) else "digit",
+            chr(after) if after else "",
+        )
+
+    @page_number.setter
+    def page_number(self, value: PageNumber | None) -> None:
+        found = self._page_number_ctrl()
+        if value is None:
+            if found is not None:
+                owner, ctrl = found
+                owner._commit([t for t in owner._tokens() if t.ctrl is not ctrl])
+                self.dirty = True
+            return
+        if not isinstance(value, PageNumber):
+            raise TypeError(f"page_number must be PageNumber or None, not {value!r}")
+        attr = PAGE_NUMBER_FORMATS.index(value.format) | PAGE_NUMBER_POSITIONS.index(value.pos) << 8
+        side = ord(value.side_char) if value.side_char else 0
+        # attr, number, user symbol, prefix, suffix: Hancom writes the side char as suffix
+        payload = struct.pack("<IIHHHH", CTRL_PAGE_NUMBER, attr, 0, 0, 0, side)
+        if found is not None:
+            found[1].payload = payload + found[1].payload[16:]
+            self.dirty = True
+            return
+        first = self.paragraphs[0]
+        ctrl = Record(Tag.CTRL_HEADER, first.record.level + 1, payload)
+        tokens = first._tokens()
+        i = 0
+        while i < len(tokens) and tokens[i].code == 2:  # after secd/cold, before headers
+            i += 1
+        cs = tokens[min(i, len(tokens) - 1)].cs if tokens else 0
+        data = struct.pack("<I", CTRL_PAGE_NUMBER) + bytes(8)
+        seg = Segment(Kind.EXTENDED, 0, code=_PAGE_CTRL_CODE, data=data)
+        tokens.insert(i, Token(cs, seg=seg, ctrl=ctrl))
+        first._commit(tokens)
+        self.dirty = True
+
+    @property
+    def start_page(self) -> int:
+        """Page number the section starts with; 0 continues from the previous section."""
+        sec = self._section_def()
+        return struct.unpack_from("<H", sec.payload, 20)[0] if sec is not None else 0
+
+    @start_page.setter
+    def start_page(self, value: int) -> None:
+        sec = self._section_def()
+        if sec is None or len(sec.payload) < 22:
+            raise ValueError("this section has no section definition")
+        if not 0 <= int(value) < 0x10000:
+            raise ValueError(f"start_page must be 0 … 65535, not {value!r}")
+        sec.payload = sec.payload[:20] + struct.pack("<H", int(value)) + sec.payload[22:]
+        self.dirty = True
+
+    def _section_def(self) -> Record | None:
+        return next((c for c in self.paragraphs[0].controls if _ctrl_id(c) == CTRL_SECTION), None)
 
     def _margin(self, footer: bool) -> int:
         pd = self._page_def()
@@ -959,7 +1097,11 @@ class Hwp5Paragraph:
         ]
         tokens = self._tokens()
         i = 0
-        while i < len(tokens) and tokens[i].code in (2, hf.CODE):  # secd/cold, other headers
+        # after secd/cold, the page number (Hancom order) and other headers
+        while i < len(tokens) and (
+            tokens[i].code in (2, hf.CODE)
+            or (tokens[i].ctrl is not None and _ctrl_id(tokens[i].ctrl) == CTRL_PAGE_NUMBER)
+        ):
             i += 1
         cs = tokens[min(i, len(tokens) - 1)].cs if tokens else 0
         data = struct.pack("<I", hf.CTRL_FOOT if footer else hf.CTRL_HEAD) + bytes(8)
@@ -1013,9 +1155,11 @@ class Hwp5Paragraph:
 
     def insert_paragraph_after(self, text: str = "", **fmt) -> Hwp5Paragraph:
         """A new paragraph after this one, in its style. ``fmt`` may mix character format
-        (``bold=True``) and paragraph format (``align="center"``) keywords."""
+        (``bold=True``) and paragraph format (``align="center"``) keywords;
+        ``page_break=True`` starts it on a new page."""
         if self.container is None:
             raise ValueError("this paragraph is not in an editable list")
+        page_break = fmt.pop("page_break", False)
         fmt, para_fmt = split_format(fmt)
         rec = new_paragraph_record(self.record, self.record.level)
         # New text uses the style's character shape (like a fresh "Normal" paragraph),
@@ -1027,9 +1171,37 @@ class Hwp5Paragraph:
         if text or fmt:
             p.add_run(text, **fmt)
         p.set_para_format(**para_fmt)
+        if page_break:
+            p.page_break = True
         p._rechain()
         self._mark_dirty()
         return p
+
+    @property
+    def page_break(self) -> bool:
+        """A hard page break before this paragraph (쪽 나누기, Ctrl+Enter)."""
+        return bool(ParaHeader.parse(self.record.payload).break_type & _PAGE_BREAK)
+
+    @page_break.setter
+    def page_break(self, value: bool) -> None:
+        h = ParaHeader.parse(self.record.payload)
+        h.break_type = h.break_type | _PAGE_BREAK if value else h.break_type & ~_PAGE_BREAK
+        self.record.payload = h.to_bytes()
+        segs = _segs(self.record)
+        if value and segs and segs[0].vert_pos:
+            # Hancom's cache restarts at the top of the new page (16,439 of 16,452 breaks)
+            shift = segs[0].vert_pos
+            self.record.child(Tag.PARA_LINE_SEG).payload = serialize_line_segs(
+                [replace(sg, vert_pos=max(sg.vert_pos - shift, 0)) for sg in segs]
+            )
+        if self.container is not None:
+            paras = self.container.paras()
+            i = next(k for k, r in enumerate(paras) if r is self.record)
+            if value and i + 1 < len(paras):
+                rechain(paras, paras[i + 1], self.doc.docinfo.para_format)
+            elif not value:
+                rechain(paras, self.record, self.doc.docinfo.para_format)
+        self._mark_dirty()
 
     def insert_table_after(
         self,
@@ -1182,6 +1354,20 @@ def _refit_lines(paras: list[Record], width: int, para_format) -> None:
         segs = [
             replace(s, horz_pos=fmt.left, horz_size=max(width - fmt.left - fmt.right, 0))
             for s in parse_line_segs(rec.payload)
+        ]
+        rec.payload = serialize_line_segs(segs)
+
+
+def _widen_lines(paras: list[Record], delta: int) -> None:
+    """Cached lines of paragraphs whose list became ``delta`` wider (or narrower)."""
+    if not delta:
+        return
+    for p in paras:
+        rec = p.child(Tag.PARA_LINE_SEG)
+        if rec is None:
+            continue
+        segs = [
+            replace(s, horz_size=max(s.horz_size + delta, 0)) for s in parse_line_segs(rec.payload)
         ]
         rec.payload = serialize_line_segs(segs)
 
@@ -1676,37 +1862,45 @@ def rechain(paras: list[Record], start: Record, para_format) -> None:
 
     Each line starts below the previous one (``vpos + height + gap``); a paragraph's first
     line also skips the previous paragraph's space after and its own space before (all 20
-    corpus samples with paragraph spacing). Stops at a line that starts a page or column
-    (its position is relative to that page) and at the first later paragraph whose
-    positions are already right.
+    corpus samples with paragraph spacing). Stops at the first later paragraph whose
+    positions are already right, and where a new page or column starts: Hancom never sets
+    the line flags for that (bits 0/1 are clear in all 149,780 corpus lines); its cached
+    position goes back instead, to 0 in 16,466 of 16,482 cases, and the paragraph header
+    carries the page/column break of a hard break (Ctrl+Enter).
     """
     idx = next((i for i, p in enumerate(paras) if p is start), None)
     if idx is None:
         return
     prev_end = None
     if idx > 0:
-        prev = paras[idx - 1]
-        prev_segs = _segs(prev)
+        prev_segs = _segs(paras[idx - 1])
         if prev_segs:
-            last = prev_segs[-1]
-            prev_end = last.vert_pos + last.vert_size + last.spacing
-            prev_end += para_format(ParaHeader.parse(prev.payload).para_shape_id).space_after
+            prev_end = _line_end(paras[idx - 1], prev_segs, para_format)
+    # The previous paragraph's first line as cached before this re-chain. Unknown for the
+    # one right after ``start``: an edited or inserted ``start`` has a copied position.
+    prev_top = None
     for i, p in enumerate(paras[idx:]):
         segs = _segs(p)
         if not segs:
             return
-        fmt = para_format(ParaHeader.parse(p.payload).para_shape_id)
-        if prev_end is None or segs[0].flags & FIRST_LINE_FLAGS:
-            if i > 0:
-                return
-            vpos = segs[0].vert_pos
-        else:
-            vpos = prev_end + fmt.space_before
+        h = ParaHeader.parse(p.payload)
+        fmt = para_format(h.para_shape_id)
+        new_page = bool(h.break_type & _PAGE_OR_COLUMN_BREAK) or bool(
+            segs[0].flags & FIRST_LINE_FLAGS
+        )
+        top = segs[0].vert_pos
+        if i > 0 and (top == 0 or (prev_top is not None and top <= prev_top)):
+            new_page = True  # at the top, or not below its predecessor: on the next page
+        if new_page and i > 0:
+            return
+        if i > 0:
+            prev_top = top
+        vpos = segs[0].vert_pos if new_page or prev_end is None else prev_end + fmt.space_before
         changed = page_start = False
         out = []
         for k, seg in enumerate(segs):
-            if k > 0 and seg.flags & FIRST_LINE_FLAGS:  # the rest is on the next page
-                out += segs[k:]
+            if k > 0 and (seg.flags & FIRST_LINE_FLAGS or seg.vert_pos < segs[k - 1].vert_pos):
+                out += segs[k:]  # the rest is on the next page
                 page_start = True
                 break
             changed |= seg.vert_pos != vpos
@@ -1718,6 +1912,13 @@ def rechain(paras: list[Record], start: Record, para_format) -> None:
         if page_start:
             return
         prev_end = vpos + fmt.space_after
+
+
+def _line_end(p: Record, segs: list, para_format) -> int:
+    """Where the next paragraph's first line starts, by ``p``'s cached lines."""
+    last = segs[-1]
+    after = para_format(ParaHeader.parse(p.payload).para_shape_id).space_after
+    return last.vert_pos + last.vert_size + last.spacing + after
 
 
 def _segs(para: Record) -> list[LineSeg]:

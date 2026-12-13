@@ -12,6 +12,7 @@ from ._detect import Format, detect
 from .borders import Border, Borders, Margins
 from .errors import InvalidFileError, PyHangeulError, UnsupportedFileError, ValidationError
 from .model import Align, CharFormat, Emphasis, Fonts, LineSpacing, ParaFormat, Underline
+from .page import PageMargins, PageNumber, PageSize
 
 __version__ = "0.1.0"
 
@@ -26,6 +27,9 @@ __all__ = [
     "InvalidFileError",
     "LineSpacing",
     "Margins",
+    "PageMargins",
+    "PageNumber",
+    "PageSize",
     "ParaFormat",
     "PyHangeulError",
     "Underline",

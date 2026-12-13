@@ -41,6 +41,17 @@ from ..model import (
     parse_color,
     split_format,
 )
+from ..page import (
+    A4,
+    PAGE_NUMBER_POSITIONS,
+    PageMargins,
+    PageNumber,
+    PageSetupMixin,
+    PageSize,
+    check_page,
+    from_hwpx_format,
+    hwpx_position,
+)
 from . import headerfooter as hwpx_hf
 from . import picture as hwpx_picture
 from . import table as hwpx_table
@@ -646,7 +657,7 @@ class HwpxDocument:
             self.pkg.delete_part(PREVIEW_IMAGE)
 
 
-class HwpxSection:
+class HwpxSection(PageSetupMixin):
     def __init__(self, doc: HwpxDocument, part: str, root: Element):
         self.doc, self.part, self.root = doc, part, root
         self.dirty = False
@@ -689,6 +700,9 @@ class HwpxSection:
     def _page_pr(self) -> Element | None:
         return next((e for e in self.root.iter() if localname(e.tag) == "pagePr"), None)
 
+    def _sec_pr(self) -> Element | None:
+        return next((e for e in self.root.iter() if localname(e.tag) == "secPr"), None)
+
     @property
     def text_width(self) -> int:
         """Body width of the section's page (paper width minus left/right margins)."""
@@ -703,6 +717,124 @@ class HwpxSection:
             w -= int(m.get("left", "0")) + int(m.get("right", "0"))
             w -= int(m.get("gutter", "0"))
         return w
+
+    def _page(self) -> tuple[PageSize, bool, PageMargins]:
+        el = self._page_pr()
+        if el is None:
+            return A4, False, PageMargins()
+        m = child(el, "margin")
+        get = (lambda k, d: _int(m.get(k, d))) if m is not None else (lambda k, d: int(d))
+        margins = PageMargins(*(get(k, str(getattr(PageMargins(), k))) for k in _PAGE_MARGIN_KEYS))
+        size = PageSize(_int(el.get("width", "59528")), _int(el.get("height", "84188")))
+        return size, el.get("landscape") == "NARROWLY", margins
+
+    def _set_page(self, size: PageSize, landscape: bool, m: PageMargins) -> None:
+        check_page(size, landscape, m)
+        el = self._page_pr()
+        if el is None:
+            raise ValueError("this section has no page definition (hp:pagePr)")
+        old_width = self.text_width
+        # hp:pagePr@landscape: WIDELY is upright, NARROWLY turned (corpus: the stored
+        # size stays portrait in both formats)
+        el.set("landscape", "NARROWLY" if landscape else "WIDELY")
+        el.set("width", str(size.width))
+        el.set("height", str(size.height))
+        mel = child(el, "margin")
+        if mel is None:
+            mel = _make(el, "margin")
+            el.append(mel)
+        for k in _PAGE_MARGIN_KEYS:
+            mel.set(k, str(getattr(m, k) & 0xFFFFFFFF))  # Hancom: negative as unsigned
+        width, delta = self.text_width, self.text_width - old_width
+        for hf in self.paragraphs[0].headers_footers:
+            sub = child(hf.element, "subList")
+            if sub is not None:
+                sub.set("textWidth", str(width))
+                sub.set("textHeight", str(max(m.footer if hf.is_footer else m.header, 0)))
+            _widen_linesegs(hf.element, delta)
+        if delta and self._columns() == 1:
+            for p in children(self.root, "p"):
+                _widen_linesegs(p, delta, nested=False)
+        self.dirty = True
+
+    def _columns(self) -> int:
+        col = next((e for e in self.root.iter() if localname(e.tag) == "colPr"), None)
+        return _int(col.get("colCount", "1")) or 1 if col is not None else 1
+
+    # -- page numbers ----------------------------------------------------------
+
+    def _page_num_el(self) -> Element | None:
+        return next((e for e in self.root.iter() if localname(e.tag) == "pageNum"), None)
+
+    @property
+    def page_number(self) -> PageNumber | None:
+        """쪽 번호 매기기 of this section (``hp:ctrl/hp:pageNum``), None when there is none."""
+        el = self._page_num_el()
+        if el is None:
+            return None
+        pos = el.get("pos", "BOTTOM_CENTER").lower().replace("_", "-")
+        return PageNumber(
+            pos if pos in PAGE_NUMBER_POSITIONS else "none",
+            from_hwpx_format(el.get("formatType")),
+            el.get("sideChar", ""),
+        )
+
+    @page_number.setter
+    def page_number(self, value: PageNumber | None) -> None:
+        el = self._page_num_el()
+        if value is None:
+            if el is not None:
+                ctrl = el.getparent()
+                ctrl.remove(el)
+                if not len(ctrl):
+                    ctrl.getparent().remove(ctrl)
+                self.dirty = True
+            return
+        if not isinstance(value, PageNumber):
+            raise TypeError(f"page_number must be PageNumber or None, not {value!r}")
+        if el is None:
+            first = self.paragraphs[0]
+            ctrl = _make(first.element, "ctrl")
+            el = _make(first.element, "pageNum")
+            ctrl.append(el)
+            # Hancom: right after the section/column definitions, before headers/footers
+            defs = [
+                e
+                for r in children(first.element, "run")
+                for e in r
+                if localname(e.tag) == "secPr"
+                or (localname(e.tag) == "ctrl" and child(e, "colPr") is not None)
+            ]
+            if defs:
+                defs[-1].addnext(ctrl)
+            else:
+                runs = children(first.element, "run")
+                (runs[0] if runs else first._new_run(first._base_char_pr())).insert(0, ctrl)
+        el.set("pos", hwpx_position(value.pos))
+        el.set("formatType", value.format.upper())
+        el.set("sideChar", value.side_char)
+        self.dirty = True
+
+    @property
+    def start_page(self) -> int:
+        """Page number the section starts with; 0 continues from the previous section."""
+        sec = self._sec_pr()
+        num = child(sec, "startNum") if sec is not None else None
+        return _int(num.get("page", "0")) if num is not None else 0
+
+    @start_page.setter
+    def start_page(self, value: int) -> None:
+        sec = self._sec_pr()
+        if sec is None:
+            raise ValueError("this section has no section definition")
+        if not 0 <= int(value) < 0x10000:
+            raise ValueError(f"start_page must be 0 … 65535, not {value!r}")
+        num = child(sec, "startNum")
+        if num is None:
+            num = _make(sec, "startNum", pageStartsOn="BOTH", pic="0", tbl="0", equation="0")
+            sec.insert(1, num)
+        num.set("page", str(int(value)))
+        self.dirty = True
 
     def _margin(self, footer: bool) -> int:
         el = self._page_pr()
@@ -903,7 +1035,9 @@ class HwpxParagraph:
 
     def insert_paragraph_after(self, text: str = "", **fmt) -> HwpxParagraph:
         """A new paragraph after this one, in its style. ``fmt`` may mix character format
-        (``bold=True``) and paragraph format (``align="center"``) keywords."""
+        (``bold=True``) and paragraph format (``align="center"``) keywords;
+        ``page_break=True`` starts it on a new page."""
+        page_break = fmt.pop("page_break", False)
         fmt, para_fmt = split_format(fmt)
         el = _make(self.element, "p", id="0")  # Hancom's attribute order: id first
         for k in ("paraPrIDRef", "styleIDRef"):
@@ -920,8 +1054,20 @@ class HwpxParagraph:
         if text:
             run.append(_make_t(run, text))
         p.set_para_format(**para_fmt)
+        if page_break:
+            p.page_break = True
         p._touched()
         return p
+
+    @property
+    def page_break(self) -> bool:
+        """A hard page break before this paragraph (쪽 나누기, Ctrl+Enter)."""
+        return self.element.get("pageBreak") == "1"
+
+    @page_break.setter
+    def page_break(self, value: bool) -> None:
+        self.element.set("pageBreak", "1" if value else "0")
+        self._touched()
 
     def insert_table_after(
         self,
@@ -1093,13 +1239,27 @@ _HEADER_STYLE_NAMES = ("머리말", "Header")
 
 
 def _is_definition(el: Element) -> bool:
-    """Section/column definitions and header/footer controls at the start of a section."""
+    """Section/column definitions, the page number and header/footer controls at the start
+    of a section."""
     name = localname(el.tag)
     if name == "secPr":
         return True
     return name == "ctrl" and all(
-        localname(c.tag) in ("colPr", "header", "footer") for c in el if localname(c.tag)
+        localname(c.tag) in ("colPr", "pageNum", "header", "footer") for c in el if localname(c.tag)
     )
+
+
+_PAGE_MARGIN_KEYS = ("left", "right", "top", "bottom", "header", "footer", "gutter")
+
+
+def _widen_linesegs(el: Element, delta: int, *, nested: bool = True) -> None:
+    """Cached line widths (``hp:lineseg@horzsize``) of a list that became ``delta`` wider."""
+    if not delta:
+        return
+    segs = el.iter() if nested else (s for a in children(el, "linesegarray") for s in a)
+    for seg in segs:
+        if localname(seg.tag) == "lineseg" and seg.get("horzsize") is not None:
+            seg.set("horzsize", str(max(_int(seg.get("horzsize")) + delta, 0)))
 
 
 def cell_inner_width(tc: Element) -> int:

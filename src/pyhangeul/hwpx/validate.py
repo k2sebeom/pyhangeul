@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 
 from .._tables import grid_problems
 from .._xml import children, localname
+from ..page import PAGE_NUMBER_FORMATS, PAGE_NUMBER_POSITIONS
 from .extract import _t_text
 
 if TYPE_CHECKING:
@@ -64,11 +65,35 @@ def check_document(doc: HwpxDocument) -> list[str]:
 
     for sec in doc.sections:
         _check_section(sec, ids, problems)
+        _check_page(sec, problems)
     for el in (e for sec in doc.sections for e in sec.root.iter() if localname(e.tag) == "img"):
         ref = el.get("binaryItemIDRef")
         if ref and ref not in pkg.manifest:
             problems.append(f"picture refers to missing manifest item {ref!r}")
     return problems
+
+
+_PAGE_NUM_POS = {p.upper().replace("-", "_") for p in PAGE_NUMBER_POSITIONS}
+_NUM_FORMATS = {f.upper() for f in PAGE_NUMBER_FORMATS} | {"CIRCLED_LATIN_CAPTION"}
+
+
+def _check_page(sec, problems) -> None:
+    """``hp:pagePr`` leaves room for the body; ``hp:pageNum`` uses known values."""
+    el = sec._page_pr()
+    if el is not None:
+        if el.get("landscape", "WIDELY") not in ("WIDELY", "NARROWLY"):
+            problems.append(f"{sec.part}: pagePr landscape={el.get('landscape')!r}")
+        size, landscape, m = sec._page()
+        w, h = (size.height, size.width) if landscape else size
+        if m.left + m.right + m.gutter >= w or m.top + m.bottom + m.header + m.footer >= h:
+            problems.append(f"{sec.part}: page margins leave no room on the page")
+    for e in sec.root.iter():
+        if localname(e.tag) != "pageNum":
+            continue
+        if e.get("pos", "BOTTOM_CENTER") not in _PAGE_NUM_POS:
+            problems.append(f"{sec.part}: pageNum pos={e.get('pos')!r}")
+        if e.get("formatType", "DIGIT") not in _NUM_FORMATS:
+            problems.append(f"{sec.part}: pageNum formatType={e.get('formatType')!r}")
 
 
 def _check_para_pr(pp, problems) -> None:

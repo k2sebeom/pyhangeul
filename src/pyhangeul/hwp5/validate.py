@@ -12,7 +12,7 @@ import struct
 from typing import TYPE_CHECKING
 
 from .._tables import grid_problems
-from .document import section_tail_start
+from .document import CTRL_PAGE_NUMBER, section_tail_start
 from .headerfooter import CTRL_FOOT, CTRL_HEAD
 from .records import Record
 from .structs import (
@@ -63,7 +63,29 @@ def check_document(doc: Hwp5Document) -> list[str]:
         if any(section_tail_start(p) is not None for p in body[:-1]):
             problems.append(f"{ctx}: memo list is not under the section's last paragraph")
     _check_pictures(doc, problems)
+    for s in doc.sections:
+        _check_page(s, problems)
     return problems
+
+
+def _check_page(section, problems: list[str]) -> None:
+    """PAGE_DEF leaves room for the body; the page number control is well-formed."""
+    pd = section._page_def()
+    if pd is not None:
+        w, h, left, right, top, bottom, header, footer, gutter, attr = pd
+        header, footer = (v - (1 << 32) if v >= 1 << 31 else v for v in (header, footer))
+        if attr & 1:
+            w, h = h, w
+        if left + right + gutter >= w or top + bottom + header + footer >= h:
+            problems.append(f"{section.stream}: PAGE_DEF margins leave no room on the page")
+    for p in section.paragraphs:
+        for c in p.controls:
+            if struct.unpack_from("<I", c.payload)[0] != CTRL_PAGE_NUMBER:
+                continue
+            if len(c.payload) < 16:
+                problems.append(f"{section.stream}: page number control too short")
+            elif (struct.unpack_from("<I", c.payload, 4)[0] >> 8) & 0xF > 10:
+                problems.append(f"{section.stream}: page number position out of range")
 
 
 def _check_pictures(doc: Hwp5Document, problems: list[str]) -> None:
