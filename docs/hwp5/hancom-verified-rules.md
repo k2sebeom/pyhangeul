@@ -52,6 +52,21 @@ hwp2hwpx 41쌍(한컴이 같은 문서를 두 포맷으로 저장)에서 모든 
 - 문단 사이: `다음 문단 첫 줄 vpos = 앞 줄 vpos + 줄 높이 + spacing + 앞 문단 아래 간격 + 이 문단 위 간격`(간격이 있는 코퍼스 22건 중 20건, 나머지 2건은 개체 옆). 쪽·단의 첫 줄(flags bit 0/1)은 그 쪽 기준이라 이어지지 않는다.
 - pyhangeul은 문단 모양을 바꾸거나 글을 고치거나 문단을 넣을 때 그 문단의 캐시를 이 규칙으로 다시 만들고, 뒤 문단의 vpos를 쪽 첫 줄을 만나거나 이미 맞는 문단을 만날 때까지 이어 고친다.
 
+## 쪽 설정·쪽 번호·쪽 나누기
+
+| 항목 | 값 |
+|---|---|
+| 용지 방향 | HWP5 `PAGE_DEF` 속성 bit 0, HWPX `hp:pagePr@landscape`(WIDELY 세로, NARROWLY 가로). 가로여도 저장된 용지 크기는 세로 그대로다(코퍼스 가로 5건 모두 너비 < 높이). 본문 너비는 가로일 때 높이 − 왼쪽 − 오른쪽 − 제본 |
+| 여백 | 왼쪽/오른쪽/위/아래는 돌린 쪽 기준. 머리말·꼬리말 여백은 음수일 수 있고 한컴은 32비트 부호 없는 수로 쓴다(-4000 → `4294963296`, python-hwpx `hancom_saved/pages_margin_negative_*`). 검증기: 여백이 쪽을 다 덮지 않는다(한컴 코퍼스 1569개 통과) |
+| 용지 크기 | 한컴 값: A4 59528×84188(한컴이 84186으로 쓴 파일도 있다), B4 72852×103180(JIS, hwpxlib `PageSize_Margin.hwpx`), A3 84188×119055 |
+| 쪽 번호 위치 | HWP5 `pgnp` 컨트롤(확장 제어 문자 21), `CTRL_HEADER` 16바이트: ctrl id, 속성(bit 0-7 번호 모양 = HWPX `NumberType1` 순서, bit 8-11 위치 0 없음 … 10 안쪽 아래 = HWPX `PageNumPosition` 순서), 번호(UINT16), 사용자 기호, 앞 장식, 뒤 장식(WCHAR). 줄표 문자는 뒤 장식 문자 = HWPX `sideChar`(hwp2hwpx `page_num` 쌍). HWPX `hp:ctrl/hp:pageNum pos formatType sideChar` |
+| 쪽 번호 자리 | 구역 첫 문단의 `secd`/`cold`(HWPX `secPr`, `colPr`) 바로 뒤, 머리말/꼬리말보다 앞(Hancom 파일 9건 모두 `secPr, colPr, pageNum, header` 순서) |
+| `CIRCLED_LATIN_CAPITAL` | 한컴이 쓰는 이름. hwpxlib는 `CIRCLED_LATIN_CAPTION`으로 쓴다(읽을 때 둘 다 받는다) |
+| 시작 쪽 번호 | HWP5 `SECTION_DEF` payload 오프셋 20(UINT16, ctrl id 포함), HWPX `hp:startNum@page`. 0은 이어서(hwp2hwpx `Multi_Run`, `field` 쌍에서 3 = 3) |
+| 쪽 나누기 | HWP5 `PARA_HEADER` 나누기 종류 bit 2(4; bit 0 구역, bit 1 다단, bit 3 단), HWPX `hp:p@pageBreak="1"`. 문단 모양의 "문단 앞에서 항상 쪽 나눔"과는 다르다 |
+| 쪽 시작의 줄 캐시 | 한컴은 줄 플래그 bit 0/1(쪽/단의 첫 줄)을 쓰지 않는다(코퍼스 149,780줄 모두 0). 새 쪽에서는 캐시 위치가 되돌아간다: 쪽 나누기 문단 16,452개 중 16,439개가 0, 그 밖의 쪽 시작 27개도 0. pyhangeul은 쪽 나누기 문단의 첫 줄을 0에 두고, 위치를 다시 이을 때 쪽 나누기·0 위치·앞 문단보다 위인 문단에서 멈춘다 |
+| 본문 너비가 바뀔 때 | 단이 하나인 구역은 본문 문단 줄 캐시의 너비를 같은 만큼 바꾸고, 머리말/꼬리말 `LIST_HEADER`의 너비·높이(HWPX `subList@textWidth/textHeight`)를 새 값으로 쓴다 |
+
 ## 표
 
 한글로 만든 1×1 표와 같은 구조로 만들어야 한다(한컴 확인).

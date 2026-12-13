@@ -162,6 +162,45 @@ def cell_objects_doc(fmt):
     )
 
 
+def page_setup_doc(fmt):
+    from pyhangeul import PageMargins, PageNumber
+
+    d = pyhangeul.new(fmt)
+    s = d.sections[0]
+    s.margins = PageMargins(left=mm(20), right=mm(20), top=mm(15), bottom=mm(15),
+                            header=mm(10), footer=mm(10))  # fmt: skip
+    s.page_number = PageNumber("bottom-center", "digit", "-")
+    s.start_page = 3
+    d.paragraphs[0].text = "쪽 설정 확인 문서: 1쪽(번호 3)"
+    d.add_header("머리말: 여백 10mm")
+    for i in range(3):
+        d.add_paragraph(f"첫 쪽 본문 {i + 1}. 좌우 여백 20mm라 줄이 템플릿(30mm)보다 길다. " * 3)
+    d.add_table(2, 3).cell(0, 0).text = "본문 너비 표"
+    d.add_paragraph("둘째 쪽: 쪽 나누기로 시작", page_break=True)
+    d.add_paragraph("둘째 쪽 둘째 문단")
+    d.add_paragraph("셋째 쪽: 쪽 나누기로 시작", page_break=True)
+    return d, (
+        "A4 세로, 쪽 여백 왼쪽·오른쪽 20mm, 위·아래 15mm, 머리말·꼬리말 10mm(쪽 > 편집 용지). "
+        "세 쪽: 둘째·셋째 쪽은 쪽 나누기로 시작한다. 쪽 아래 가운데에 '- 3 -', '- 4 -', '- 5 -'. "
+        "표는 본문 너비에 꽉 찬다. 첫 쪽 글이 둘째 쪽 글과 겹치지 않는다"
+    )
+
+
+def landscape_doc(fmt):
+    from pyhangeul import PageNumber
+
+    d = pyhangeul.new(fmt)
+    s = d.sections[0]
+    s.set_page(size="A4", landscape=True)
+    s.page_number = PageNumber("top-right", "roman_small", "")
+    d.paragraphs[0].text = "가로 A4 문서: 오른쪽 위에 쪽 번호 i"
+    d.add_table(3, 8).cell(0, 0).text = "가로 너비 표"
+    return d, (
+        "A4 가로(쪽 > 편집 용지 > 용지 방향 가로). 표가 가로 본문 너비(297-60mm)에 꽉 찬다. "
+        "오른쪽 위에 로마 소문자 쪽 번호 'i', 줄표 없음"
+    )
+
+
 def para_format_doc(fmt):
     from pyhangeul import LineSpacing
 
@@ -336,6 +375,8 @@ def main() -> None:
         ("nested", nested_doc),
         ("cell_objects", cell_objects_doc),
         ("para_format", para_format_doc),
+        ("page_setup", page_setup_doc),
+        ("landscape", landscape_doc),
         ("char_format", char_format_doc),
         ("table_format", table_format_doc),
         ("table_merge", table_merge_doc),

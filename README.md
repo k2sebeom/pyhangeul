@@ -78,6 +78,18 @@ doc.add_picture("로고.png", width=mm(30))
 doc.paragraphs[0].add_picture(png_bytes)
 for pic in doc.pictures:
     print(pic.width, pic.height, pic.ext, len(pic.data))
+# 쪽 설정: 용지·방향·여백, 쪽 번호, 쪽 나누기
+from pyhangeul import PageMargins, PageNumber
+
+s = doc.sections[0]
+s.page_size, s.landscape = "A4", False  # A3 A4 A5 B4 B5 LETTER LEGAL 또는 (너비, 높이)
+s.margins = PageMargins(
+    left=mm(20), right=mm(20), top=mm(15), bottom=mm(15), header=mm(10), footer=mm(10)
+)  # 이후 표/그림은 새 본문 너비에 맞춘다
+s.set_page(landscape=True, gutter=mm(5))  # 몇 가지만 바꾸기
+s.page_number = PageNumber("bottom-center", "digit", "-")  # "- 1 -", None이면 지움
+s.start_page = 3  # 0이면 앞 구역에 이어서
+doc.add_paragraph("새 쪽", page_break=True)  # 쪽 나누기(Ctrl+Enter); p.page_break로 읽고 쓰기
 doc.add_header("보고서 제목")  # 머리말(구역 첫 문단에 정의, 첫 쪽부터 적용)
 doc.add_footer("짝수 쪽 꼬리말", page="even")  # page: "both"(기본) | "even" | "odd"
 for h in doc.headers + doc.footers:

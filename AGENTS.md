@@ -23,8 +23,8 @@ Notes for coding agents working on pyhangeul.
 
 ## Next milestones
 
-1. **Page setup.** Read and write paper size, orientation and margins (HWP5 PAGE_DEF, HWPX `pagePr`),
-   page breaks, and adding sections.
+1. **Adding sections.** `doc.add_section()` with its own page setup (the page setup of existing
+   sections, page numbers and page breaks are done).
 2. **HWP5 ↔ HWPX conversion.** Build on the hwp2hwpx mapping (`docs/hwp5-hwpx-mapping.md`);
    the 41 hwp2hwpx corpus pairs give expected output.
 3. **Document metadata.** Title, author and dates (HWP5 `\x05HwpSummaryInformation`, HWPX OPF
