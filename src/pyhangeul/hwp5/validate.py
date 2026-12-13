@@ -53,6 +53,7 @@ def check_document(doc: Hwp5Document) -> list[str]:
         "char_shape": len(info.char_shapes),
         "para_shape": counts.get("para_shape", 0),
         "style": counts.get("style", 0),
+        "border_fill": counts.get("border_fill", 0),
     }
     for s in doc.sections:
         ctx = f"{s.stream}"
@@ -126,7 +127,7 @@ def _check_list(records, header, ctx, limits, problems) -> None:
         _check_paragraph(p, h, f"{ctx}/p{i}", limits, problems)
         for c in p.children_of(Tag.CTRL_HEADER):
             if c.child(Tag.TABLE) is not None:
-                _check_table(c, f"{ctx}/p{i}", problems)
+                _check_table(c, f"{ctx}/p{i}", limits, problems)
             if _is_header_footer(c):
                 _check_header_footer(c, f"{ctx}/p{i}", problems)
             for j, (lh, sub) in enumerate(_lists(c.children)):
@@ -139,7 +140,7 @@ def _check_list(records, header, ctx, limits, problems) -> None:
                 _check_list(sub, lh, f"{ctx}/p{i}/list{j}", limits, problems)
 
 
-def _check_table(ctrl: Record, ctx: str, problems: list[str]) -> None:
+def _check_table(ctrl: Record, ctx: str, limits, problems: list[str]) -> None:
     t = ctrl.child(Tag.TABLE)
     if len(t.payload) < 18:
         problems.append(f"{ctx}: TABLE record too short")
@@ -168,6 +169,18 @@ def _check_table(ctrl: Record, ctx: str, problems: list[str]) -> None:
         ):
             problems.append(f"{ctx}: cell ({c.row},{c.col}) outside the {rows}x{cols} table")
             break
+    # Border fill ids are 1-based positions in DocInfo's BORDER_FILL list.
+    n = limits["border_fill"]
+    for c in cells:
+        if not 1 <= c.border_fill_id <= n:
+            problems.append(
+                f"{ctx}: cell ({c.row},{c.col}) border fill {c.border_fill_id} out of range"
+            )
+            break
+    at = 18 + 2 * rows
+    tid = struct.unpack_from("<H", t.payload, at)[0] if len(t.payload) >= at + 2 else None
+    if tid is not None and not 1 <= tid <= n:
+        problems.append(f"{ctx}: table border fill {tid} out of range")
 
 
 def _is_header_footer(ctrl: Record) -> bool:

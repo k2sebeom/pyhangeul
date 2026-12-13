@@ -9,6 +9,7 @@ from os import PathLike
 from pathlib import Path
 
 from ._detect import Format, detect
+from .borders import Border, Borders, Margins
 from .errors import InvalidFileError, PyHangeulError, UnsupportedFileError, ValidationError
 from .model import Align, CharFormat, Emphasis, Fonts, LineSpacing, ParaFormat, Underline
 
@@ -16,12 +17,15 @@ __version__ = "0.1.0"
 
 __all__ = [
     "Align",
+    "Border",
+    "Borders",
     "CharFormat",
     "Emphasis",
     "Fonts",
     "Format",
     "InvalidFileError",
     "LineSpacing",
+    "Margins",
     "ParaFormat",
     "PyHangeulError",
     "Underline",

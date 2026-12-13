@@ -14,7 +14,15 @@ from lxml import etree
 from .. import _xml
 from .. import image as img
 from .._ids import IdSource
+from .._tables import (
+    CellFormatMixin,
+    TableFormatMixin,
+    check_v_align,
+    coerce_margins,
+    table_layout,
+)
 from .._xml import Element, child, children, localname
+from ..borders import BorderFill, Borders, Margins
 from ..errors import UnsupportedFileError
 from ..model import (
     CHAR_FORMAT_FIELDS,
@@ -97,6 +105,12 @@ class Header:
             if el.get("id") == idref:
                 return el
         return None
+
+    def border_fill(self, idref: str | None) -> Element | None:
+        fills = next((e for e in self.root.iter() if localname(e.tag) == "borderFills"), None)
+        if fills is None:
+            return None
+        return next((b for b in children(fills, "borderFill") if b.get("id") == idref), None)
 
     def intern_border_fill(self, template: str) -> str:
         """id (1-based) of an identical borderFill, appending one when none exists."""
@@ -905,20 +919,20 @@ class HwpxParagraph:
         *,
         width: int | None = None,
         row_height: int | None = None,
+        col_widths: list[int] | None = None,
+        row_heights: list[int] | None = None,
+        borders=None,
     ) -> HwpxTable:
         """Insert a new paragraph holding a rows × cols table after this one (see HWP 5)."""
-        if rows < 1 or cols < 1:
-            raise ValueError("a table needs at least one row and one column")
+        widths, heights = table_layout(
+            rows, cols, self.available_width - 2 * hwpx_table.OUT_MARGIN,
+            width, row_height, col_widths, row_heights,
+        )  # fmt: skip
         header = self.doc.header
         bf = header.intern_border_fill(hwpx_table.SOLID_BORDER_FILL)
         anchor = self.insert_paragraph_after()
         run = children(anchor.element, "run")[0]
-        width = width or self.available_width - 2 * hwpx_table.OUT_MARGIN
-        if width < cols:
-            raise ValueError(f"a {width}-unit wide table cannot hold {cols} columns")
-        rh = row_height or 1000 + 141 + 141
-        widths = [width // cols] * cols
-        widths[-1] += width - sum(widths)
+        rh = heights[0]
         el = hwpx_table.build_table(
             _ns(anchor.element),
             rows=rows,
@@ -938,7 +952,13 @@ class HwpxParagraph:
         if children(anchor.element.getparent(), "p")[-1] is anchor.element:
             anchor.insert_paragraph_after()
         anchor._touched()
-        return HwpxTable(self.doc, el)
+        table = HwpxTable(self.doc, el)
+        if len(set(heights)) > 1:
+            table.row_heights = heights
+        if borders is not None:
+            for c in table.cells:
+                c.borders = borders
+        return table
 
     @property
     def pictures(self) -> list[HwpxPicture]:
@@ -1196,7 +1216,7 @@ class HwpxHeaderFooter(_SubList):
         return f"<{self.kind.title()} {self.page.name} {self.text[:30]!r}>"
 
 
-class HwpxCell(_SubList):
+class HwpxCell(_SubList, CellFormatMixin):
     def __init__(self, doc: HwpxDocument, el: Element):
         self.doc, self.element = doc, el
         addr, span = child(el, "cellAddr"), child(el, "cellSpan")
@@ -1205,10 +1225,103 @@ class HwpxCell(_SubList):
         self.row_span = int(span.get("rowSpan", 1)) if span is not None else 1
         self.col_span = int(span.get("colSpan", 1)) if span is not None else 1
 
+    def __eq__(self, other) -> bool:
+        return isinstance(other, HwpxCell) and other.element is self.element
 
-class HwpxTable:
+    def __hash__(self) -> int:
+        return hash(self.element)
+
+    @property
+    def table(self) -> HwpxTable:
+        return HwpxTable(self.doc, self.element.getparent().getparent())
+
+    @property
+    def width(self) -> int:
+        sz = child(self.element, "cellSz")
+        return _int(sz.get("width")) if sz is not None else 0
+
+    @property
+    def height(self) -> int:
+        sz = child(self.element, "cellSz")
+        return _int(sz.get("height")) if sz is not None else 0
+
+    def _set_size(self, width: int, height: int) -> None:
+        sz = child(self.element, "cellSz")
+        if sz is None:
+            sz = _make(self.element, "cellSz")
+            self.element.append(sz)
+        sz.set("width", str(width))
+        sz.set("height", str(height))
+        self._changed()
+
+    def _border_fill(self) -> BorderFill:
+        el = self.doc.header.border_fill(self.element.get("borderFillIDRef"))
+        return BorderFill.from_hwpx(el) if el is not None else BorderFill(Borders.none())
+
+    def _set_border_fill(self, bf: BorderFill) -> None:
+        self.element.set("borderFillIDRef", self.doc.header.intern_border_fill(bf.to_hwpx()))
+        self._changed()
+
+    @property
+    def margin(self) -> Margins:
+        """Inner margins: the cell's own (``hasMargin="1"``) or the table's."""
+        if self.element.get("hasMargin") == "1":
+            m = child(self.element, "cellMargin")
+        else:
+            m = child(self.element.getparent().getparent(), "inMargin")
+        if m is None:
+            return Margins()
+        return Margins(*(_int(m.get(k)) for k in ("left", "right", "top", "bottom")))
+
+    @margin.setter
+    def margin(self, value) -> None:
+        value = coerce_margins(value)
+        m = child(self.element, "cellMargin")
+        if m is None:
+            m = _make(self.element, "cellMargin")
+            self.element.append(m)
+        for k in ("left", "right", "top", "bottom"):
+            m.set(k, str(getattr(value, k)))
+        self.element.set("hasMargin", "1")
+        self._changed()
+
+    @property
+    def vertical_align(self) -> str:
+        sub = child(self.element, "subList")
+        return (sub.get("vertAlign", "CENTER") if sub is not None else "CENTER").lower()
+
+    @vertical_align.setter
+    def vertical_align(self, value: str) -> None:
+        sub = child(self.element, "subList")
+        if sub is not None:
+            sub.set("vertAlign", check_v_align(value).upper())
+            self._changed()
+
+    @property
+    def header(self) -> bool:
+        """A title cell (제목 셀): repeated on every page when the table repeats its header."""
+        return self.element.get("header") == "1"
+
+    @header.setter
+    def header(self, value: bool) -> None:
+        self.element.set("header", "1" if value else "0")
+        self._changed()
+
+    def _changed(self) -> None:
+        sec = self.doc._section_of(self.element)
+        if sec is not None:
+            sec.dirty = True
+
+
+class HwpxTable(TableFormatMixin):
     def __init__(self, doc: HwpxDocument, el: Element):
         self.doc, self.element = doc, el
+
+    def __eq__(self, other) -> bool:
+        return isinstance(other, HwpxTable) and other.element is self.element
+
+    def __hash__(self) -> int:
+        return hash(self.element)
 
     @property
     def rows(self) -> int:
@@ -1231,6 +1344,47 @@ class HwpxTable:
             if c.row <= row < c.row + c.row_span and c.col <= col < c.col + c.col_span:
                 return c
         raise IndexError(f"no cell at ({row}, {col})")
+
+    @property
+    def width(self) -> int:
+        sz = child(self.element, "sz")
+        return _int(sz.get("width")) if sz is not None else 0
+
+    @property
+    def height(self) -> int:
+        sz = child(self.element, "sz")
+        return _int(sz.get("height")) if sz is not None else 0
+
+    def _set_size(self, width: int, height: int) -> None:
+        sz = child(self.element, "sz")
+        if sz is not None:
+            sz.set("width", str(width))
+            sz.set("height", str(height))
+        self._anchor()._touched()
+
+    def _anchor(self) -> HwpxParagraph:
+        """The paragraph the table is anchored in."""
+        p = next(a for a in self.element.iterancestors() if localname(a.tag) == "p")
+        return HwpxParagraph(self.doc, p)
+
+    @property
+    def align(self) -> Align:
+        """Horizontal position of a table treated as a character: its paragraph's alignment."""
+        return self._anchor().align
+
+    @align.setter
+    def align(self, value) -> None:
+        self._anchor().align = value
+
+    @property
+    def repeat_header(self) -> bool:
+        """Repeat the title cells (``cell.header``) on every page the table spans."""
+        return self.element.get("repeatHeader") == "1"
+
+    @repeat_header.setter
+    def repeat_header(self, value: bool) -> None:
+        self.element.set("repeatHeader", "1" if value else "0")
+        self._anchor()._touched()
 
 
 class HwpxPicture:

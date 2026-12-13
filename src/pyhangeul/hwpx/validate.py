@@ -104,6 +104,8 @@ def _check_section(sec, ids, problems) -> None:
         ("p", "paraPrIDRef", "paraPr"),
         ("p", "styleIDRef", "style"),
         ("run", "charPrIDRef", "charPr"),
+        ("tbl", "borderFillIDRef", "borderFill"),
+        ("tc", "borderFillIDRef", "borderFill"),
     )
     for el in sec.root.iter():
         name = localname(el.tag)

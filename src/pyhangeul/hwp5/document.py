@@ -10,6 +10,14 @@ from pathlib import Path
 
 from .. import image as img
 from .._ids import IdSource
+from .._tables import (
+    CellFormatMixin,
+    TableFormatMixin,
+    check_v_align,
+    coerce_margins,
+    table_layout,
+)
+from ..borders import BorderFill, Borders, Margins
 from ..model import (
     ALIGN_CODES,
     CHAR_FORMAT_FIELDS,
@@ -192,6 +200,11 @@ class DocInfo:
             else:
                 raise TypeError(f"unknown character format field {key!r}")
         return self.intern_char_shape(cs)
+
+    def border_fill_payload(self, border_fill_id: int) -> bytes | None:
+        """Payload of BORDER_FILL ``border_fill_id`` (1-based), or None."""
+        flat = [r for root in self.roots for r in root.walk() if r.tag == Tag.BORDER_FILL]
+        return flat[border_fill_id - 1].payload if 1 <= border_fill_id <= len(flat) else None
 
     def intern_border_fill(self, payload: bytes) -> int:
         """1-based id of an identical BORDER_FILL, appending one when none exists."""
@@ -456,6 +469,14 @@ class Hwp5Document:
     def add_footer(self, text: str = "", *, page="both") -> Hwp5HeaderFooter:
         """Add a footer from the first page on (``page``: 'both', 'even' or 'odd')."""
         return self.sections[0].add_footer(text, page=page)
+
+    def _paragraph_holding(self, ctrl: Record) -> Hwp5Paragraph | None:
+        """The paragraph whose controls include ``ctrl``, with its paragraph list."""
+        for sec in self.sections:
+            found = _find_holder(self, sec, sec.roots, sec._list, ctrl)
+            if found is not None:
+                return found
+        return None
 
     def _header_footer_ctrls(self) -> Iterator[Record]:
         for s in self.sections:
@@ -1006,16 +1027,26 @@ class Hwp5Paragraph:
         *,
         width: int | None = None,
         row_height: int | None = None,
+        col_widths: list[int] | None = None,
+        row_heights: list[int] | None = None,
+        borders=None,
     ) -> Hwp5Table:
         """Insert a new paragraph holding a rows × cols table after this one.
 
-        The table is treated as a character and, by default, spans the column. An empty
-        paragraph follows it when it would otherwise be the last one (Hancom expects it).
+        The table is treated as a character and, by default, spans the column with equal
+        columns. ``col_widths`` / ``row_heights`` (HWPUNIT) size it; they may not add up to
+        more than the room in the column (or cell). ``borders`` (a ``Borders``, one
+        ``Border`` or None) replaces the default 0.12 mm solid lines. An empty paragraph
+        follows the table when it would otherwise be the last one (Hancom expects it).
         """
         if self.container is None:
             raise ValueError("this paragraph is not in an editable list")
-        if rows < 1 or cols < 1:
-            raise ValueError("a table needs at least one row and one column")
+        widths, heights = table_layout(
+            rows, cols, self.available_width - 2 * tbl.OUT_MARGIN,
+            width, row_height, col_widths, row_heights,
+            default_row=tbl.TEXT_LINE + tbl.IN_MARGINS[2] + tbl.IN_MARGINS[3],
+        )  # fmt: skip
+        width = sum(widths)
         info = self.doc.docinfo
         level = self.record.level
         bf = info.intern_border_fill(tbl.SOLID_BORDER_FILL)
@@ -1025,12 +1056,7 @@ class Hwp5Paragraph:
         if seg.horz_size != self.available_width:
             # e.g. the template paragraph anchors a table itself (segment width 0)
             seg = replace(seg, horz_size=self.available_width)
-        width = width or seg.horz_size - 2 * tbl.OUT_MARGIN
-        if width < cols:
-            raise ValueError(f"a {width}-unit wide table cannot hold {cols} columns")
-        rh = row_height or tbl.TEXT_LINE + tbl.IN_MARGINS[2] + tbl.IN_MARGINS[3]
-        widths = [width // cols] * cols
-        widths[-1] += width - sum(widths)
+        rh = heights[0]
         ctrl = tbl.ctrl_header(level + 1, width, rh * rows, self.doc.ids.next())
         ctrl.children = [tbl.table_record(level + 2, rows, cols, bf)]
         for r in range(rows):
@@ -1057,7 +1083,13 @@ class Hwp5Paragraph:
             anchor_p.insert_paragraph_after()
         anchor_p._rechain()  # text below moves down by the table's height
         self._mark_dirty()
-        return Hwp5Table(self.doc, ctrl, self.section)
+        table = Hwp5Table(self.doc, ctrl, self.section)
+        if len(set(heights)) > 1:
+            table.row_heights = heights
+        if borders is not None:
+            for c in table.cells:
+                c.borders = borders
+        return table
 
     def delete(self) -> None:
         if self.container is None:
@@ -1109,6 +1141,38 @@ def _nested_paragraphs(
             yield from p.iter_nested()
         elif r.children:
             yield from _nested_paragraphs(doc, r.children, section)
+
+
+def _find_holder(doc, section, records, container, ctrl) -> Hwp5Paragraph | None:
+    current = container
+    for r in records:
+        if r.tag == Tag.LIST_HEADER:
+            current = _ParaList(records, r)
+        elif r.tag == Tag.PARA_HEADER:
+            if any(c is ctrl for c in r.children):
+                return Hwp5Paragraph(doc, r, section, current)
+            found = _find_holder(doc, section, r.children, None, ctrl)
+            if found is not None:
+                return found
+        elif r.children:
+            found = _find_holder(doc, section, r.children, None, ctrl)
+            if found is not None:
+                return found
+    return None
+
+
+def _refit_lines(paras: list[Record], width: int, para_format) -> None:
+    """Cached lines of a paragraph list that is now ``width`` wide (a resized cell)."""
+    for p in paras:
+        rec = p.child(Tag.PARA_LINE_SEG)
+        if rec is None:
+            continue
+        fmt = para_format(ParaHeader.parse(p.payload).para_shape_id)
+        segs = [
+            replace(s, horz_pos=fmt.left, horz_size=max(width - fmt.left - fmt.right, 0))
+            for s in parse_line_segs(rec.payload)
+        ]
+        rec.payload = serialize_line_segs(segs)
 
 
 def _ctrl_id(r: Record) -> int:
@@ -1193,7 +1257,7 @@ class Hwp5HeaderFooter(_SubList):
         return f"<{self.kind.title()} {self.page.name} {self.text[:30]!r}>"
 
 
-class Hwp5Cell(_SubList):
+class Hwp5Cell(_SubList, CellFormatMixin):
     def __init__(self, table: Hwp5Table, list_header: Record):
         self.table = table
         self.doc = table.doc
@@ -1201,9 +1265,19 @@ class Hwp5Cell(_SubList):
         self.list_header = list_header
         self._list = _ParaList(table.ctrl.children, list_header)
 
+    def __eq__(self, other) -> bool:
+        return isinstance(other, Hwp5Cell) and other.list_header is self.list_header
+
+    def __hash__(self) -> int:
+        return id(self.list_header)
+
     @property
     def props(self) -> CellListHeader:
         return CellListHeader.parse(self.list_header.payload)
+
+    def _write(self, props: CellListHeader) -> None:
+        self.list_header.payload = props.to_bytes()
+        self.table._mark_dirty()
 
     @property
     def row(self) -> int:
@@ -1221,14 +1295,95 @@ class Hwp5Cell(_SubList):
     def col_span(self) -> int:
         return self.props.col_span
 
+    @property
+    def width(self) -> int:
+        return self.props.width
 
-class Hwp5Table:
+    @property
+    def height(self) -> int:
+        return self.props.height
+
+    def _set_size(self, width: int, height: int) -> None:
+        props = self.props
+        props.width, props.height = width, height
+        if len(props.tail) >= 4:  # the text width Hancom writes after the border fill id
+            props.tail = struct.pack("<I", width) + props.tail[4:]
+        self._write(props)
+        self._refit()
+
+    def _refit(self) -> None:
+        width = tbl.cell_inner_width(self.table.ctrl.child(Tag.TABLE), self.list_header)
+        _refit_lines(self._list.paras(), width, self.doc.docinfo.para_format)
+
+    def _border_fill(self) -> BorderFill:
+        data = self.doc.docinfo.border_fill_payload(self.props.border_fill_id)
+        return BorderFill.from_hwp5(data) if data else BorderFill(Borders.none())
+
+    def _set_border_fill(self, bf: BorderFill) -> None:
+        props = self.props
+        props.border_fill_id = self.doc.docinfo.intern_border_fill(bf.to_hwp5())
+        self._write(props)
+
+    @property
+    def margin(self) -> Margins:
+        """Inner margins: the cell's own (attribute bit 16) or the table's."""
+        props = self.props
+        m = props.margins
+        if not props.list_attr & tbl.CELL_OWN_MARGINS:
+            m = TableRecord.parse(self.table.ctrl.child(Tag.TABLE).payload).margins
+        return Margins(*m)
+
+    @margin.setter
+    def margin(self, value) -> None:
+        value = coerce_margins(value)
+        props = self.props
+        props.margins = [value.left, value.right, value.top, value.bottom]
+        props.list_attr |= tbl.CELL_OWN_MARGINS
+        self._write(props)
+        self._refit()
+
+    @property
+    def vertical_align(self) -> str:
+        code = (self.props.list_attr >> 5) & 3
+        return _V_ALIGNS[code] if code < 3 else "center"
+
+    @vertical_align.setter
+    def vertical_align(self, value: str) -> None:
+        props = self.props
+        code = _V_ALIGNS.index(check_v_align(value))
+        props.list_attr = (props.list_attr & ~(3 << 5)) | (code << 5)
+        self._write(props)
+
+    @property
+    def header(self) -> bool:
+        """A title cell (제목 셀): repeated on every page when the table repeats its header."""
+        return bool(self.props.list_attr & _TITLE_CELL)
+
+    @header.setter
+    def header(self, value: bool) -> None:
+        props = self.props
+        props.list_attr = props.list_attr | _TITLE_CELL if value else props.list_attr & ~_TITLE_CELL
+        self._write(props)
+
+
+_V_ALIGNS = ("top", "center", "bottom")
+_TITLE_CELL = 1 << 18  # hwplib isTitleCell
+_REPEAT_HEADER = 1 << 2  # TABLE attribute: repeat title rows on each page
+
+
+class Hwp5Table(TableFormatMixin):
     def __init__(self, doc: Hwp5Document, ctrl: Record, section: Hwp5Section | None = None):
         self.doc = doc
         self.ctrl = ctrl
         self.section = section
         t = ctrl.child(Tag.TABLE)
         self.props = TableRecord.parse(t.payload) if t else TableRecord()
+
+    def __eq__(self, other) -> bool:
+        return isinstance(other, Hwp5Table) and other.ctrl is self.ctrl
+
+    def __hash__(self) -> int:
+        return id(self.ctrl)
 
     @property
     def rows(self) -> int:
@@ -1255,6 +1410,62 @@ class Hwp5Table:
             if c.row <= row < c.row + c.row_span and c.col <= col < c.col + c.col_span:
                 return c
         raise IndexError(f"no cell at ({row}, {col})")
+
+    @property
+    def width(self) -> int:
+        return struct.unpack_from("<I", self.ctrl.payload, 16)[0]
+
+    @property
+    def height(self) -> int:
+        return struct.unpack_from("<I", self.ctrl.payload, 20)[0]
+
+    def _set_size(self, width: int, height: int) -> None:
+        payload = bytearray(self.ctrl.payload)
+        struct.pack_into("<II", payload, 16, width, height)
+        self.ctrl.payload = bytes(payload)
+        anchor = self._anchor()
+        if anchor is not None:  # the anchor line is as tall as the table + outer margins
+            top, bottom = struct.unpack_from("<HH", self.ctrl.payload, 32)
+            _fit_last_line(anchor.record, height + top + bottom)
+            anchor._rechain()
+        self._mark_dirty()
+
+    def _anchor(self) -> Hwp5Paragraph | None:
+        return self.doc._paragraph_holding(self.ctrl)
+
+    def _mark_dirty(self) -> None:
+        sec = self.section
+        if sec is None:
+            anchor = self._anchor()
+            sec = anchor.section if anchor is not None else None
+        if sec is not None:
+            sec.dirty = True
+        else:
+            for s in self.doc.sections:
+                s.dirty = True
+
+    @property
+    def align(self):
+        """Horizontal position of a table treated as a character: its paragraph's alignment."""
+        return self._anchor().align
+
+    @align.setter
+    def align(self, value) -> None:
+        self._anchor().align = value
+
+    @property
+    def repeat_header(self) -> bool:
+        """Repeat the title cells (``cell.header``) on every page the table spans."""
+        return bool(self.props.attr & _REPEAT_HEADER)
+
+    @repeat_header.setter
+    def repeat_header(self, value: bool) -> None:
+        rec = self.ctrl.child(Tag.TABLE)
+        props = TableRecord.parse(rec.payload)
+        props.attr = props.attr | _REPEAT_HEADER if value else props.attr & ~_REPEAT_HEADER
+        rec.payload = props.to_bytes()
+        self.props = props
+        self._mark_dirty()
 
 
 def _relayout(para: Record, old: ParaFormat, new: ParaFormat) -> None:
