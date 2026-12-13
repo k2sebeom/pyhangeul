@@ -16,7 +16,19 @@ from .. import image as img
 from .._ids import IdSource
 from .._xml import Element, child, children, localname
 from ..errors import UnsupportedFileError
-from ..model import CharFormat, PageType, Underline, parse_color
+from ..model import (
+    LINE_SPACING_TYPES,
+    Align,
+    CharFormat,
+    LineSpacing,
+    PageType,
+    ParaFormat,
+    Underline,
+    add_para_props,
+    check_para_changes,
+    parse_color,
+    split_format,
+)
 from . import headerfooter as hwpx_hf
 from . import picture as hwpx_picture
 from . import table as hwpx_table
@@ -62,12 +74,15 @@ class Header:
         self.dirty = False
         self.fontfaces: dict[str, Element] = {}
         self.char_properties: Element | None = None
+        self.para_properties: Element | None = None
         for el in root.iter():
             name = localname(el.tag)
             if name == "fontface":
                 self.fontfaces[_LANG.get(el.get("lang", ""), el.get("lang", "").lower())] = el
             elif name == "charProperties":
                 self.char_properties = el
+            elif name == "paraProperties":
+                self.para_properties = el
 
     @property
     def char_props(self) -> list[Element]:
@@ -142,6 +157,83 @@ class Header:
             subscript=child(el, "subscript") is not None,
             color=parse_color(color) if color.startswith("#") else "#000000",
         )
+
+    @property
+    def para_props(self) -> list[Element]:
+        return children(self.para_properties, "paraPr") if self.para_properties is not None else []
+
+    def _para_pr(self, idref: str | None) -> Element | None:
+        return next((el for el in self.para_props if el.get("id") == idref), None)
+
+    def para_format(self, idref: str | None) -> ParaFormat:
+        el = self._para_pr(idref)
+        if el is None:
+            return ParaFormat()
+        align = child(el, "align")
+        brk = child(el, "breakSetting")
+        margin, spacing = _margin_and_spacing(el)[0]
+        kw = {}
+        if align is not None:
+            kw["align"] = _ALIGNS.get(align.get("horizontal", "JUSTIFY"), Align.JUSTIFY)
+        if margin is not None:
+            for key, name in _MARGIN_NAMES.items():
+                v = child(margin, name)
+                if v is not None:
+                    kw[key] = _int(v.get("value"))
+        if spacing is not None:
+            kind = _SPACING_KINDS.get(spacing.get("type", "PERCENT"), "percent")
+            kw["line_spacing"] = LineSpacing(kind, _int(spacing.get("value", "160")))
+        if brk is not None:
+            kw["word_break"] = "word" if brk.get("breakNonLatinWord") == "KEEP_WORD" else "char"
+            kw["latin_break"] = _LATIN_BREAKS.get(brk.get("breakLatinWord", ""), "word")
+            for key, attr in _BREAK_FLAGS.items():
+                kw[key] = brk.get(attr) == "1"
+        return ParaFormat(**kw)
+
+    def derive_para_pr(self, base_id: str | None, **changes) -> str:
+        """Copy paraPr ``base_id``, apply ParaFormat changes, intern it."""
+        changes = check_para_changes(changes)
+        base = self._para_pr(base_id)
+        if base is None:
+            if not self.para_props:
+                raise UnsupportedFileError("document has no paraPr list to derive formats from")
+            base = self.para_props[0]
+        el = copy.deepcopy(base)
+        for key, value in changes.items():
+            if key == "align":
+                align = child(el, "align")
+                if align is None:
+                    align = _make(el, "align", horizontal="JUSTIFY", vertical="BASELINE")
+                    el.insert(0, align)
+                align.set("horizontal", value.value)
+            elif key in _MARGIN_NAMES:
+                _set_margin(el, _MARGIN_NAMES[key], value)
+            elif key == "line_spacing":
+                _set_line_spacing(el, value)
+            else:
+                brk = child(el, "breakSetting")
+                if brk is None:
+                    brk = _make(el, "breakSetting", **_DEFAULT_BREAK)
+                    (child(el, "align") if child(el, "align") is not None else el).addnext(brk)
+                if key == "word_break":
+                    brk.set("breakNonLatinWord", "KEEP_WORD" if value == "word" else "BREAK_WORD")
+                elif key == "latin_break":
+                    brk.set("breakLatinWord", {v: k for k, v in _LATIN_BREAKS.items()}[value])
+                else:
+                    brk.set(_BREAK_FLAGS[key], "1" if value else "0")
+        return self.intern_para_pr(el)
+
+    def intern_para_pr(self, el: Element) -> str:
+        key = _canon(el)
+        props = self.para_props
+        for p in props:
+            if _canon(p) == key:
+                return p.get("id")
+        el.set("id", str(len(props)))  # Hancom resolves IDRefs by position
+        props[-1].addnext(el)
+        self.para_properties.set("itemCnt", str(len(props) + 1))
+        self.dirty = True
+        return el.get("id")
 
     # -- interning ------------------------------------------------------------
 
@@ -237,6 +329,74 @@ def _content_key(el: Element) -> tuple:
 
 def _tail(el: Element) -> str | None:
     return el.tail if el.tail and el.tail.strip() else None
+
+
+_ALIGNS = {a.value: a for a in Align}
+_MARGIN_NAMES = {
+    "indent": "intent",  # sic: OWPML spells it "intent"
+    "left": "left",
+    "right": "right",
+    "space_before": "prev",
+    "space_after": "next",
+}
+_SPACING_KINDS = {v: k for k, v in LINE_SPACING_TYPES.items()}
+_LATIN_BREAKS = {"KEEP_WORD": "word", "HYPHENATION": "hyphen", "BREAK_WORD": "char"}
+_BREAK_FLAGS = {
+    "keep_with_next": "keepWithNext",
+    "keep_lines": "keepLines",
+    "widow_orphan": "widowOrphan",
+    "page_break_before": "pageBreakBefore",
+}
+_DEFAULT_BREAK = {
+    "breakLatinWord": "KEEP_WORD", "breakNonLatinWord": "BREAK_WORD", "widowOrphan": "0",
+    "keepWithNext": "0", "keepLines": "0", "pageBreakBefore": "0", "lineWrap": "BREAK",
+}  # fmt: skip
+
+
+def _margin_and_spacing(para_pr: Element) -> list[tuple[Element | None, Element | None]]:
+    """(margin, lineSpacing) pairs: the ``hp:case`` branch first (real HWPUNIT values), then
+    ``hp:default`` (lengths doubled, as HWP 5 stores them). Without a switch: one pair."""
+    for sw in children(para_pr, "switch"):
+        branches = [b for b in sw if localname(b.tag) in ("case", "default")]
+        if any(child(b, "margin") is not None for b in branches):
+            branches.sort(key=lambda b: localname(b.tag) != "case")
+            return [(child(b, "margin"), child(b, "lineSpacing")) for b in branches]
+    return [(child(para_pr, "margin"), child(para_pr, "lineSpacing"))]
+
+
+def _scale(branch_index: int, pairs: list) -> int:
+    """Lengths in the ``hp:default`` branch are twice the ``hp:case`` ones."""
+    return 2 if len(pairs) > 1 and branch_index > 0 else 1
+
+
+def _set_margin(para_pr: Element, name: str, value: int) -> None:
+    pairs = _margin_and_spacing(para_pr)
+    for i, (margin, _) in enumerate(pairs):
+        if margin is None:
+            continue
+        v = child(margin, name)
+        if v is None:
+            v = margin.makeelement(f"{{{_ns_of(margin, 'hc')}}}{name}")
+            v.set("value", "0")
+            v.set("unit", "HWPUNIT")
+            margin.append(v)
+        v.set("value", str(value * _scale(i, pairs)))
+        v.set("unit", "HWPUNIT")
+
+
+def _set_line_spacing(para_pr: Element, ls: LineSpacing) -> None:
+    pairs = _margin_and_spacing(para_pr)
+    for i, (_, spacing) in enumerate(pairs):
+        if spacing is None:
+            continue
+        spacing.set("type", LINE_SPACING_TYPES[ls.kind])
+        scale = 1 if ls.kind == "percent" else _scale(i, pairs)
+        spacing.set("value", str(ls.value * scale))
+        spacing.set("unit", "HWPUNIT")
+
+
+def _ns_of(el: Element, prefix: str) -> str:
+    return el.nsmap.get(prefix) or "http://www.hancom.co.kr/hwpml/2011/core"
 
 
 def _insert_ordered(parent: Element, el: Element) -> None:
@@ -586,6 +746,21 @@ class HwpxParagraph:
         return [HwpxRun(self, r) for r in children(self.element, "run")]
 
     @property
+    def para_pr_id(self) -> str | None:
+        return self.element.get("paraPrIDRef")
+
+    @property
+    def para_format(self) -> ParaFormat:
+        return self.doc.header.para_format(self.para_pr_id)
+
+    def set_para_format(self, **changes) -> None:
+        """Change paragraph formatting, e.g. ``p.set_para_format(align="center")``."""
+        if not changes:
+            return
+        self.element.set("paraPrIDRef", self.doc.header.derive_para_pr(self.para_pr_id, **changes))
+        self._touched()
+
+    @property
     def text(self) -> str:
         return "".join(r.text for r in self.runs)
 
@@ -666,6 +841,9 @@ class HwpxParagraph:
     # -- structure ------------------------------------------------------------
 
     def insert_paragraph_after(self, text: str = "", **fmt) -> HwpxParagraph:
+        """A new paragraph after this one, in its style. ``fmt`` may mix character format
+        (``bold=True``) and paragraph format (``align="center"``) keywords."""
+        fmt, para_fmt = split_format(fmt)
         el = _make(self.element, "p", id="0")  # Hancom's attribute order: id first
         for k in ("paraPrIDRef", "styleIDRef"):
             if self.element.get(k) is not None:
@@ -680,6 +858,7 @@ class HwpxParagraph:
         run = p._new_run(cs)
         if text:
             run.append(_make_t(run, text))
+        p.set_para_format(**para_fmt)
         p._touched()
         return p
 
@@ -840,6 +1019,8 @@ class HwpxParagraph:
     def __repr__(self) -> str:
         return f"<Paragraph {self.text[:30]!r}>"
 
+
+add_para_props(HwpxParagraph)
 
 _HEADER_STYLE_NAMES = ("머리말", "Header")
 

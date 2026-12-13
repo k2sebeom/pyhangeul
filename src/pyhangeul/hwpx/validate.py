@@ -58,6 +58,9 @@ def check_document(doc: HwpxDocument) -> list[str]:
         if cnt is not None and int(cnt) != len(fonts):
             problems.append(f"header: fontface {ff.get('lang')} fontCnt={cnt} but {len(fonts)}")
 
+    for pp in (e for e in header.iter() if localname(e.tag) == "paraPr"):
+        _check_para_pr(pp, problems)
+
     for sec in doc.sections:
         _check_section(sec, ids, problems)
     for el in (e for sec in doc.sections for e in sec.root.iter() if localname(e.tag) == "img"):
@@ -65,6 +68,35 @@ def check_document(doc: HwpxDocument) -> list[str]:
         if ref and ref not in pkg.manifest:
             problems.append(f"picture refers to missing manifest item {ref!r}")
     return problems
+
+
+def _check_para_pr(pp, problems) -> None:
+    """The ``hp:default`` margins are the ``hp:case`` ones doubled (HWPUNIT) or doubled plus
+    one (CHAR): true for all 125,837 Hancom-written values in the corpus. Line spacing is
+    not checked (a few Hancom files break the rule there)."""
+    for sw in children(pp, "switch"):
+        case = next((b for b in sw if localname(b.tag) == "case"), None)
+        default = next((b for b in sw if localname(b.tag) == "default"), None)
+        cm = children(case, "margin") if case is not None else []
+        dm = children(default, "margin") if default is not None else []
+        if not cm or not dm:
+            continue
+        for c in cm[0]:
+            name = localname(c.tag)
+            d = next((x for x in dm[0] if localname(x.tag) == name), None)
+            if not name or d is None:
+                continue
+            try:
+                cv, dv = int(c.get("value", "0")), int(d.get("value", "0"))
+            except ValueError:
+                problems.append(f"header: paraPr {pp.get('id')} margin {name} is not a number")
+                continue
+            want = 2 * cv + 1 if c.get("unit") == "CHAR" else 2 * cv
+            if dv != want:
+                problems.append(
+                    f"header: paraPr {pp.get('id')} margin {name}: default {dv} is not "
+                    f"twice the case value {cv}"
+                )
 
 
 def _check_section(sec, ids, problems) -> None:

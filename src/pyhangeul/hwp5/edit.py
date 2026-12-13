@@ -161,8 +161,13 @@ def write_tokens(
     base_size: int = 1000,
     line_width: int = 42520,
     size_of: Callable[[int], int] | None = None,
+    gap: Callable[[int], int] | None = None,
 ) -> None:
-    """Rewrite ``para``'s records from ``tokens`` and fix every derived field."""
+    """Rewrite ``para``'s records from ``tokens`` and fix every derived field.
+
+    ``gap(line_height)`` gives the space below a line (the paragraph's line spacing); without
+    it the gap keeps the original line's proportion.
+    """
     tokens = [t for t in tokens if t.width > 0]
     if not tokens or tokens[-1].code != PARA_BREAK:
         tokens.append(char_token(PARA_BREAK, tokens[-1].cs if tokens else 0))
@@ -202,7 +207,7 @@ def write_tokens(
                 vert_size=size,
                 text_height=size,
                 baseline=round(size * ratio_base),
-                spacing=round(size * ratio_space),
+                spacing=gap(size) if gap is not None else round(size * ratio_space),
                 flags=seg0.flags if k == 0 else seg0.flags & ~FIRST_LINE_FLAGS,
             )
             segs.append(seg)

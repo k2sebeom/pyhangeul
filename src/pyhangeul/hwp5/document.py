@@ -10,12 +10,26 @@ from pathlib import Path
 
 from .. import image as img
 from .._ids import IdSource
-from ..model import CharFormat, PageType, Underline, color_from_colorref, colorref_from_color
+from ..model import (
+    ALIGN_CODES,
+    LINE_SPACING_CODES,
+    CharFormat,
+    LineSpacing,
+    PageType,
+    ParaFormat,
+    Underline,
+    add_para_props,
+    check_para_changes,
+    color_from_colorref,
+    colorref_from_color,
+    split_format,
+)
 from . import headerfooter as hf
 from . import picture as pic
 from . import table as tbl
 from .edit import (
     DEFAULT_TAB_DATA,
+    FIRST_LINE_FLAGS,
     OBJECT,
     Token,
     char_token,
@@ -36,6 +50,7 @@ from .structs import (
     IdMappings,
     LineSeg,
     ParaHeader,
+    ParaShape,
     Style,
     TableRecord,
     parse_char_shape_runs,
@@ -220,8 +235,76 @@ class DocInfo:
         return None
 
     def para_shape_payload(self, para_shape_id: int) -> bytes:
-        flat = [r for root in self.roots for r in root.walk() if r.tag == Tag.PARA_SHAPE]
+        flat = self._para_shape_records()
         return flat[para_shape_id].payload if 0 <= para_shape_id < len(flat) else b""
+
+    def _para_shape_records(self) -> list[Record]:
+        return [r for root in self.roots for r in root.walk() if r.tag == Tag.PARA_SHAPE]
+
+    def para_format(self, para_shape_id: int) -> ParaFormat:
+        data = self.para_shape_payload(para_shape_id)
+        if not data:
+            return ParaFormat()
+        ps = ParaShape.parse(data)
+        kind = ps.attr3 & 0x1F if ps.has("attr3") else ps.field(0, 1)
+        kind_name = _SPACING_NAMES.get(kind, "percent")
+        value = ps.line_space2 if ps.has("line_space2") else ps.line_space
+        if kind_name != "percent":
+            value //= 2
+        return ParaFormat(
+            align=_ALIGNS.get(ps.field(2, 4), ParaFormat.align),
+            left=_half(ps.left),
+            right=_half(ps.right),
+            indent=_half(ps.indent),
+            space_before=_half(ps.before),
+            space_after=_half(ps.after),
+            line_spacing=LineSpacing(kind_name, value),
+            # bit 7 set: Korean breaks between words (hwp2hwpx maps it to KEEP_WORD)
+            word_break="word" if ps.field(7, 7) else "char",
+            latin_break=_LATIN.get(ps.field(5, 6), "word"),
+            widow_orphan=bool(ps.field(16, 16)),
+            keep_with_next=bool(ps.field(17, 17)),
+            keep_lines=bool(ps.field(18, 18)),
+            page_break_before=bool(ps.field(19, 19)),
+        )
+
+    def derive_para_shape(self, base_id: int, **changes) -> int:
+        """Copy PARA_SHAPE ``base_id``, apply ParaFormat changes, intern it."""
+        changes = check_para_changes(changes)
+        flat = self._para_shape_records()
+        if not flat:
+            raise ValueError("document has no paragraph shapes to derive from")
+        ps = ParaShape.parse(flat[base_id if 0 <= base_id < len(flat) else 0].payload)
+        for key, value in changes.items():
+            if key == "align":
+                ps.set_field(2, 4, ALIGN_CODES[value])
+            elif key in _LENGTHS:
+                setattr(ps, _LENGTHS[key], 2 * value)
+            elif key == "line_spacing":
+                code = LINE_SPACING_CODES[value.kind]
+                raw = value.value if value.kind == "percent" else 2 * value.value
+                ps.set_field(0, 1, code)
+                ps.line_space = raw
+                if ps.has("attr3"):
+                    ps.attr3 = (ps.attr3 & ~0x1F) | code
+                    ps.line_space2 = raw
+            elif key == "word_break":
+                ps.set_field(7, 7, 1 if value == "word" else 0)
+            elif key == "latin_break":
+                ps.set_field(5, 6, {v: k for k, v in _LATIN.items()}[value])
+            else:
+                ps.set_field(*_FLAG_BITS[key], 1 if value else 0)
+        return self.intern_para_shape(ps.to_bytes())
+
+    def intern_para_shape(self, data: bytes) -> int:
+        flat = self._para_shape_records()
+        for i, r in enumerate(flat):
+            if r.payload == data:
+                return i
+        self._insert_after(flat[-1], Record(Tag.PARA_SHAPE, flat[-1].level, data))
+        self._bump("para_shape")
+        self.dirty = True
+        return len(flat)
 
     def face(self, lang: str, idx: int) -> str | None:
         names = self.face_names.get(lang, [])
@@ -242,6 +325,29 @@ class DocInfo:
             subscript=cs.bit(CharShape.SUBSCRIPT),
             color=color_from_colorref(cs.text_color) or "#000000",
         )
+
+
+_ALIGNS = {v: k for k, v in ALIGN_CODES.items()}
+_SPACING_NAMES = {v: k for k, v in LINE_SPACING_CODES.items()}
+_LATIN = {0: "word", 1: "hyphen", 2: "char"}
+_LENGTHS = {
+    "left": "left",
+    "right": "right",
+    "indent": "indent",
+    "space_before": "before",
+    "space_after": "after",
+}
+_FLAG_BITS = {
+    "widow_orphan": (16, 16),
+    "keep_with_next": (17, 17),
+    "keep_lines": (18, 18),
+    "page_break_before": (19, 19),
+}
+
+
+def _half(raw: int) -> int:
+    """A doubled PARA_SHAPE length in HWPUNIT (odd values are character units: the count)."""
+    return (raw - 1) // 2 if raw & 1 else raw // 2
 
 
 class Hwp5Document:
@@ -668,6 +774,34 @@ class Hwp5Paragraph:
         self._commit([*new, char_token(PARA_BREAK, end_cs)])
 
     @property
+    def para_shape_id(self) -> int:
+        return self.header.para_shape_id
+
+    @property
+    def para_format(self) -> ParaFormat:
+        return self.doc.docinfo.para_format(self.para_shape_id)
+
+    def set_para_format(self, **changes) -> None:
+        """Change paragraph formatting, e.g. ``p.set_para_format(align="center", indent=pt(10))``.
+
+        The cached line layout follows: line positions and widths for the new margins, gaps
+        for the new line spacing, and the vertical positions of this and later paragraphs.
+        """
+        if not changes:
+            return
+        old = self.para_format
+        h = self.header
+        h.para_shape_id = self.doc.docinfo.derive_para_shape(h.para_shape_id, **changes)
+        self.record.payload = h.to_bytes()
+        _relayout(self.record, old, self.para_format)
+        self._rechain()
+        self._mark_dirty()
+
+    def _rechain(self) -> None:
+        if self.container is not None:
+            rechain(self.container.paras(), self.record, self.doc.docinfo.para_format)
+
+    @property
     def char_shape_runs(self) -> list[tuple[int, int]]:
         r = self.record.child(Tag.PARA_CHAR_SHAPE)
         return parse_char_shape_runs(r.payload) if r else []
@@ -825,8 +959,11 @@ class Hwp5Paragraph:
     # -- structure ------------------------------------------------------------
 
     def insert_paragraph_after(self, text: str = "", **fmt) -> Hwp5Paragraph:
+        """A new paragraph after this one, in its style. ``fmt`` may mix character format
+        (``bold=True``) and paragraph format (``align="center"``) keywords."""
         if self.container is None:
             raise ValueError("this paragraph is not in an editable list")
+        fmt, para_fmt = split_format(fmt)
         rec = new_paragraph_record(self.record, self.record.level)
         # New text uses the style's character shape (like a fresh "Normal" paragraph),
         # not whatever direct formatting the reference paragraph happens to carry.
@@ -836,6 +973,8 @@ class Hwp5Paragraph:
         p = Hwp5Paragraph(self.doc, rec, self.section, self.container)
         if text or fmt:
             p.add_run(text, **fmt)
+        p.set_para_format(**para_fmt)
+        p._rechain()
         self._mark_dirty()
         return p
 
@@ -895,6 +1034,7 @@ class Hwp5Paragraph:
         anchor_p = Hwp5Paragraph(self.doc, anchor, self.section, self.container)
         if self.container.paras()[-1] is anchor:
             anchor_p.insert_paragraph_after()
+        anchor_p._rechain()  # text below moves down by the table's height
         self._mark_dirty()
         return Hwp5Table(self.doc, ctrl, self.section)
 
@@ -922,7 +1062,9 @@ class Hwp5Paragraph:
             tokens,
             base_size=info.char_format(first).size,
             size_of=lambda cs: info.char_format(cs).size,
+            gap=self.para_format.line_spacing.gap,
         )
+        self._rechain()
         self._mark_dirty()
 
     def _mark_dirty(self) -> None:
@@ -931,6 +1073,9 @@ class Hwp5Paragraph:
 
     def __repr__(self) -> str:
         return f"<Paragraph {self.text[:30]!r}>"
+
+
+add_para_props(Hwp5Paragraph)
 
 
 def _nested_paragraphs(
@@ -1089,6 +1234,87 @@ class Hwp5Table:
             if c.row <= row < c.row + c.row_span and c.col <= col < c.col + c.col_span:
                 return c
         raise IndexError(f"no cell at ({row}, {col})")
+
+
+def _relayout(para: Record, old: ParaFormat, new: ParaFormat) -> None:
+    """Refit the cached lines of ``para`` from paragraph format ``old`` to ``new``.
+
+    Hancom's cache (corpus): ``horz_pos`` = left margin, ``horz_size`` = available width −
+    left − right (the indent is not in the cache); the gap below a text line follows the line
+    spacing (``LineSpacing.gap``).
+    """
+    rec = para.child(Tag.PARA_LINE_SEG)
+    segs = parse_line_segs(rec.payload) if rec else []
+    if not segs:
+        return
+    has_objects = bool(ParaHeader.parse(para.payload).ctrl_mask & (1 << OBJECT))
+    out = []
+    for seg in segs:
+        width = seg.horz_pos + seg.horz_size + old.right
+        spacing = seg.spacing if has_objects else new.line_spacing.gap(seg.text_height)
+        out.append(
+            replace(
+                seg,
+                horz_pos=new.left,
+                horz_size=max(width - new.left - new.right, 0),
+                spacing=spacing,
+            )
+        )
+    rec.payload = serialize_line_segs(out)
+
+
+def rechain(paras: list[Record], start: Record, para_format) -> None:
+    """Recompute cached vertical positions from paragraph ``start`` on.
+
+    Each line starts below the previous one (``vpos + height + gap``); a paragraph's first
+    line also skips the previous paragraph's space after and its own space before (all 20
+    corpus samples with paragraph spacing). Stops at a line that starts a page or column
+    (its position is relative to that page) and at the first later paragraph whose
+    positions are already right.
+    """
+    idx = next((i for i, p in enumerate(paras) if p is start), None)
+    if idx is None:
+        return
+    prev_end = None
+    if idx > 0:
+        prev = paras[idx - 1]
+        prev_segs = _segs(prev)
+        if prev_segs:
+            last = prev_segs[-1]
+            prev_end = last.vert_pos + last.vert_size + last.spacing
+            prev_end += para_format(ParaHeader.parse(prev.payload).para_shape_id).space_after
+    for i, p in enumerate(paras[idx:]):
+        segs = _segs(p)
+        if not segs:
+            return
+        fmt = para_format(ParaHeader.parse(p.payload).para_shape_id)
+        if prev_end is None or segs[0].flags & FIRST_LINE_FLAGS:
+            if i > 0:
+                return
+            vpos = segs[0].vert_pos
+        else:
+            vpos = prev_end + fmt.space_before
+        changed = page_start = False
+        out = []
+        for k, seg in enumerate(segs):
+            if k > 0 and seg.flags & FIRST_LINE_FLAGS:  # the rest is on the next page
+                out += segs[k:]
+                page_start = True
+                break
+            changed |= seg.vert_pos != vpos
+            out.append(replace(seg, vert_pos=vpos))
+            vpos += seg.vert_size + seg.spacing
+        if i > 0 and not changed:
+            return
+        p.child(Tag.PARA_LINE_SEG).payload = serialize_line_segs(out)
+        if page_start:
+            return
+        prev_end = vpos + fmt.space_after
+
+
+def _segs(para: Record) -> list[LineSeg]:
+    rec = para.child(Tag.PARA_LINE_SEG)
+    return parse_line_segs(rec.payload) if rec else []
 
 
 def _fit_last_line(para: Record, height: int) -> None:

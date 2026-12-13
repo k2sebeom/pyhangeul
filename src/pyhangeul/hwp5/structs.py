@@ -193,6 +193,36 @@ class CharShape(BinStruct):
         return CharShape.parse(self.to_bytes())
 
 
+class ParaShape(BinStruct):
+    """PARA_SHAPE. Lengths are stored doubled (twice HWPUNIT; odd values mean character
+    units, which pyhangeul does not write). Line spacing kind: attr1 bits 0-1 (old) and
+    attr3 bits 0-4 (5.0.2.5+); its value: ``line_space`` (old) and ``line_space2``."""
+
+    FIELDS: ClassVar[list[tuple[str, str]]] = [
+        ("attr1", "I"),
+        ("left", "i"),
+        ("right", "i"),
+        ("indent", "i"),
+        ("before", "i"),
+        ("after", "i"),
+        ("line_space", "i"),
+        ("tab_def_id", "H"),
+        ("head_id", "H"),
+        ("border_fill_id", "H"),
+        ("border_spaces", "4h"),
+        ("attr2", "I"),  # 5.0.1.7+
+        ("attr3", "I"),  # 5.0.2.5+
+        ("line_space2", "I"),
+    ]
+
+    def field(self, lo: int, hi: int) -> int:
+        return (self.attr1 >> lo) & ((1 << (hi - lo + 1)) - 1)
+
+    def set_field(self, lo: int, hi: int, v: int) -> None:
+        mask = ((1 << (hi - lo + 1)) - 1) << lo
+        self.attr1 = (self.attr1 & ~mask) | ((v << lo) & mask)
+
+
 class TableRecord(BinStruct):
     """TABLE record. Only the fixed head is typed; row sizes etc. live in ``tail``."""
 
