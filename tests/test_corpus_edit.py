@@ -105,7 +105,7 @@ def test_java_oracle_reads_edited_corpus(tmp_path):
     for src, out in zip(originals, outputs, strict=True):
         if str(src) not in res or not res[str(src)].ok:
             continue  # the oracle cannot read the Hancom original either
-        ok, text, pics, hfs = res.get(str(out), (False, "no answer", [], []))
+        ok, text, pics, hfs, _ = res.get(str(out), (False, "no answer", [], [], []))
         name = str(src.relative_to(REFERENCES))
         if not ok:
             bad.append((name, text[:200]))

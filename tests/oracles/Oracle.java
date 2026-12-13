@@ -1,9 +1,11 @@
 // Independent re-read of HWP / HWPX files with hwplib and hwpxlib (neolord0, Apache-2.0).
 // Usage: java -cp <classes> Oracle <file>...   (format is chosen by the file's magic bytes)
-// Output per file: OK<TAB>path<TAB>base64(text)<TAB>pictures   or   FAIL<TAB>path<TAB>error
-// pictures: "bin:width:height:bytes" for each top-level picture, ";"-separated (bytes = size
-// of the embedded data the library resolved for it, -1 when it found none).
+// Output per file: OK<TAB>path<TAB>base64(text)<TAB>pictures<TAB>headers<TAB>tables   or   FAIL<TAB>path<TAB>error
+// pictures: "bin:width:height:bytes" for each picture (cells included, reading order),
+// ";"-separated (bytes = size of the embedded data the library resolved, -1 when none).
 // headers: "H|F:BOTH|EVEN|ODD:base64(text)" for each top-level header/footer, ";"-separated.
+// tables: "depth:rows:cols:width:cells" for each table (nested ones after their parent),
+// ";"-separated; cells are "row.col.rowSpan.colSpan.width.height", ","-separated.
 import java.io.FileInputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
@@ -33,6 +35,97 @@ public class Oracle {
         return sb.toString();
     }
 
+    static void addTable(StringBuilder out, int depth, int rows, int cols, long width, StringBuilder cells) {
+        if (out.length() > 0) out.append(';');
+        out.append(depth).append(':').append(rows).append(':').append(cols).append(':')
+            .append(width).append(':').append(cells);
+    }
+
+    static void addPicture(StringBuilder pics, String ref, long w, long h, int bytes) {
+        if (pics.length() > 0) pics.append(';');
+        pics.append(ref).append(':').append(w).append(':').append(h).append(':').append(bytes);
+    }
+
+    // Pictures and tables in reading order, descending into table cells.
+    static void hwpxObjects(Iterable<kr.dogfoot.hwpxlib.object.content.section_xml.paragraph.Para> paras, int depth,
+                            java.util.Map<String, Integer> sizes, StringBuilder pics, StringBuilder tables) {
+        for (kr.dogfoot.hwpxlib.object.content.section_xml.paragraph.Para para : paras) {
+            for (kr.dogfoot.hwpxlib.object.content.section_xml.paragraph.Run run : para.runs()) {
+                for (kr.dogfoot.hwpxlib.object.content.section_xml.paragraph.RunItem item : run.runItems()) {
+                    if (item instanceof kr.dogfoot.hwpxlib.object.content.section_xml.paragraph.object.Picture) {
+                        kr.dogfoot.hwpxlib.object.content.section_xml.paragraph.object.Picture pic =
+                            (kr.dogfoot.hwpxlib.object.content.section_xml.paragraph.object.Picture) item;
+                        String ref = pic.img().binaryItemIDRef();
+                        addPicture(pics, ref, pic.sz().width(), pic.sz().height(), sizes.getOrDefault(ref, -1));
+                    } else if (item instanceof kr.dogfoot.hwpxlib.object.content.section_xml.paragraph.object.Table) {
+                        kr.dogfoot.hwpxlib.object.content.section_xml.paragraph.object.Table t =
+                            (kr.dogfoot.hwpxlib.object.content.section_xml.paragraph.object.Table) item;
+                        StringBuilder cells = new StringBuilder();
+                        for (kr.dogfoot.hwpxlib.object.content.section_xml.paragraph.object.table.Tr tr : t.trs()) {
+                            for (kr.dogfoot.hwpxlib.object.content.section_xml.paragraph.object.table.Tc tc : tr.tcs()) {
+                                if (cells.length() > 0) cells.append(',');
+                                cells.append(tc.cellAddr().rowAddr()).append('.').append(tc.cellAddr().colAddr()).append('.')
+                                    .append(tc.cellSpan().rowSpan()).append('.').append(tc.cellSpan().colSpan()).append('.')
+                                    .append(tc.cellSz().width()).append('.').append(tc.cellSz().height());
+                            }
+                        }
+                        addTable(tables, depth, t.rowCnt(), t.colCnt(), t.sz().width(), cells);
+                        for (kr.dogfoot.hwpxlib.object.content.section_xml.paragraph.object.table.Tr tr : t.trs()) {
+                            for (kr.dogfoot.hwpxlib.object.content.section_xml.paragraph.object.table.Tc tc : tr.tcs()) {
+                                if (tc.subList() != null) hwpxObjects(tc.subList().paras(), depth + 1, sizes, pics, tables);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    static void hwpObjects(kr.dogfoot.hwplib.object.HWPFile f, Iterable<kr.dogfoot.hwplib.object.bodytext.paragraph.Paragraph> paras,
+                           int depth, java.util.Map<String, Integer> sizes, StringBuilder pics, StringBuilder tables) {
+        for (kr.dogfoot.hwplib.object.bodytext.paragraph.Paragraph para : paras) {
+            if (para.getControlList() == null) continue;
+            for (kr.dogfoot.hwplib.object.bodytext.control.Control c : para.getControlList()) {
+                if (c instanceof kr.dogfoot.hwplib.object.bodytext.control.gso.ControlPicture) {
+                    kr.dogfoot.hwplib.object.bodytext.control.gso.ControlPicture pic =
+                        (kr.dogfoot.hwplib.object.bodytext.control.gso.ControlPicture) c;
+                    // The picture's bin id is a 1-based position in DocInfo's BIN_DATA
+                    // list; that record holds the storage id used in the stream name.
+                    int id = pic.getShapeComponentPicture().getPictureInfo().getBinItemID();
+                    int bytes = -1;
+                    java.util.ArrayList<kr.dogfoot.hwplib.object.docinfo.BinData> list = f.getDocInfo().getBinDataList();
+                    if (id >= 1 && id <= list.size()) {
+                        kr.dogfoot.hwplib.object.docinfo.BinData bd = list.get(id - 1);
+                        String name = String.format("BIN%04X.%s", bd.getBinDataID(), bd.getExtensionForEmbedding());
+                        for (java.util.Map.Entry<String, Integer> e : sizes.entrySet()) {
+                            if (e.getKey().equalsIgnoreCase(name)) bytes = e.getValue();
+                        }
+                    }
+                    addPicture(pics, String.valueOf(id), pic.getHeader().getWidth(), pic.getHeader().getHeight(), bytes);
+                } else if (c instanceof kr.dogfoot.hwplib.object.bodytext.control.ControlTable) {
+                    kr.dogfoot.hwplib.object.bodytext.control.ControlTable t =
+                        (kr.dogfoot.hwplib.object.bodytext.control.ControlTable) c;
+                    StringBuilder cells = new StringBuilder();
+                    for (kr.dogfoot.hwplib.object.bodytext.control.table.Row row : t.getRowList()) {
+                        for (kr.dogfoot.hwplib.object.bodytext.control.table.Cell cell : row.getCellList()) {
+                            kr.dogfoot.hwplib.object.bodytext.control.table.ListHeaderForCell lh = cell.getListHeader();
+                            if (cells.length() > 0) cells.append(',');
+                            cells.append(lh.getRowIndex()).append('.').append(lh.getColIndex()).append('.')
+                                .append(lh.getRowSpan()).append('.').append(lh.getColSpan()).append('.')
+                                .append(lh.getWidth()).append('.').append(lh.getHeight());
+                        }
+                    }
+                    addTable(tables, depth, t.getTable().getRowCount(), t.getTable().getColumnCount(), t.getHeader().getWidth(), cells);
+                    for (kr.dogfoot.hwplib.object.bodytext.control.table.Row row : t.getRowList()) {
+                        for (kr.dogfoot.hwplib.object.bodytext.control.table.Cell cell : row.getCellList()) {
+                            hwpObjects(f, java.util.Arrays.asList(cell.getParagraphList().getParagraphs()), depth + 1, sizes, pics, tables);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     public static void main(String[] args) {
         for (String path : args) {
             try {
@@ -41,6 +134,7 @@ public class Oracle {
                 String text;
                 StringBuilder pics = new StringBuilder();
                 StringBuilder hfs = new StringBuilder();
+                StringBuilder tables = new StringBuilder();
                 if (magic[0] == 'P' && magic[1] == 'K') {
                     kr.dogfoot.hwpxlib.object.HWPXFile f =
                         kr.dogfoot.hwpxlib.reader.HWPXReader.fromFilepath(path);
@@ -70,17 +164,10 @@ public class Oracle {
                                             }
                                         }
                                     }
-                                    if (item instanceof kr.dogfoot.hwpxlib.object.content.section_xml.paragraph.object.Picture) {
-                                        kr.dogfoot.hwpxlib.object.content.section_xml.paragraph.object.Picture pic =
-                                            (kr.dogfoot.hwpxlib.object.content.section_xml.paragraph.object.Picture) item;
-                                        String ref = pic.img().binaryItemIDRef();
-                                        if (pics.length() > 0) pics.append(';');
-                                        pics.append(ref).append(':').append(pic.sz().width()).append(':')
-                                            .append(pic.sz().height()).append(':').append(sizes.getOrDefault(ref, -1));
-                                    }
                                 }
                             }
                         }
+                        hwpxObjects(sec.paras(), 0, sizes, pics, tables);
                     }
                 } else {
                     kr.dogfoot.hwplib.object.HWPFile f =
@@ -104,32 +191,14 @@ public class Oracle {
                                         (kr.dogfoot.hwplib.object.bodytext.control.ControlFooter) c;
                                     addHeaderFooter(hfs, "F", hwpPage(h.getHeader().getApplyPage()), paragraphsText(h.getParagraphList()));
                                 }
-                                if (c instanceof kr.dogfoot.hwplib.object.bodytext.control.gso.ControlPicture) {
-                                    kr.dogfoot.hwplib.object.bodytext.control.gso.ControlPicture pic =
-                                        (kr.dogfoot.hwplib.object.bodytext.control.gso.ControlPicture) c;
-                                    // The picture's bin id is a 1-based position in DocInfo's BIN_DATA
-                                    // list; that record holds the storage id used in the stream name.
-                                    int id = pic.getShapeComponentPicture().getPictureInfo().getBinItemID();
-                                    int bytes = -1;
-                                    java.util.ArrayList<kr.dogfoot.hwplib.object.docinfo.BinData> list = f.getDocInfo().getBinDataList();
-                                    if (id >= 1 && id <= list.size()) {
-                                        kr.dogfoot.hwplib.object.docinfo.BinData bd = list.get(id - 1);
-                                        String name = String.format("BIN%04X.%s", bd.getBinDataID(), bd.getExtensionForEmbedding());
-                                        for (java.util.Map.Entry<String, Integer> e : sizes.entrySet()) {
-                                            if (e.getKey().equalsIgnoreCase(name)) bytes = e.getValue();
-                                        }
-                                    }
-                                    if (pics.length() > 0) pics.append(';');
-                                    pics.append(id).append(':').append(pic.getHeader().getWidth()).append(':')
-                                        .append(pic.getHeader().getHeight()).append(':').append(bytes);
-                                }
                             }
                         }
+                        hwpObjects(f, java.util.Arrays.asList(sec.getParagraphs()), 0, sizes, pics, tables);
                     }
                 }
                 System.out.println("OK\t" + path + "\t"
                     + Base64.getEncoder().encodeToString(text.getBytes(StandardCharsets.UTF_8))
-                    + "\t" + pics + "\t" + hfs);
+                    + "\t" + pics + "\t" + hfs + "\t" + tables);
             } catch (Throwable e) {
                 String msg = (e.getClass().getSimpleName() + ": " + e.getMessage()).replace('\n', ' ').replace('\t', ' ');
                 System.out.println("FAIL\t" + path + "\t" + msg);
