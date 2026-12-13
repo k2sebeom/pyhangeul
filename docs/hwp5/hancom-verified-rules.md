@@ -67,6 +67,21 @@ hwp2hwpx 41쌍(한컴이 같은 문서를 두 포맷으로 저장)에서 모든 
 | 쪽 시작의 줄 캐시 | 한컴은 줄 플래그 bit 0/1(쪽/단의 첫 줄)을 쓰지 않는다(코퍼스 149,780줄 모두 0). 새 쪽에서는 캐시 위치가 되돌아간다: 쪽 나누기 문단 16,452개 중 16,439개가 0, 그 밖의 쪽 시작 27개도 0. pyhangeul은 쪽 나누기 문단의 첫 줄을 0에 두고, 위치를 다시 이을 때 쪽 나누기·0 위치·앞 문단보다 위인 문단에서 멈춘다 |
 | 본문 너비가 바뀔 때 | 단이 하나인 구역은 본문 문단 줄 캐시의 너비를 같은 만큼 바꾸고, 머리말/꼬리말 `LIST_HEADER`의 너비·높이(HWPX `subList@textWidth/textHeight`)를 새 값으로 쓴다 |
 
+## 문단 머리(글머리표·문단 번호·개요 번호)
+
+| 항목 | 값 |
+|---|---|
+| 문단 모양 | HWP5 `PARA_SHAPE` 속성1 bit 23-24 종류(0 없음, 1 개요, 2 번호, 3 글머리표), bit 25-27 수준(0부터), `head_id`는 1부터(hwp2hwpx는 그대로 `idRef`로 옮긴다). 개요 문단은 `head_id` 0(코퍼스 1,129개 모두)이고 구역의 개요 번호(`SECTION_DEF` payload 오프셋 18, HWPX `secPr@outlineShapeIDRef`)로 센다. HWPX `hh:paraPr/hh:heading type idRef level` |
+| 정의 없는 머리 | 한컴은 정의가 없는 `idRef="0"` 글머리표를 그대로 저장한다(python-hwpx `hancom_saved/list_bullet_level*`). 검증기는 0을 받고, 0이 아닌 id는 있는 정의를 가리켜야 한다(코퍼스 HWP5 49개 문단 모양, HWPX 전체 통과) |
+| 문단 머리 정보 | 12바이트: 속성 UINT32(bit 0-1 정렬, 2 실제 너비 사용, 3 자동 내어쓰기, 4 거리 단위, 5-9 번호 모양 = HWPX `NumberType1` 순서), 너비 보정 UINT16, 본문과의 거리 UINT16(50 %), 글자 모양 UINT32(0xFFFFFFFF = 문단 것) |
+| `NUMBERING` | 수준 1-7마다 머리 정보 + WORD 길이 + WCHAR 형식(`^1.`, `^n`은 n수준 번호, `^N`은 자기 수준), 시작 번호 UINT16, (5.0.2.5+) 수준별 시작 번호 7 × UINT32, (최신) 수준 8-10과 시작 번호 3개. 5.0.2.5 이전 파일은 수준별 시작 번호가 없다(코퍼스 3개). 162개 레코드 모두 그대로 다시 써진다 |
+| 시작 번호 | 시작 번호를 46으로 하면 한컴은 `NUMBERING` 시작 번호와 1수준 시작 번호가 둘 다 46(`extracting_ParaHead.hwp`). 65536이면 HWPX `numbering@start="0"`, 1수준 `paraHead@start="65536"`(`hancom_saved/list_start_65536`)이고, 0이면 1수준 시작 번호가 1로 저장된다(`list_start_0`). 그래서 pyhangeul은 1-65535만 받는다 |
+| `BULLET` | 머리 정보 + WCHAR 기호 + UINT32 그림 여부 + 그림 정보 5바이트 + WCHAR 확인용 기호 = 25바이트(5.0.3.4+, noori.hwp `-`: `0800000000003200ffffffff2d00…`). 옛 파일은 14/23바이트 |
+| DocInfo 순서 | … `TAB_DEF`, `NUMBERING`, `BULLET`, `PARA_SHAPE` …, `ID_MAPPINGS`의 numbering/bullet 개수를 함께 올린다. HWPX `hh:refList`는 … `tabProperties`, `numberings`, `bullets`, `paraProperties` … |
+| 새 번호 목록 | 한컴은 문단 번호에 개요 번호(서식 파일의 번호 1)가 아닌 자기 번호 정의를 만든다(19개 중 18개). pyhangeul도 서식 파일의 7수준 모양(1. 가. 1) 가) (1) (가) ①)을 새 정의로 만든다 |
+| 번호 세기 | 같은 번호 정의를 쓰는 문단은 사이에 다른 문단이 있어도 이어서 센다. 수준 L 문단은 L을 하나 올리고 더 깊은 수준을 처음으로 돌린다. pyhwp `lists.hwp`의 본문 글("문단번호 두 번째 (번호 이어짐)" → 5., "(새 번호)" → 다른 정의로 I.)과 맞는다. hwplib·hwpxlib의 `ParaHeadMaker`는 정의가 바뀌면 처음부터 세고 1수준을 하나 적게 세서(`lists.hwp`에서 ". 1. 2." ) 한컴과 다르다 |
+| 줄 캐시 | HWP5 줄 캐시는 번호/기호 너비를 따로 담지 않는다고 보고 머리만 바꿀 때는 캐시를 건드리지 않는다(한컴 확인 필요) |
+
 ## 표
 
 한글로 만든 1×1 표와 같은 구조로 만들어야 한다(한컴 확인).

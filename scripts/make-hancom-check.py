@@ -336,6 +336,38 @@ def table_merge_doc(fmt):
     )
 
 
+def lists_doc(fmt):
+    from pyhangeul import Numbering
+
+    d = pyhangeul.new(fmt)
+    d.paragraphs[0].text = "문단 머리 확인 문서"
+    d.add_paragraph("글머리표 줄표 하나", bullet="-")
+    d.add_paragraph("글머리표 줄표 둘")
+    d.add_paragraph("글머리표 동그라미", bullet="○")
+    d.add_paragraph("머리 없는 문단", bullet=None)
+    d.add_paragraph("추진 배경", numbering=0)
+    d.add_paragraph("현황", numbering=1)
+    d.add_paragraph("문제점", numbering=1)
+    d.add_paragraph("세부 문제", numbering=2)
+    d.add_paragraph("추진 계획", numbering=0)
+    d.add_paragraph("다시 머리 없는 문단", numbering=None)
+    d.add_paragraph("기대 효과 (이어지는 번호)", numbering=0)
+    roman = Numbering(
+        formats=("^1.", "^2.", "^3.", "^4)", "(^5)", "(^6)", "^7"),
+        styles=("roman_capital", "latin_capital", "digit", "digit", "digit", "digit", "digit"),
+        start=4,
+    )
+    d.add_paragraph("새 목록, 4부터", numbering=roman)
+    d.add_paragraph("둘째 수준", numbering=Numbering(1, roman.formats, roman.styles, 4))
+    cell = d.add_table(1, 1).cell(0, 0)
+    cell.add_paragraph("표 안 글머리표", bullet="-")
+    return d, (
+        "줄표(-) 글머리표 두 줄, 동그라미(○) 한 줄, 머리 없는 문단. 번호: 1. 가. 나. 1) 2. / "
+        "머리 없는 문단 / 3.(이어짐) / IV. A. (4부터 시작하는 새 목록). 표 칸 안에 줄표 글머리표. "
+        "번호와 기호가 글자로 들어가지 않았는지(서식 > 문단 번호 모양에 나타나는지) 확인"
+    )
+
+
 def corpus_edits():
     added = "끝에 문단·표·그림 추가"
     headers = "첫 머리말이 바뀌고 짝수 쪽 꼬리말 추가"
@@ -380,6 +412,7 @@ def main() -> None:
         ("char_format", char_format_doc),
         ("table_format", table_format_doc),
         ("table_merge", table_merge_doc),
+        ("lists", lists_doc),
     )
     for name, build in builds:
         for fmt in ("hwp", "hwpx"):

@@ -90,6 +90,16 @@ s.set_page(landscape=True, gutter=mm(5))  # 몇 가지만 바꾸기
 s.page_number = PageNumber("bottom-center", "digit", "-")  # "- 1 -", None이면 지움
 s.start_page = 3  # 0이면 앞 구역에 이어서
 doc.add_paragraph("새 쪽", page_break=True)  # 쪽 나누기(Ctrl+Enter); p.page_break로 읽고 쓰기
+# 문단 머리: 글머리표·문단 번호(기호를 글자로 넣지 않고 문단 모양으로)
+from pyhangeul import Numbering
+
+doc.add_paragraph("세부 내용", bullet="-")  # 글머리표
+doc.add_paragraph("추진 배경", numbering=0)  # 문단 번호 수준 0: "1." (1. 가. 1) 가) (1) (가) ①)
+doc.add_paragraph("현황", numbering=1)  # "가."
+doc.add_paragraph("새 목록", numbering=Numbering(start=5))  # 정의가 다르면 따로 센다
+doc.add_paragraph("머리 없음", bullet=None)  # 안 주면 앞 문단의 머리를 이어받는다(한컴의 Enter)
+print(doc.paragraphs[2].list_marker)  # ListMarker(kind='number', text='1.', level=0)
+print(pyhangeul.extract_text("보고서.hwp", markers=True))  # 기호·번호를 붙여 추출
 doc.add_header("보고서 제목")  # 머리말(구역 첫 문단에 정의, 첫 쪽부터 적용)
 doc.add_footer("짝수 쪽 꼬리말", page="even")  # page: "both"(기본) | "even" | "odd"
 for h in doc.headers + doc.footers:
