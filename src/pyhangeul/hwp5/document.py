@@ -9,6 +9,7 @@ from functools import cached_property
 from pathlib import Path
 
 from .. import image as img
+from .._ids import IdSource
 from ..model import CharFormat, PageType, Underline, color_from_colorref, colorref_from_color
 from . import headerfooter as hf
 from . import picture as pic
@@ -248,6 +249,7 @@ class Hwp5Document:
 
     def __init__(self, file: Hwp5File):
         self.file = file
+        self.ids = IdSource(file.source)
 
     @classmethod
     def open(cls, path: str | Path) -> Hwp5Document:
@@ -358,11 +360,17 @@ class Hwp5Document:
         return check_document(self)
 
     def to_bytes(self, *, validate: bool = True) -> bytes:
+        """The file. After body edits the text preview (``PrvText``) is rebuilt; the preview
+        image is kept (every Hancom-saved HWP 5 file in the corpus has one)."""
         if "sections" in self.__dict__:
+            changed = False
             for s in self.sections:
                 if s.dirty:
                     self.file.set_records(s.stream, s.roots)
                     s.dirty = False
+                    changed = True
+            if changed and self.file.exists("PrvText"):
+                self.file.set_stream("PrvText", self.preview_text.encode("utf-16-le"))
         if "docinfo" in self.__dict__ and self.docinfo.dirty:
             self.file.set_records("DocInfo", self.docinfo.roots)
             self.docinfo.dirty = False
@@ -376,6 +384,13 @@ class Hwp5Document:
 
     def save(self, path: str | Path, *, validate: bool = True) -> None:
         Path(path).write_bytes(self.to_bytes(validate=validate))
+
+    @property
+    def preview_text(self) -> str:
+        """The text preview as Hancom writes it (cells as ``<…>``, CRLF lines, ≤ 1022 chars)."""
+        from .preview import preview_text
+
+        return preview_text([s.roots for s in self.sections])
 
 
 class _ParaList:
@@ -703,7 +718,7 @@ class Hwp5Paragraph:
         """
         bin_id, info = self.doc._embed(img.load(image))
         w, h = img.fit_size(info, width, height, self.available_width)
-        ctrl = pic.build(self.record.level + 1, w, h, info.size, bin_id, tbl.instance_id())
+        ctrl = pic.build(self.record.level + 1, w, h, info.size, bin_id, self.doc.ids.next())
         tokens = self._tokens()
         end = tokens.pop() if tokens and tokens[-1].code == PARA_BREAK else None
         base = end.cs if end else next((t.cs for t in tokens if t.is_text), 0)
@@ -856,7 +871,7 @@ class Hwp5Paragraph:
         rh = row_height or tbl.TEXT_LINE + tbl.IN_MARGINS[2] + tbl.IN_MARGINS[3]
         widths = [width // cols] * cols
         widths[-1] += width - sum(widths)
-        ctrl = tbl.ctrl_header(level + 1, width, rh * rows, tbl.instance_id())
+        ctrl = tbl.ctrl_header(level + 1, width, rh * rows, self.doc.ids.next())
         ctrl.children = [tbl.table_record(level + 2, rows, cols, bf)]
         for r in range(rows):
             for c in range(cols):

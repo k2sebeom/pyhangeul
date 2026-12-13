@@ -14,7 +14,6 @@ the same table as its HWPX twin) and rhwp's Hancom-verified table notes:
 
 from __future__ import annotations
 
-import random
 import struct
 
 from .records import Record
@@ -39,10 +38,6 @@ SOLID_BORDER_FILL = bytes.fromhex(
     "00000101000000000101000000000101000000000101000000000100000000000000000000000000"
 )
 TEXT_LINE = 1000  # one 10pt line, used for the default row height
-
-
-def instance_id() -> int:
-    return random.randint(0x10000000, 0x7FFFFFFF)
 
 
 def ctrl_header(level: int, width: int, height: int, inst: int) -> Record:

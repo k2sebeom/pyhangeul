@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import io
 import posixpath
-import time
 import zipfile
 from dataclasses import dataclass
 from functools import cached_property
@@ -29,6 +28,7 @@ class HwpxPackage:
     def __init__(self, data: bytes):
         self._changes: dict[str, bytes | None] = {}
         self._compress: dict[str, bool] = {}
+        self.source = data
         try:
             self.zip = zipfile.ZipFile(io.BytesIO(data))
             self._names = set(self.zip.namelist())
@@ -110,9 +110,12 @@ class HwpxPackage:
 
     def to_bytes(self) -> bytes:
         """Write the package. Entry order, timestamps and compression are preserved;
-        ``mimetype`` is always written first and uncompressed."""
+        ``mimetype`` is always written first and uncompressed. New entries get the earliest
+        timestamp already in the package (Hancom writes 1980-01-01), so the same input
+        always gives the same bytes."""
         buf = io.BytesIO()
         infos = {i.filename: i for i in self.zip.infolist()}
+        stamp = min((i.date_time for i in infos.values()), default=_EPOCH)
         order = self.names()
         if "mimetype" in order:
             order.remove("mimetype")
@@ -128,7 +131,7 @@ class HwpxPackage:
                     info.comment = src.comment
                     info.extra = src.extra
                 else:
-                    info = zipfile.ZipInfo(name, time.localtime()[:6])
+                    info = zipfile.ZipInfo(name, stamp)
                     deflate = self._compress.get(name, name not in _STORED)
                     info.compress_type = zipfile.ZIP_DEFLATED if deflate else zipfile.ZIP_STORED
                 if name == "mimetype":
@@ -223,13 +226,15 @@ class HwpxPackage:
 
     @property
     def preview_text(self) -> str | None:
-        name = "Preview/PrvText.txt"
-        if name not in self._names:
+        if PREVIEW_TEXT not in self._names:
             return None
-        return self.read(name).decode("utf-8", "replace")
+        return self.read(PREVIEW_TEXT).decode("utf-8", "replace")
 
 
 _STORED = frozenset({"mimetype", "version.xml"})
+_EPOCH = (1980, 1, 1, 0, 0, 0)  # earliest ZIP date; what Hancom writes
+PREVIEW_TEXT = "Preview/PrvText.txt"
+PREVIEW_IMAGE = "Preview/PrvImage.png"
 
 
 def _is_section(name: str) -> bool:

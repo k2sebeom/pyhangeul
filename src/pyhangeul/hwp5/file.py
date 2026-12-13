@@ -34,6 +34,7 @@ def inflate(data: bytes) -> bytes:
 
 class Hwp5File:
     def __init__(self, data: bytes):
+        self.source = data
         self.cfb = CompoundFile(data)
         if not self.cfb.exists("FileHeader"):
             raise InvalidFileError("compound file has no FileHeader stream (not HWP 5)")
@@ -133,9 +134,9 @@ class Hwp5File:
 
     @property
     def preview_text(self) -> str | None:
-        if not self.cfb.exists("PrvText"):
+        if not self.exists("PrvText"):
             return None
-        return self.cfb.read("PrvText").decode("utf-16-le", "replace").rstrip("\0")
+        return self.raw_stream("PrvText").decode("utf-16-le", "replace").rstrip("\0")
 
 
 def _apply(root: Storage, path: str, raw: bytes | None) -> None:

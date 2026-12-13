@@ -5,7 +5,6 @@ from __future__ import annotations
 import copy
 import itertools
 import posixpath
-import random
 from collections.abc import Iterator
 from functools import cached_property
 from pathlib import Path
@@ -14,6 +13,7 @@ from lxml import etree
 
 from .. import _xml
 from .. import image as img
+from .._ids import IdSource
 from .._xml import Element, child, children, localname
 from ..errors import UnsupportedFileError
 from ..model import CharFormat, PageType, Underline, parse_color
@@ -262,6 +262,7 @@ class HwpxDocument:
 
     def __init__(self, pkg: HwpxPackage):
         self.pkg = pkg
+        self.ids = IdSource(pkg.source)
 
     @classmethod
     def open(cls, path: str | Path) -> HwpxDocument:
@@ -373,11 +374,18 @@ class HwpxDocument:
         return check_document(self)
 
     def to_bytes(self, *, validate: bool = True) -> bytes:
+        """The package. After body edits the text preview (``Preview/PrvText.txt``) is
+        rebuilt and the preview image, which would show the old content, is dropped (Hancom
+        itself saves most files without one)."""
         if "sections" in self.__dict__:
+            changed = False
             for s in self.sections:
                 if s.dirty:
                     self.pkg.set_part(s.part, _xml.tostring(s.root))
                     s.dirty = False
+                    changed = True
+            if changed:
+                self._refresh_preview()
         if "header" in self.__dict__ and self.header.dirty:
             self.pkg.set_part(self.pkg.header_name, _xml.tostring(self.header.root))
             self.header.dirty = False
@@ -391,6 +399,20 @@ class HwpxDocument:
 
     def save(self, path: str | Path, *, validate: bool = True) -> None:
         Path(path).write_bytes(self.to_bytes(validate=validate))
+
+    @property
+    def preview_text(self) -> str:
+        """The text preview as Hancom writes it (cells as ``<…>``, CRLF lines, ≤ 1022 chars)."""
+        from .preview import preview_text
+
+        return preview_text([s.root for s in self.sections])
+
+    def _refresh_preview(self) -> None:
+        from .package import PREVIEW_IMAGE, PREVIEW_TEXT
+
+        self.pkg.set_part(PREVIEW_TEXT, self.preview_text.encode("utf-8"))
+        if self.pkg.exists(PREVIEW_IMAGE):
+            self.pkg.delete_part(PREVIEW_IMAGE)
 
 
 class HwpxSection:
@@ -692,7 +714,7 @@ class HwpxParagraph:
             para_pr=anchor.element.get("paraPrIDRef", "0"),
             style=anchor.element.get("styleIDRef", "0"),
             char_pr=run.get("charPrIDRef", "0"),
-            inst=random.randint(0x10000000, 0x7FFFFFFF),
+            inst=self.doc.ids.next(),
         )
         for t in children(run, "t"):
             run.remove(t)
@@ -730,8 +752,8 @@ class HwpxParagraph:
             width=w,
             height=h,
             dim=info.size,
-            inst=random.randint(0x10000000, 0x7FFFFFFF),
-            pic_id=random.randint(0x10000000, 0x7FFFFFFF),
+            inst=self.doc.ids.next(),
+            pic_id=self.doc.ids.next(),
         )
         run.append(el)
         run.append(_make(run, "t"))  # Hancom writes <hp:pic>…</hp:pic><hp:t/>
