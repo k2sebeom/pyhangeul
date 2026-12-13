@@ -12,6 +12,7 @@ import struct
 from typing import TYPE_CHECKING
 
 from .._tables import grid_problems
+from . import heads
 from .document import CTRL_PAGE_NUMBER, section_tail_start
 from .headerfooter import CTRL_FOOT, CTRL_HEAD
 from .records import Record
@@ -21,6 +22,7 @@ from .structs import (
     CharShape,
     IdMappings,
     ParaHeader,
+    ParaShape,
     parse_char_shape_runs,
     parse_line_segs,
 )
@@ -62,6 +64,7 @@ def check_document(doc: Hwp5Document) -> list[str]:
         body = [r for r in s.roots if r.tag == Tag.PARA_HEADER]
         if any(section_tail_start(p) is not None for p in body[:-1]):
             problems.append(f"{ctx}: memo list is not under the section's last paragraph")
+    _check_heads(info, counts, problems)
     _check_pictures(doc, problems)
     for s in doc.sections:
         _check_page(s, problems)
@@ -99,6 +102,28 @@ def _check_pictures(doc: Hwp5Document, problems: list[str]) -> None:
     for p in doc.pictures:
         if not 1 <= p.bin_id <= len(entries):
             problems.append(f"picture refers to BIN_DATA {p.bin_id}, but there are {len(entries)}")
+
+
+def _check_heads(info, counts, problems: list[str]) -> None:
+    """A number/bullet head refers to an existing NUMBERING/BULLET (1-based ``head_id``, or
+    0 as Hancom keeps on heads without a definition, see the HWPX rule);
+    NUMBERING records hold at least 7 levels and BULLETs a character. True for every
+    Hancom-written file in the corpus."""
+    for i, r in enumerate(info._para_shape_records()):
+        ps = ParaShape.parse(r.payload)
+        kind = ps.field(23, 24)
+        name = {2: "numbering", 3: "bullet"}.get(kind)
+        if name and not 0 <= ps.head_id <= counts.get(name, 0):
+            problems.append(
+                f"DocInfo: PARA_SHAPE {i} refers to {name} {ps.head_id}, but there "
+                f"are {counts.get(name, 0)}"
+            )
+    for i, r in enumerate(info._records(Tag.NUMBERING)):
+        if len(heads.NumberingRecord.parse(r.payload).levels) < 7:
+            problems.append(f"DocInfo: NUMBERING {i + 1} is truncated")
+    for i, r in enumerate(info._records(Tag.BULLET)):
+        if len(r.payload) < heads.HEAD.size + 2:
+            problems.append(f"DocInfo: BULLET {i + 1} is truncated")
 
 
 def _docinfo_counts(roots: list[Record]) -> dict[str, int]:

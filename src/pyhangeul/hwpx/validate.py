@@ -6,7 +6,7 @@ import itertools
 from typing import TYPE_CHECKING
 
 from .._tables import grid_problems
-from .._xml import children, localname
+from .._xml import child, children, localname
 from ..page import PAGE_NUMBER_FORMATS, PAGE_NUMBER_POSITIONS
 from .extract import _t_text
 
@@ -62,6 +62,8 @@ def check_document(doc: HwpxDocument) -> list[str]:
 
     for pp in (e for e in header.iter() if localname(e.tag) == "paraPr"):
         _check_para_pr(pp, problems)
+        _check_heading(pp, ids, problems)
+    _check_head_definitions(header, problems)
 
     for sec in doc.sections:
         _check_section(sec, ids, problems)
@@ -94,6 +96,41 @@ def _check_page(sec, problems) -> None:
             problems.append(f"{sec.part}: pageNum pos={e.get('pos')!r}")
         if e.get("formatType", "DIGIT") not in _NUM_FORMATS:
             problems.append(f"{sec.part}: pageNum formatType={e.get('formatType')!r}")
+
+
+_HEADING_KINDS = {"NONE": None, "OUTLINE": None, "NUMBER": "numbering", "BULLET": "bullet"}
+
+
+def _check_heading(pp, ids, problems) -> None:
+    """``hh:heading`` names a known kind, and a number/bullet head an existing definition
+    (or 0: Hancom keeps idRef 0 on heads it never got a definition for, e.g. the
+    python-hwpx hancom_saved/list_bullet_* fixtures)."""
+    h = child(pp, "heading")
+    if h is None:
+        return
+    kind = h.get("type", "NONE")
+    if kind not in _HEADING_KINDS:
+        problems.append(f"header: paraPr {pp.get('id')} heading type={kind!r}")
+        return
+    target = _HEADING_KINDS[kind]
+    ref = h.get("idRef", "0")
+    if target is not None and ref != "0" and ref not in ids.get(target, set()):
+        problems.append(
+            f"header: paraPr {pp.get('id')} {kind} heading refers to missing "
+            f"{target} {h.get('idRef')!r}"
+        )
+    if not 0 <= int(h.get("level", "0") or 0) <= 9:
+        problems.append(f"header: paraPr {pp.get('id')} heading level={h.get('level')!r}")
+
+
+def _check_head_definitions(header, problems) -> None:
+    """Bullets have one character (or an image); numbering levels use known formats."""
+    for el in header.iter():
+        name = localname(el.tag)
+        if name == "bullet" and el.get("useImage", "0") == "0" and len(el.get("char", "")) != 1:
+            problems.append(f"header: bullet {el.get('id')} char={el.get('char')!r}")
+        elif name == "paraHead" and el.get("numFormat", "DIGIT") not in _NUM_FORMATS:
+            problems.append(f"header: paraHead numFormat={el.get('numFormat')!r}")
 
 
 def _check_para_pr(pp, problems) -> None:

@@ -11,6 +11,7 @@ from pathlib import Path
 from ._detect import Format, detect
 from .borders import Border, Borders, Margins
 from .errors import InvalidFileError, PyHangeulError, UnsupportedFileError, ValidationError
+from .lists import ListMarker, Numbering
 from .model import Align, CharFormat, Emphasis, Fonts, LineSpacing, ParaFormat, Underline
 from .page import PageMargins, PageNumber, PageSize
 
@@ -26,7 +27,9 @@ __all__ = [
     "Format",
     "InvalidFileError",
     "LineSpacing",
+    "ListMarker",
     "Margins",
+    "Numbering",
     "PageMargins",
     "PageNumber",
     "PageSize",
@@ -53,9 +56,21 @@ def detect_format(source: Source) -> Format:
     return detect(_read(source))
 
 
-def extract_text(source: Source) -> str:
-    """Plain text of every paragraph, one per line, including tables and text boxes."""
+def extract_text(source: Source, *, markers: bool = False) -> str:
+    """Plain text of every paragraph, one per line, including tables and text boxes.
+
+    ``markers=True`` puts each paragraph's bullet or number ("•", "1.", "가.") in front,
+    counted as Hancom does (this goes through the document model, so it is slower).
+    """
     data = _read(source)
+    if markers:
+        doc = open(data)
+        found = doc.list_markers()
+        lines = []
+        for p in doc.iter_paragraphs():
+            m = found.get(p._list_key)
+            lines.append(f"{m.text} {p.text}" if m is not None else p.text)
+        return "\n".join(lines)
     if detect(data) is Format.HWP5:
         from .hwp5.extract import extract_text as hwp5_text
         from .hwp5.file import Hwp5File

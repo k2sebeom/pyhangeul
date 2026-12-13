@@ -18,6 +18,14 @@ from .._tables import (
     table_layout,
 )
 from ..borders import BorderFill, Borders, Margins
+from ..lists import (
+    KINDS,
+    Heading,
+    ListDocumentMixin,
+    ListParagraphMixin,
+    Numbering,
+    split_list_keywords,
+)
 from ..model import (
     ALIGN_CODES,
     CHAR_FORMAT_FIELDS,
@@ -48,6 +56,7 @@ from ..page import (
     check_page,
 )
 from . import headerfooter as hf
+from . import heads
 from . import picture as pic
 from . import table as tbl
 from .edit import (
@@ -351,6 +360,81 @@ class DocInfo:
         self.dirty = True
         return len(flat)
 
+    # -- paragraph heads (bullets, numbering) ------------------------------------
+
+    def _records(self, tag: int) -> list[Record]:
+        return [r for root in self.roots for r in root.walk() if r.tag == tag]
+
+    def heading(self, para_shape_id: int) -> Heading | None:
+        data = self.para_shape_payload(para_shape_id)
+        if not data:
+            return None
+        ps = ParaShape.parse(data)
+        kind = ps.field(23, 24)
+        return Heading(KINDS[kind], ps.head_id, ps.field(25, 27)) if kind else None
+
+    def derive_heading(self, base_id: int, kind: str, head_id: int, level: int) -> int:
+        """Copy PARA_SHAPE ``base_id`` with another head (attr1 bits 23-24 kind, 25-27
+        level, ``head_id`` 1-based; Hancom leaves ``head_id`` 0 on outline heads)."""
+        flat = self._para_shape_records()
+        ps = ParaShape.parse(flat[base_id if 0 <= base_id < len(flat) else 0].payload)
+        ps.set_field(23, 24, KINDS.index(kind))
+        ps.set_field(25, 27, level)
+        ps.head_id = head_id
+        return self.intern_para_shape(ps.to_bytes())
+
+    def numbering_def(self, numbering_id: int) -> tuple | None:
+        recs = self._records(Tag.NUMBERING)
+        if not 1 <= numbering_id <= len(recs):
+            return None
+        levels = heads.NumberingRecord.parse(recs[numbering_id - 1].payload).levels
+        return (
+            [lv.format for lv in levels],
+            [lv.style for lv in levels],
+            [lv.start for lv in levels],
+        )
+
+    def bullet_char(self, bullet_id: int) -> str | None:
+        recs = self._records(Tag.BULLET)
+        return (
+            heads.bullet_char(recs[bullet_id - 1].payload) if 1 <= bullet_id <= len(recs) else None
+        )
+
+    def _add_head_record(self, tag: int, payload: bytes, name: str) -> int:
+        """Append a NUMBERING/BULLET record where Hancom keeps them: after the last one of
+        its kind, else before the bullets / paragraph shapes (… TAB_DEF, NUMBERING, BULLET,
+        PARA_SHAPE …)."""
+        same = self._records(tag)
+        if same:
+            rec = Record(tag, same[-1].level, payload)
+            self._insert_after(same[-1], rec)
+        else:
+            later = (Tag.BULLET, Tag.PARA_SHAPE) if tag == Tag.NUMBERING else (Tag.PARA_SHAPE,)
+            nxt = next(r for t in later for r in self._records(t))
+            rec = Record(tag, nxt.level, payload)
+            self._insert_before(nxt, rec)
+        self._bump(name)
+        self.dirty = True
+        return len(same) + 1
+
+    def _insert_before(self, anchor: Record, rec: Record) -> None:
+        for root in self.roots:
+            for r in root.walk():
+                if anchor in r.children:
+                    r.children.insert(r.children.index(anchor), rec)
+                    return
+        self.roots.insert(self.roots.index(anchor), rec)
+
+    def intern_bullet(self, char: str) -> int:
+        for i, r in enumerate(self._records(Tag.BULLET)):
+            if heads.bullet_char(r.payload) == char:
+                return i + 1
+        return self._add_head_record(Tag.BULLET, heads.build_bullet(char), "bullet")
+
+    def add_numbering(self, n: Numbering) -> int:
+        data = heads.build_numbering(n.formats, n.styles, n.start)
+        return self._add_head_record(Tag.NUMBERING, data, "numbering")
+
     def face(self, lang: str, idx: int) -> str | None:
         names = self.face_names.get(lang, [])
         return names[idx].name if 0 <= idx < len(names) else None
@@ -410,7 +494,7 @@ def _half(raw: int) -> int:
     return (raw - 1) // 2 if raw & 1 else raw // 2
 
 
-class Hwp5Document:
+class Hwp5Document(ListDocumentMixin):
     format = "hwp5"
 
     def __init__(self, file: Hwp5File):
@@ -460,6 +544,20 @@ class Hwp5Document:
     @property
     def text(self) -> str:
         return "\n".join(p.text for p in self.iter_paragraphs())
+
+    def _numbering_def(self, numbering_id: int):
+        return self.docinfo.numbering_def(numbering_id)
+
+    def _bullet_char(self, bullet_id: int):
+        return self.docinfo.bullet_char(bullet_id)
+
+    def _intern_bullet(self, char: str) -> int:
+        return self.docinfo.intern_bullet(char)
+
+    def _intern_numbering(self, n: Numbering) -> int:
+        count = len(self.docinfo._records(Tag.NUMBERING))
+        found = self._matching_numbering(n, count)
+        return found if found is not None else self.docinfo.add_numbering(n)
 
     # -- editing --------------------------------------------------------------
 
@@ -833,6 +931,12 @@ class Hwp5Section(PageSetupMixin):
         sec.payload = sec.payload[:20] + struct.pack("<H", int(value)) + sec.payload[22:]
         self.dirty = True
 
+    @property
+    def _outline_id(self) -> int:
+        """1-based NUMBERING id the section's outline heads (개요 번호) count with."""
+        sec = self._section_def()
+        return struct.unpack_from("<H", sec.payload, 18)[0] if sec is not None else 0
+
     def _section_def(self) -> Record | None:
         return next((c for c in self.paragraphs[0].controls if _ctrl_id(c) == CTRL_SECTION), None)
 
@@ -921,7 +1025,7 @@ def _add_run_props(cls):
 _add_run_props(Hwp5Run)
 
 
-class Hwp5Paragraph:
+class Hwp5Paragraph(ListParagraphMixin):
     def __init__(
         self,
         doc: Hwp5Document,
@@ -986,6 +1090,19 @@ class Hwp5Paragraph:
         self.record.payload = h.to_bytes()
         _relayout(self.record, old, self.para_format)
         self._rechain()
+        self._mark_dirty()
+
+    @property
+    def _list_key(self) -> Record:
+        return self.record
+
+    def _heading(self) -> Heading | None:
+        return self.doc.docinfo.heading(self.para_shape_id)
+
+    def _set_heading(self, kind: str, head_id: int, level: int) -> None:
+        h = self.header
+        h.para_shape_id = self.doc.docinfo.derive_heading(h.para_shape_id, kind, head_id, level)
+        self.record.payload = h.to_bytes()
         self._mark_dirty()
 
     def _rechain(self) -> None:
@@ -1156,10 +1273,12 @@ class Hwp5Paragraph:
     def insert_paragraph_after(self, text: str = "", **fmt) -> Hwp5Paragraph:
         """A new paragraph after this one, in its style. ``fmt`` may mix character format
         (``bold=True``) and paragraph format (``align="center"``) keywords;
-        ``page_break=True`` starts it on a new page."""
+        ``page_break=True`` starts it on a new page; ``bullet="-"`` / ``numbering=0`` (a level or
+        a ``Numbering``) give it a head, ``bullet=None`` drops the one it would inherit."""
         if self.container is None:
             raise ValueError("this paragraph is not in an editable list")
         page_break = fmt.pop("page_break", False)
+        fmt, bullet, numbering, has_list = split_list_keywords(fmt)
         fmt, para_fmt = split_format(fmt)
         rec = new_paragraph_record(self.record, self.record.level)
         # New text uses the style's character shape (like a fresh "Normal" paragraph),
@@ -1171,6 +1290,8 @@ class Hwp5Paragraph:
         if text or fmt:
             p.add_run(text, **fmt)
         p.set_para_format(**para_fmt)
+        if has_list:
+            p._apply_list(bullet, numbering)
         if page_break:
             p.page_break = True
         p._rechain()
@@ -1234,7 +1355,12 @@ class Hwp5Paragraph:
         level = self.record.level
         bf = info.intern_border_fill(tbl.SOLID_BORDER_FILL)
         anchor = new_paragraph_record(self.record, level)
-        style_cs = info.style_char_shape(ParaHeader.parse(anchor.payload).style_id)
+        ah = ParaHeader.parse(anchor.payload)
+        if info.heading(ah.para_shape_id) is not None:
+            # the table's paragraphs carry no bullet/number of the paragraph before
+            ah.para_shape_id = info.derive_heading(ah.para_shape_id, "none", 0, 0)
+            anchor.payload = ah.to_bytes()
+        style_cs = info.style_char_shape(ah.style_id)
         seg = tbl.first_line_seg(anchor) or LineSeg(0, 0, 1000, 1000, 850, 600, 0, 42520, 0x60000)
         if seg.horz_size != self.available_width:
             # e.g. the template paragraph anchors a table itself (segment width 0)
@@ -1246,6 +1372,9 @@ class Hwp5Paragraph:
             for c in range(cols):
                 ctrl.children.append(tbl.cell_list_header(level + 2, r, c, widths[c], rh, bf))
                 cell_p = new_paragraph_record(self.record, level + 2)
+                ch = ParaHeader.parse(cell_p.payload)
+                ch.para_shape_id = ah.para_shape_id
+                cell_p.payload = ch.to_bytes()
                 text_w = widths[c] - tbl.IN_MARGINS[0] - tbl.IN_MARGINS[1]
                 write_tokens(cell_p, [char_token(PARA_BREAK, style_cs)])
                 tbl.set_line_seg(cell_p, replace(seg, vert_pos=0, horz_size=text_w))

@@ -24,6 +24,14 @@ from .._tables import (
 from .._xml import Element, child, children, localname
 from ..borders import BorderFill, Borders, Margins
 from ..errors import UnsupportedFileError
+from ..lists import (
+    KINDS,
+    Heading,
+    ListDocumentMixin,
+    ListParagraphMixin,
+    Numbering,
+    split_list_keywords,
+)
 from ..model import (
     CHAR_FORMAT_FIELDS,
     LINE_SPACING_TYPES,
@@ -66,6 +74,24 @@ _LANG = {
     "OTHER": "other",
     "SYMBOL": "symbol",
     "USER": "user",
+}
+# Hancom's paraHead attributes (template numbering, A_form.hwpx bullets)
+_HEAD_COMMON = {
+    "align": "LEFT",
+    "useInstWidth": "1",
+    "autoIndent": "1",
+    "widthAdjust": "0",
+    "textOffsetType": "PERCENT",
+    "textOffset": "50",
+}
+_NUMBER_HEAD = _HEAD_COMMON
+_BULLET_HEAD = {
+    "level": "0",
+    **_HEAD_COMMON,
+    "useInstWidth": "0",
+    "numFormat": "DIGIT",
+    "charPrIDRef": "4294967295",
+    "checkable": "0",
 }
 _LANG_ATTRS = ("hangul", "latin", "hanja", "japanese", "other", "symbol", "user")
 _UNDERLINE = {u.value: u for u in Underline}
@@ -273,6 +299,109 @@ class Header:
         self.para_properties.set("itemCnt", str(len(props) + 1))
         self.dirty = True
         return el.get("id")
+
+    # -- paragraph heads (bullets, numbering) ------------------------------------
+
+    def _ref_list_child(self, name: str) -> Element | None:
+        return next((e for e in self.root.iter() if localname(e.tag) == name), None)
+
+    def heading(self, idref: str | None) -> Heading | None:
+        el = self._para_pr(idref)
+        h = child(el, "heading") if el is not None else None
+        kind = (h.get("type", "NONE") if h is not None else "NONE").lower()
+        if kind not in KINDS or kind == "none":
+            return None
+        return Heading(kind, _int(h.get("idRef", "0")), _int(h.get("level", "0")))
+
+    def derive_heading(self, base_id: str | None, kind: str, head_id: int, level: int) -> str:
+        """Copy paraPr ``base_id`` with another ``hh:heading``, intern it."""
+        base = self._para_pr(base_id)
+        el = copy.deepcopy(base if base is not None else self.para_props[0])
+        h = child(el, "heading")
+        if h is None:
+            h = _make(el, "heading")
+            align = child(el, "align")
+            (align.addnext(h) if align is not None else el.insert(0, h))
+        h.set("type", kind.upper())
+        h.set("idRef", str(head_id))
+        h.set("level", str(level))
+        return self.intern_para_pr(el)
+
+    def _definition(self, list_name: str, item: str, def_id: int) -> Element | None:
+        lst = self._ref_list_child(list_name)
+        if lst is None:
+            return None
+        return next((e for e in children(lst, item) if e.get("id") == str(def_id)), None)
+
+    def numbering_def(self, numbering_id: int) -> tuple | None:
+        el = self._definition("numberings", "numbering", numbering_id)
+        if el is None:
+            return None
+        heads = sorted(children(el, "paraHead"), key=lambda h: _int(h.get("level", "0")))
+        return (
+            [h.text or "" for h in heads],
+            [from_hwpx_format(h.get("numFormat")) for h in heads],
+            [_int(h.get("start", "1")) for h in heads],
+        )
+
+    def bullet_char(self, bullet_id: int) -> str | None:
+        el = self._definition("bullets", "bullet", bullet_id)
+        return (el.get("char") or None) if el is not None else None
+
+    def _head_list(self, name: str) -> Element:
+        """``hh:numberings`` / ``hh:bullets``, created in refList order (… tabProperties,
+        numberings, bullets, paraProperties …) when missing."""
+        lst = self._ref_list_child(name)
+        if lst is not None:
+            return lst
+        props = self.para_properties
+        if props is None:
+            raise UnsupportedFileError("header has no paraProperties list")
+        lst = _make(props, name, itemCnt="0")
+        bullets = self._ref_list_child("bullets")
+        (bullets if name == "numberings" and bullets is not None else props).addprevious(lst)
+        return lst
+
+    def _add_definition(self, name: str, el: Element) -> int:
+        lst = self._head_list(name)
+        items = list(lst)
+        new_id = max((_int(e.get("id", "0")) for e in items), default=0) + 1
+        el.set("id", str(new_id))
+        for k, v in list(el.attrib.items()):  # keep Hancom's attribute order: id first
+            del el.attrib[k]
+            el.set(k, v)
+        lst.append(el)
+        lst.set("itemCnt", str(len(items) + 1))
+        self.dirty = True
+        return new_id
+
+    def intern_bullet(self, char: str) -> int:
+        lst = self._ref_list_child("bullets")
+        for b in children(lst, "bullet") if lst is not None else []:
+            if b.get("char") == char and b.get("useImage", "0") == "0":
+                return _int(b.get("id"))
+        props = self.para_properties
+        el = _make(props, "bullet", id="0", char=char, useImage="0")
+        el.append(_make(props, "paraHead", **_BULLET_HEAD))
+        return self._add_definition("bullets", el)
+
+    def add_numbering(self, n: Numbering) -> int:
+        props = self.para_properties
+        el = _make(props, "numbering", id="0", start=str(n.start))
+        for i, (fmt, style) in enumerate(zip(n.formats, n.styles, strict=True)):
+            head = _make(
+                props,
+                "paraHead",
+                start=str(n.start if i == 0 else 1),
+                level=str(i + 1),
+                **_NUMBER_HEAD,
+            )
+            head.set("numFormat", style.upper())
+            head.set("charPrIDRef", "4294967295")
+            head.set("checkable", "0")
+            head.text = fmt
+            el.append(head)
+        return self._add_definition("numberings", el)
 
     # -- interning ------------------------------------------------------------
 
@@ -488,7 +617,7 @@ def _set_flag(el: Element, name: str, on: bool) -> None:
         el.remove(cur)
 
 
-class HwpxDocument:
+class HwpxDocument(ListDocumentMixin):
     format = "hwpx"
 
     def __init__(self, pkg: HwpxPackage):
@@ -528,6 +657,23 @@ class HwpxDocument:
     @property
     def text(self) -> str:
         return "\n".join(p.text for p in self.iter_paragraphs())
+
+    def _numbering_def(self, numbering_id: int):
+        return self.header.numbering_def(numbering_id)
+
+    def _bullet_char(self, bullet_id: int):
+        return self.header.bullet_char(bullet_id)
+
+    def _intern_bullet(self, char: str) -> int:
+        return self.header.intern_bullet(char)
+
+    def _intern_numbering(self, n: Numbering) -> int:
+        lst = self.header._ref_list_child("numberings")
+        ids = (
+            [_int(e.get("id", "0")) for e in children(lst, "numbering")] if lst is not None else []
+        )
+        found = self._matching_numbering(n, max(ids, default=0))
+        return found if found is not None else self.header.add_numbering(n)
 
     # -- editing --------------------------------------------------------------
 
@@ -702,6 +848,12 @@ class HwpxSection(PageSetupMixin):
 
     def _sec_pr(self) -> Element | None:
         return next((e for e in self.root.iter() if localname(e.tag) == "secPr"), None)
+
+    @property
+    def _outline_id(self) -> int:
+        """numbering id the section's outline heads (개요 번호) count with."""
+        sec = self._sec_pr()
+        return _int(sec.get("outlineShapeIDRef", "0")) if sec is not None else 0
 
     @property
     def text_width(self) -> int:
@@ -924,7 +1076,7 @@ def _add_run_props(cls):
 _add_run_props(HwpxRun)
 
 
-class HwpxParagraph:
+class HwpxParagraph(ListParagraphMixin):
     def __init__(self, doc: HwpxDocument, el: Element):
         self.doc, self.element = doc, el
 
@@ -951,6 +1103,18 @@ class HwpxParagraph:
         if not changes:
             return
         self.element.set("paraPrIDRef", self.doc.header.derive_para_pr(self.para_pr_id, **changes))
+        self._touched()
+
+    @property
+    def _list_key(self) -> Element:
+        return self.element
+
+    def _heading(self) -> Heading | None:
+        return self.doc.header.heading(self.para_pr_id)
+
+    def _set_heading(self, kind: str, head_id: int, level: int) -> None:
+        new = self.doc.header.derive_heading(self.para_pr_id, kind, head_id, level)
+        self.element.set("paraPrIDRef", new)
         self._touched()
 
     @property
@@ -1036,8 +1200,10 @@ class HwpxParagraph:
     def insert_paragraph_after(self, text: str = "", **fmt) -> HwpxParagraph:
         """A new paragraph after this one, in its style. ``fmt`` may mix character format
         (``bold=True``) and paragraph format (``align="center"``) keywords;
-        ``page_break=True`` starts it on a new page."""
+        ``page_break=True`` starts it on a new page; ``bullet="-"`` / ``numbering=0`` (a level or
+        a ``Numbering``) give it a head, ``bullet=None`` drops the one it would inherit."""
         page_break = fmt.pop("page_break", False)
+        fmt, bullet, numbering, has_list = split_list_keywords(fmt)
         fmt, para_fmt = split_format(fmt)
         el = _make(self.element, "p", id="0")  # Hancom's attribute order: id first
         for k in ("paraPrIDRef", "styleIDRef"):
@@ -1054,6 +1220,8 @@ class HwpxParagraph:
         if text:
             run.append(_make_t(run, text))
         p.set_para_format(**para_fmt)
+        if has_list:
+            p._apply_list(bullet, numbering)
         if page_break:
             p.page_break = True
         p._touched()
@@ -1088,6 +1256,8 @@ class HwpxParagraph:
         header = self.doc.header
         bf = header.intern_border_fill(hwpx_table.SOLID_BORDER_FILL)
         anchor = self.insert_paragraph_after()
+        if anchor._heading() is not None:
+            anchor._set_heading("none", 0, 0)  # no bullet/number of the paragraph before
         run = children(anchor.element, "run")[0]
         rh = heights[0]
         el = hwpx_table.build_table(
