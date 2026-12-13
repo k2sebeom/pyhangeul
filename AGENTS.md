@@ -23,16 +23,14 @@ Notes for coding agents working on pyhangeul.
 
 ## Next milestones
 
-1. **Headers and footers.** Add, read and edit headers and footers (HWP5 `head`/`foot` controls
-   with a LIST_HEADER sub-list; HWPX `hp:header`/`hp:footer`), including both/odd/even pages.
-2. **Merging table cells.** `table.merge(r1, c1, r2, c2)`: update spans, remove the covered cells,
+1. **Merging table cells.** `table.merge(r1, c1, r2, c2)`: update spans, remove the covered cells,
    keep the TABLE per-row cell counts and HWPX `cellSpan`/`cellAddr` consistent.
    Optionally add per-cell borders and fills.
-3. **Page setup.** Read and write paper size, orientation and margins (HWP5 PAGE_DEF, HWPX `pagePr`),
+2. **Page setup.** Read and write paper size, orientation and margins (HWP5 PAGE_DEF, HWPX `pagePr`),
    page breaks, and adding sections.
-4. **HWP5 ↔ HWPX conversion.** Build on the hwp2hwpx mapping (`docs/hwp5-hwpx-mapping.md`);
+3. **HWP5 ↔ HWPX conversion.** Build on the hwp2hwpx mapping (`docs/hwp5-hwpx-mapping.md`);
    the 41 hwp2hwpx corpus pairs give expected output.
-5. **Document metadata.** Title, author and dates (HWP5 `\x05HwpSummaryInformation`, HWPX OPF
+4. **Document metadata.** Title, author and dates (HWP5 `\x05HwpSummaryInformation`, HWPX OPF
    metadata), and refreshing PrvText.
 
 ## Open risks

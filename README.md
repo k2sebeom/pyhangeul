@@ -29,10 +29,18 @@ p.add_run("굵게", bold=True, size=pt(14), color="#FF0000")
 doc.tables[0].cell(0, 0).text = "첫 줄\n둘째 줄"
 t = doc.add_table(3, 4)  # 문서 끝에 3행 4열 표(단 너비, 실선 테두리)
 t.cell(0, 0).text = "머리"
-doc.add_picture("로고.png", width=mm(30))  # 글자처럼 취급하는 그림(PNG/JPEG/GIF/BMP), 높이는 비율대로
-doc.paragraphs[0].add_picture(png_bytes)  # 문단 끝에 붙이기. 크기를 안 주면 96 dpi, 단보다 넓으면 줄임
+# 글자처럼 취급하는 그림(PNG/JPEG/GIF/BMP), 높이는 비율대로
+doc.add_picture("로고.png", width=mm(30))
+# 문단 끝에 붙이기. 크기를 안 주면 96 dpi, 단보다 넓으면 줄임
+doc.paragraphs[0].add_picture(png_bytes)
 for pic in doc.pictures:
     print(pic.width, pic.height, pic.ext, len(pic.data))
+doc.add_header("보고서 제목")  # 머리말(구역 첫 문단에 정의, 첫 쪽부터 적용)
+doc.add_footer("짝수 쪽 꼬리말", page="even")  # page: "both"(기본) | "even" | "odd"
+for h in doc.headers + doc.footers:
+    print(h.kind, h.page.name, h.text)
+doc.headers[0].text = "바뀐 제목\n부제"  # 줄마다 문단 하나. h.paragraphs로 run 서식도 편집
+doc.footers[0].delete()
 doc.replace("초안", "최종")
 # 한글이 의존하는 불변식을 검사하고, 위반하면 ValidationError로 저장하지 않는다
 doc.save("결과.hwp")
