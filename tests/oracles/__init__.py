@@ -8,6 +8,7 @@ import shutil
 import subprocess
 from collections import Counter
 from pathlib import Path
+from typing import NamedTuple
 
 ROOT = Path(__file__).resolve().parents[2]
 CLASSES = ROOT / ".oracles" / "classes"
@@ -23,11 +24,24 @@ def java_read(paths: list[Path]) -> dict[str, tuple[bool, str]]:
 
 
 Picture = tuple[str, int, int, int]  # bin ref, width, height, embedded bytes (-1: none)
+HeaderFooter = tuple[str, str, str]  # "header" | "footer", "BOTH" | "EVEN" | "ODD", text
+
+
+class Result(NamedTuple):
+    ok: bool
+    text: str  # extracted text, or the error message
+    pictures: list[Picture]
+    headers_footers: list[HeaderFooter]
 
 
 def java_read_full(paths: list[Path]) -> dict[str, tuple[bool, str, list[Picture]]]:
     """Like java_read, plus the pictures each library found: (bin ref, width, height, bytes)."""
-    out: dict[str, tuple[bool, str, list]] = {}
+    return {k: (r.ok, r.text, r.pictures) for k, r in java_read_results(paths).items()}
+
+
+def java_read_results(paths: list[Path]) -> dict[str, Result]:
+    """Everything the oracle reports per file (text, pictures, top-level headers/footers)."""
+    out: dict[str, Result] = {}
     for i in range(0, len(paths), 200):
         chunk = [str(p) for p in paths[i : i + 200]]
         res = subprocess.run(
@@ -37,15 +51,26 @@ def java_read_full(paths: list[Path]) -> dict[str, tuple[bool, str, list[Picture
             timeout=900,
         )
         for line in res.stdout.splitlines():
-            status, path, payload, pics = [*line.split("\t", 3), "", ""][:4]
+            status, path, payload, pics, hfs = [*line.split("\t", 4), "", "", ""][:5]
             if status == "OK":
                 found = []
                 for item in filter(None, pics.split(";")):
                     ref, w, h, n = item.rsplit(":", 3)
                     found.append((ref, int(w), int(h), int(n)))
-                out[path] = (True, base64.b64decode(payload).decode("utf-8", "replace"), found)
+                heads = []
+                for item in filter(None, hfs.split(";")):
+                    kind, page, text = item.split(":", 2)
+                    heads.append(
+                        (
+                            "footer" if kind == "F" else "header",
+                            page,
+                            base64.b64decode(text).decode("utf-8", "replace"),
+                        )
+                    )
+                text = base64.b64decode(payload).decode("utf-8", "replace")
+                out[path] = Result(True, text, found, heads)
             elif status == "FAIL":
-                out[path] = (False, payload, [])
+                out[path] = Result(False, payload, [], [])
     return out
 
 

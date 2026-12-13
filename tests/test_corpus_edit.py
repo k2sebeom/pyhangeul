@@ -8,15 +8,26 @@ import pytest
 import pyhangeul
 from pyhangeul.errors import PyHangeulError
 from pyhangeul.hwp5.cfb_check import check_compound_file
+from pyhangeul.model import PageType
 
 from .corpus import REFERENCES, hwp_files, hwpx_files, params
-from .oracles import java_available, java_read_full
+from .oracles import java_available, java_read_results
 from .test_picture import png
 
 pytestmark = pytest.mark.corpus
 
 PNG = png(3, 2)
+FOOTER = "꼬리말편집"
 WORDS = ["가나다", "편집", "Hello", "표", "😀", "a\tb", "줄\n바꿈", "", " "]
+
+
+def _add_footer(doc, text: str) -> bool:
+    """Add a footer for a page type the first paragraph does not define yet."""
+    used = {f.page for f in doc.paragraphs[0].headers_footers if f.is_footer}
+    free = [p for p in PageType if p not in used]
+    if free:
+        doc.add_footer(text, page=free[0])
+    return bool(free)
 
 
 def _edit(doc, rng: random.Random) -> list[str]:
@@ -28,11 +39,18 @@ def _edit(doc, rng: random.Random) -> list[str]:
         text = rng.choice(WORDS) + rng.choice(WORDS)
         p.text = text
         expected.append(text)
+    if _add_footer(doc, FOOTER):
+        expected.append(FOOTER)
     doc.add_picture(PNG)
     p = doc.add_paragraph(rng.choice(WORDS))
     p.add_run("굵게", bold=True, size=rng.choice([900, 1000, 1400]))
     p.add_run("색", color=rng.choice(["#FF0000", "#00AA00"]), italic=rng.random() < 0.5)
     return expected
+
+
+def _has_free_footer(path) -> bool:
+    used = {f.page for f in pyhangeul.open(path).paragraphs[0].headers_footers if f.is_footer}
+    return len(used) < len(PageType)
 
 
 @pytest.mark.parametrize("path", params(hwp_files() + hwpx_files()[::7]))
@@ -82,12 +100,12 @@ def test_java_oracle_reads_edited_corpus(tmp_path):
         outputs.append(out)
     if not originals:
         pytest.skip("corpus not fetched")
-    res = java_read_full(originals + outputs)
+    res = java_read_results(originals + outputs)
     bad = []
     for src, out in zip(originals, outputs, strict=True):
-        if not res.get(str(src), (False, "", []))[0]:
+        if str(src) not in res or not res[str(src)].ok:
             continue  # the oracle cannot read the Hancom original either
-        ok, text, pics = res.get(str(out), (False, "no answer", []))
+        ok, text, pics, hfs = res.get(str(out), (False, "no answer", [], []))
         name = str(src.relative_to(REFERENCES))
         if not ok:
             bad.append((name, text[:200]))
@@ -95,4 +113,6 @@ def test_java_oracle_reads_edited_corpus(tmp_path):
             bad.append((name, "edit text missing"))
         elif not any(n == len(PNG) for *_, n in pics):
             bad.append((name, f"new picture not found: {pics[-3:]}"))
+        elif _has_free_footer(src) and not any(t == FOOTER for _, _, t in hfs):
+            bad.append((name, f"new footer not found: {hfs}"))
     assert not bad, bad[:10]

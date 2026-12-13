@@ -3,11 +3,36 @@
 // Output per file: OK<TAB>path<TAB>base64(text)<TAB>pictures   or   FAIL<TAB>path<TAB>error
 // pictures: "bin:width:height:bytes" for each top-level picture, ";"-separated (bytes = size
 // of the embedded data the library resolved for it, -1 when it found none).
+// headers: "H|F:BOTH|EVEN|ODD:base64(text)" for each top-level header/footer, ";"-separated.
 import java.io.FileInputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 
 public class Oracle {
+    static void addHeaderFooter(StringBuilder out, String kind, String page, String text) {
+        if (out.length() > 0) out.append(';');
+        out.append(kind).append(':').append(page).append(':')
+            .append(Base64.getEncoder().encodeToString(text.getBytes(StandardCharsets.UTF_8)));
+    }
+
+    static String hwpPage(kr.dogfoot.hwplib.object.bodytext.control.ctrlheader.header.HeaderFooterApplyPage p) {
+        if (p == null) return "BOTH";
+        switch (p) {
+            case EvenPage: return "EVEN";
+            case OddPage: return "ODD";
+            default: return "BOTH";
+        }
+    }
+
+    static String paragraphsText(kr.dogfoot.hwplib.object.bodytext.paragraph.ParagraphList list) throws Exception {
+        StringBuilder sb = new StringBuilder();
+        for (kr.dogfoot.hwplib.object.bodytext.paragraph.Paragraph p : list.getParagraphs()) {
+            if (sb.length() > 0) sb.append('\n');
+            sb.append(p.getNormalString());
+        }
+        return sb.toString();
+    }
+
     public static void main(String[] args) {
         for (String path : args) {
             try {
@@ -15,6 +40,7 @@ public class Oracle {
                 try (FileInputStream in = new FileInputStream(path)) { in.read(magic); }
                 String text;
                 StringBuilder pics = new StringBuilder();
+                StringBuilder hfs = new StringBuilder();
                 if (magic[0] == 'P' && magic[1] == 'K') {
                     kr.dogfoot.hwpxlib.object.HWPXFile f =
                         kr.dogfoot.hwpxlib.reader.HWPXReader.fromFilepath(path);
@@ -29,6 +55,21 @@ public class Oracle {
                         for (kr.dogfoot.hwpxlib.object.content.section_xml.paragraph.Para para : sec.paras()) {
                             for (kr.dogfoot.hwpxlib.object.content.section_xml.paragraph.Run run : para.runs()) {
                                 for (kr.dogfoot.hwpxlib.object.content.section_xml.paragraph.RunItem item : run.runItems()) {
+                                    if (item instanceof kr.dogfoot.hwpxlib.object.content.section_xml.paragraph.Ctrl) {
+                                        for (kr.dogfoot.hwpxlib.object.content.section_xml.paragraph.CtrlItem ci :
+                                                ((kr.dogfoot.hwpxlib.object.content.section_xml.paragraph.Ctrl) item).ctrlItems()) {
+                                            if (ci instanceof kr.dogfoot.hwpxlib.object.content.section_xml.paragraph.ctrl.inner.HeaderFooterCore) {
+                                                kr.dogfoot.hwpxlib.object.content.section_xml.paragraph.ctrl.inner.HeaderFooterCore<?> hf =
+                                                    (kr.dogfoot.hwpxlib.object.content.section_xml.paragraph.ctrl.inner.HeaderFooterCore<?>) ci;
+                                                String t = hf.subList() == null ? "" : kr.dogfoot.hwpxlib.tool.textextractor.TextExtractor.extractFrom(
+                                                    hf.subList(), kr.dogfoot.hwpxlib.tool.textextractor.TextExtractMethod.InsertControlTextBetweenParagraphText,
+                                                    new kr.dogfoot.hwpxlib.tool.textextractor.TextMarks(), null, null);
+                                                String kind = ci instanceof kr.dogfoot.hwpxlib.object.content.section_xml.paragraph.ctrl.Footer ? "F" : "H";
+                                                String page = hf.applyPageType() == null ? "BOTH" : hf.applyPageType().str();
+                                                addHeaderFooter(hfs, kind, page, t);
+                                            }
+                                        }
+                                    }
                                     if (item instanceof kr.dogfoot.hwpxlib.object.content.section_xml.paragraph.object.Picture) {
                                         kr.dogfoot.hwpxlib.object.content.section_xml.paragraph.object.Picture pic =
                                             (kr.dogfoot.hwpxlib.object.content.section_xml.paragraph.object.Picture) item;
@@ -54,6 +95,15 @@ public class Oracle {
                         for (kr.dogfoot.hwplib.object.bodytext.paragraph.Paragraph para : sec.getParagraphs()) {
                             if (para.getControlList() == null) continue;
                             for (kr.dogfoot.hwplib.object.bodytext.control.Control c : para.getControlList()) {
+                                if (c instanceof kr.dogfoot.hwplib.object.bodytext.control.ControlHeader) {
+                                    kr.dogfoot.hwplib.object.bodytext.control.ControlHeader h =
+                                        (kr.dogfoot.hwplib.object.bodytext.control.ControlHeader) c;
+                                    addHeaderFooter(hfs, "H", hwpPage(h.getHeader().getApplyPage()), paragraphsText(h.getParagraphList()));
+                                } else if (c instanceof kr.dogfoot.hwplib.object.bodytext.control.ControlFooter) {
+                                    kr.dogfoot.hwplib.object.bodytext.control.ControlFooter h =
+                                        (kr.dogfoot.hwplib.object.bodytext.control.ControlFooter) c;
+                                    addHeaderFooter(hfs, "F", hwpPage(h.getHeader().getApplyPage()), paragraphsText(h.getParagraphList()));
+                                }
                                 if (c instanceof kr.dogfoot.hwplib.object.bodytext.control.gso.ControlPicture) {
                                     kr.dogfoot.hwplib.object.bodytext.control.gso.ControlPicture pic =
                                         (kr.dogfoot.hwplib.object.bodytext.control.gso.ControlPicture) c;
@@ -79,7 +129,7 @@ public class Oracle {
                 }
                 System.out.println("OK\t" + path + "\t"
                     + Base64.getEncoder().encodeToString(text.getBytes(StandardCharsets.UTF_8))
-                    + "\t" + pics);
+                    + "\t" + pics + "\t" + hfs);
             } catch (Throwable e) {
                 String msg = (e.getClass().getSimpleName() + ": " + e.getMessage()).replace('\n', ' ').replace('\t', ' ');
                 System.out.println("FAIL\t" + path + "\t" + msg);
