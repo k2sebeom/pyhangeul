@@ -9,7 +9,8 @@
 // chars: "spacing:ratio:relSz:offset:shade:MARK:hangulFace:latinFace" (Hangul slot values) of
 // the first run of each top-level body paragraph, ";"-separated (shade: #RRGGBB or none).
 // tables: "depth:rows:cols:width:cells" for each table (nested ones after their parent),
-// ";"-separated; cells are "row.col.rowSpan.colSpan.width.height", ","-separated.
+// ";"-separated; cells are "row.col.rowSpan.colSpan.width.height" plus the cell format
+// (see hwpxCellFormat), ","-separated.
 import java.io.FileInputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
@@ -50,8 +51,77 @@ public class Oracle {
         pics.append(ref).append(':').append(w).append(':').append(h).append(':').append(bytes);
     }
 
+    // Cell format, appended to the cell's numbers: vertAlign, margins (-1 when the cell uses the
+    // table's), header flag, then type.width.rgb for left/right/top/bottom and the fill rgb (-1: none).
+    static long hexRgb(String c) {
+        if (c == null || !c.startsWith("#")) return -1;
+        return Long.parseLong(c.substring(1), 16);
+    }
+
+    static long refRgb(long ref) {
+        return ((ref & 0xFF) << 16) | (ref & 0xFF00) | ((ref >> 16) & 0xFF);
+    }
+
+    static void hwpxBorder(StringBuilder out, kr.dogfoot.hwpxlib.object.content.header_xml.references.borderfill.Border b) {
+        out.append('.').append(b == null || b.type() == null ? -1 : b.type().index())
+            .append('.').append(b == null || b.width() == null ? -1 : b.width().index())
+            .append('.').append(b == null ? -1 : hexRgb(b.color()));
+    }
+
+    static void hwpxCellFormat(StringBuilder out, kr.dogfoot.hwpxlib.object.HWPXFile f,
+                               kr.dogfoot.hwpxlib.object.content.section_xml.paragraph.object.table.Tc tc) {
+        kr.dogfoot.hwpxlib.object.content.section_xml.SubList sl = tc.subList();
+        out.append('.').append(sl == null || sl.vertAlign() == null ? 1 : sl.vertAlign().ordinal());
+        boolean own = Boolean.TRUE.equals(tc.hasMargin()) && tc.cellMargin() != null;
+        out.append('.').append(own ? tc.cellMargin().left() : -1).append('.').append(own ? tc.cellMargin().right() : -1)
+            .append('.').append(own ? tc.cellMargin().top() : -1).append('.').append(own ? tc.cellMargin().bottom() : -1);
+        out.append('.').append(Boolean.TRUE.equals(tc.header()) ? 1 : 0);
+        kr.dogfoot.hwpxlib.object.content.header_xml.references.BorderFill bf = null;
+        for (kr.dogfoot.hwpxlib.object.content.header_xml.references.BorderFill x :
+                f.headerXMLFile().refList().borderFills().items()) {
+            if (x.id().equals(tc.borderFillIDRef())) bf = x;
+        }
+        hwpxBorder(out, bf == null ? null : bf.leftBorder());
+        hwpxBorder(out, bf == null ? null : bf.rightBorder());
+        hwpxBorder(out, bf == null ? null : bf.topBorder());
+        hwpxBorder(out, bf == null ? null : bf.bottomBorder());
+        long fill = -1;
+        if (bf != null && bf.fillBrush() != null && bf.fillBrush().winBrush() != null) {
+            fill = hexRgb(bf.fillBrush().winBrush().faceColor());
+        }
+        out.append('.').append(fill);
+    }
+
+    static void hwpBorder(StringBuilder out, kr.dogfoot.hwplib.object.docinfo.borderfill.EachBorder b) {
+        out.append('.').append(b.getType().getValue()).append('.').append(b.getThickness().getValue())
+            .append('.').append(refRgb(b.getColor().getValue()));
+    }
+
+    static void hwpCellFormat(StringBuilder out, kr.dogfoot.hwplib.object.HWPFile f,
+                              kr.dogfoot.hwplib.object.bodytext.control.table.ListHeaderForCell lh) {
+        out.append('.').append(lh.getProperty().getTextVerticalAlignment().getValue());
+        boolean own = lh.getProperty().isApplyInnerMagin();
+        out.append('.').append(own ? lh.getLeftMargin() : -1).append('.').append(own ? lh.getRightMargin() : -1)
+            .append('.').append(own ? lh.getTopMargin() : -1).append('.').append(own ? lh.getBottomMargin() : -1);
+        out.append('.').append((lh.getProperty().getValue() >> 18) & 1);
+        java.util.ArrayList<kr.dogfoot.hwplib.object.docinfo.BorderFill> list = f.getDocInfo().getBorderFillList();
+        int id = lh.getBorderFillId();
+        if (id < 1 || id > list.size()) {
+            for (int i = 0; i < 13; i++) out.append(".-1");
+            return;
+        }
+        kr.dogfoot.hwplib.object.docinfo.BorderFill bf = list.get(id - 1);
+        hwpBorder(out, bf.getLeftBorder());
+        hwpBorder(out, bf.getRightBorder());
+        hwpBorder(out, bf.getTopBorder());
+        hwpBorder(out, bf.getBottomBorder());
+        long fill = -1;
+        if (bf.getFillInfo().getType().hasPatternFill()) fill = refRgb(bf.getFillInfo().getPatternFill().getBackColor().getValue());
+        out.append('.').append(fill);
+    }
+
     // Pictures and tables in reading order, descending into table cells.
-    static void hwpxObjects(Iterable<kr.dogfoot.hwpxlib.object.content.section_xml.paragraph.Para> paras, int depth,
+    static void hwpxObjects(kr.dogfoot.hwpxlib.object.HWPXFile f, Iterable<kr.dogfoot.hwpxlib.object.content.section_xml.paragraph.Para> paras, int depth,
                             java.util.Map<String, Integer> sizes, StringBuilder pics, StringBuilder tables) {
         for (kr.dogfoot.hwpxlib.object.content.section_xml.paragraph.Para para : paras) {
             for (kr.dogfoot.hwpxlib.object.content.section_xml.paragraph.Run run : para.runs()) {
@@ -71,12 +141,13 @@ public class Oracle {
                                 cells.append(tc.cellAddr().rowAddr()).append('.').append(tc.cellAddr().colAddr()).append('.')
                                     .append(tc.cellSpan().rowSpan()).append('.').append(tc.cellSpan().colSpan()).append('.')
                                     .append(tc.cellSz().width()).append('.').append(tc.cellSz().height());
+                                hwpxCellFormat(cells, f, tc);
                             }
                         }
                         addTable(tables, depth, t.rowCnt(), t.colCnt(), t.sz().width(), cells);
                         for (kr.dogfoot.hwpxlib.object.content.section_xml.paragraph.object.table.Tr tr : t.trs()) {
                             for (kr.dogfoot.hwpxlib.object.content.section_xml.paragraph.object.table.Tc tc : tr.tcs()) {
-                                if (tc.subList() != null) hwpxObjects(tc.subList().paras(), depth + 1, sizes, pics, tables);
+                                if (tc.subList() != null) hwpxObjects(f, tc.subList().paras(), depth + 1, sizes, pics, tables);
                             }
                         }
                     }
@@ -117,6 +188,7 @@ public class Oracle {
                             cells.append(lh.getRowIndex()).append('.').append(lh.getColIndex()).append('.')
                                 .append(lh.getRowSpan()).append('.').append(lh.getColSpan()).append('.')
                                 .append(lh.getWidth()).append('.').append(lh.getHeight());
+                            hwpCellFormat(cells, f, lh);
                         }
                     }
                     addTable(tables, depth, t.getTable().getRowCount(), t.getTable().getColumnCount(), t.getHeader().getWidth(), cells);
@@ -268,7 +340,7 @@ public class Oracle {
                                 }
                             }
                         }
-                        hwpxObjects(sec.paras(), 0, sizes, pics, tables);
+                        hwpxObjects(f, sec.paras(), 0, sizes, pics, tables);
                     }
                 } else {
                     kr.dogfoot.hwplib.object.HWPFile f =

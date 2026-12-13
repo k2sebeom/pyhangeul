@@ -33,6 +33,23 @@ class Table(NamedTuple):
     cols: int
     width: int
     cells: list[tuple[int, int, int, int, int, int]]  # row, col, row span, col span, w, h
+    formats: list[CellFormat]  # one per cell, same order
+
+
+class CellFormat(NamedTuple):
+    """Cell format as the Java library read it. Colors are 0xRRGGBB, -1 when absent."""
+
+    v_align: int  # 0 top, 1 center, 2 bottom
+    margins: tuple[int, int, int, int] | None  # left, right, top, bottom; None: table's
+    header: bool
+    borders: tuple[tuple[int, int, int], ...]  # (type, width code, rgb) for left/right/top/bottom
+    fill: int
+
+
+def _cell_format(n: list[int]) -> CellFormat:
+    margins = None if n[1] < 0 else (n[1], n[2], n[3], n[4])
+    borders = tuple((n[i], n[i + 1], n[i + 2]) for i in range(6, 18, 3))
+    return CellFormat(n[0], margins, bool(n[5]), borders, n[18])
 
 
 class Para(NamedTuple):
@@ -108,8 +125,10 @@ def java_read_results(paths: list[Path]) -> dict[str, Result]:
                 tables = []
                 for item in filter(None, tbls.split(";")):
                     depth, rows, cols, width, cells = item.split(":", 4)
-                    spec = [tuple(map(int, c.split("."))) for c in filter(None, cells.split(","))]
-                    tables.append(Table(int(depth), int(rows), int(cols), int(width), spec))
+                    nums = [list(map(int, c.split("."))) for c in filter(None, cells.split(","))]
+                    spec = [tuple(n[:6]) for n in nums]
+                    fmts = [_cell_format(n[6:]) for n in nums]
+                    tables.append(Table(int(depth), int(rows), int(cols), int(width), spec, fmts))
                 paras = []
                 for item in filter(None, prs.split(";")):
                     a, *nums, kind, val = item.split(":")

@@ -52,7 +52,8 @@ def _edit(doc, rng: random.Random) -> list[str]:
     doc.add_picture(PNG)
     p = doc.add_paragraph(rng.choice(WORDS))
     p.add_run("굵게", bold=True, size=rng.choice([900, 1000, 1400]))
-    p.add_run("좁게", spacing=rng.choice([-8, -3]), ratio=rng.choice([90, 100]), shade_color="#FFFF00")
+    narrow = {"spacing": rng.choice([-8, -3]), "ratio": rng.choice([90, 100])}
+    p.add_run("좁게", shade_color="#FFFF00", **narrow)
     p.add_run("색", color=rng.choice(["#FF0000", "#00AA00"]), italic=rng.random() < 0.5)
     return expected
 
