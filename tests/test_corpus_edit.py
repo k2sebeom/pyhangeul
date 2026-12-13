@@ -30,8 +30,27 @@ def _add_footer(doc, text: str) -> bool:
     return bool(free)
 
 
+def _merge_or_split(t, rng: random.Random) -> None:
+    """Split a merged cell of a Hancom table, or merge two neighbours."""
+    merged = [c for c in t.cells if c.row_span > 1 or c.col_span > 1]
+    if merged and rng.random() < 0.5:
+        rng.choice(merged).split()
+        return
+    for c in rng.sample(t.cells, len(t.cells)):
+        down = rng.random() < 0.5
+        try:
+            if down:
+                t.merge(c.row, c.col, c.row + c.row_span, c.col)
+            else:
+                t.merge(c.row, c.col, c.row, c.col + c.col_span)
+            return
+        except (ValueError, IndexError):
+            continue
+
+
 def _edit(doc, rng: random.Random) -> list[str]:
     for t in doc.tables[:1]:
+        _merge_or_split(t, rng)
         rng.choice(t.cells).text = "셀\n편집"
     paras = list(doc.iter_paragraphs())
     expected = []
