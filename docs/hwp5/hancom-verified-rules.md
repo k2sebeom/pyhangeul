@@ -71,6 +71,21 @@ hwp2hwpx 41쌍(한컴이 같은 문서를 두 포맷으로 저장)에서 모든 
 셀보다 넓은 글자처럼 취급 개체는 한컴 파일에도 있다(HWPX 코퍼스 350개 중 4개, 예: 29795 너비 셀에 63212 너비 표).
 그래서 검증기는 넘치는 개체를 오류로 보지 않는다. pyhangeul이 만드는 개체만 셀에 맞춘다.
 
+## 표·셀 모양
+
+| 항목 | 값 |
+|---|---|
+| 선 종류 | HWP5 `BORDER_FILL` 종류 코드 0~11은 HWPX `LineType2`(NONE, SOLID, DOT, DASH, DASH_DOT, DASH_DOT_DOT, LONG_DASH, CIRCLE, DOUBLE_SLIM, SLIM_THICK, THICK_SLIM, SLIM_THICK_SLIM)와 순서가 같다. hwplib은 2/3의 이름을 반대로 붙였다(2가 점선) |
+| 선 굵기 | 16단계 0.1, 0.12, 0.15, 0.2, 0.25, 0.3, 0.4, 0.5, 0.6, 0.7, 1.0, 1.5, 2.0, 3.0, 4.0, 5.0 mm. HWP5는 0~15 코드, HWPX는 `"0.12 mm"` 같은 문자열. 그 사이 값은 가장 가까운 단계로 맞춘다 |
+| 선 없음 | HWP5 (종류 0, 굵기 0, 색 0). HWPX `type="NONE" width="0.1 mm" color="#000000"` (한컴이 쓰는 그대로) |
+| 단색 채우기 (HWP5) | 채우기 종류 1(bit 0) + 배경색 colorref + 무늬색 0 + 무늬 종류 −1 + 추가 크기 0 + 1바이트. 전체 53바이트 |
+| 단색 채우기 (HWPX) | `hc:fillBrush/hc:winBrush faceColor=… hatchColor="#000000" alpha="0"`, `hh:diagonal` 뒤 |
+| 셀 속성 비트 (HWP5 셀 `LIST_HEADER`) | bit 5~6 세로 정렬(0 위, 1 가운데, 2 아래), bit 16 셀 자체 안 여백, bit 18 제목 셀. HWPX는 `hp:subList@vertAlign`, `tc@hasMargin`+`hp:cellMargin`, `tc@header` |
+| 셀 크기 | 셀 `LIST_HEADER` 꼬리의 첫 4바이트는 글 너비 = 셀 너비. 셀 너비를 바꾸면 같이 바꾼다. 행 높이를 바꾸면 표 `CTRL_HEADER` 높이(오프셋 20)와 표 문단의 줄 높이(표 높이 + 바깥 위·아래 여백)도 바꾸고 아래 문단을 다시 잇는다 |
+| 제목 줄 반복 | `TABLE` 속성 bit 2 (HWPX `tbl@repeatHeader`) |
+| 테두리 참조 | 셀·표의 `BORDER_FILL` id는 1부터 DocInfo 개수까지(HWPX `borderFillIDRef`는 있는 id). 코퍼스 1570개 모두 지킨다(검증기) |
+| 인터닝 | 같은 테두리/채우기는 기존 `BORDER_FILL`을 재사용한다(HWP5는 payload 바이트, HWPX는 구조 비교) |
+
 ## 그림
 
 | 항목 | 규칙 | 근거 |

@@ -46,6 +46,20 @@ print(p.para_format)  # ParaFormat(align=…, left=…, indent=…, …)
 doc.tables[0].cell(0, 0).text = "첫 줄\n둘째 줄"
 t = doc.add_table(3, 4)  # 문서 끝에 3행 4열 표(단 너비, 실선 테두리)
 t.cell(0, 0).text = "머리"
+# 표·셀 모양: 열 너비/행 높이, 테두리, 배경색, 안 여백, 세로 정렬, 제목 행
+from pyhangeul import Border, Borders, Margins
+
+t = doc.add_table(4, 3, col_widths=[mm(20), mm(80), mm(40)])  # 단보다 넓으면 ValueError
+t.set_row_height(0, mm(10))  # t.col_widths / t.row_heights로 읽고 쓰기
+t.set_borders(outer=Border("solid", mm(0.4)), inner=Border("dot"))  # None이면 선 없음
+t.set_fill("#E7E6E6", rows=[0])
+t.repeat_header, t.align = True, "center"  # 제목 줄 자동 반복, 쪽에서 가운데
+c = t.cell(0, 0)
+c.header, c.vertical_align = True, "top"  # "top" | "center" | "bottom"
+c.margin = Margins(mm(2), mm(2), mm(1), mm(1))
+c.borders = Borders(top=Border("double", mm(0.5), "#FF0000"), bottom=None)
+c.set_border("left", "dash")
+c.fill = None
 # 글자처럼 취급하는 그림(PNG/JPEG/GIF/BMP), 높이는 비율대로
 doc.add_picture("로고.png", width=mm(30))
 # 문단 끝에 붙이기. 크기를 안 주면 96 dpi, 단보다 넓으면 줄임

@@ -195,6 +195,38 @@ def char_format_doc(fmt):
     )
 
 
+def table_format_doc(fmt):
+    from pyhangeul import Border, Margins
+
+    d = pyhangeul.new(fmt)
+    d.paragraphs[0].text = "표 모양 확인 문서"
+    t = d.add_table(5, 4, col_widths=[mm(20), mm(50), mm(30), mm(40)])
+    for c, head in enumerate(("번호", "항목", "금액", "비고")):
+        t.cell(0, c).text = head
+    for r in range(1, 5):
+        for c in range(4):
+            t.cell(r, c).text = f"{r}행 {c + 1}열"
+    t.set_borders(outer=Border("solid", mm(0.4)), inner=Border("dot", mm(0.12), "#808080"))
+    t.set_fill("#E7E6E6", rows=[0])
+    t.set_row_height(0, mm(10))
+    t.repeat_header = True
+    t.align = "center"
+    for c in range(4):
+        t.cell(0, c).header = True
+    t.cell(1, 0).vertical_align = "top"
+    t.cell(1, 1).margin = Margins(mm(5), mm(5), mm(2), mm(2))
+    t.cell(2, 3).set_border("bottom", Border("double", mm(0.5), "#FF0000"))
+    t.cell(3, 2).fill = "#FFFF00"
+    d.add_paragraph("표 아래 문단")
+    return d, (
+        "4열 표가 쪽 가운데. 열 너비 20/50/30/40mm(표/셀 속성 > 셀 크기), "
+        "첫 행 높이 10mm·회색 배경·제목 셀. 바깥 테두리 0.4mm 실선, 안쪽은 회색 점선. "
+        "(1,0) 셀 글자가 위쪽 정렬, (1,1) 셀 안 여백이 넓다(왼쪽·오른쪽 5mm). "
+        "(2,3) 셀 아래에 빨간 이중선, (3,2) 셀이 노란색. "
+        "표 속성에 '제목 줄 자동 반복' 체크"
+    )
+
+
 def corpus_edits():
     added = "끝에 문단·표·그림 추가"
     headers = "첫 머리말이 바뀌고 짝수 쪽 꼬리말 추가"
@@ -234,6 +266,7 @@ def main() -> None:
         ("nested", nested_doc),
         ("para_format", para_format_doc),
         ("char_format", char_format_doc),
+        ("table_format", table_format_doc),
     )
     for name, build in builds:
         for fmt in ("hwp", "hwpx"):
