@@ -4,6 +4,8 @@
 // pictures: "bin:width:height:bytes" for each picture (cells included, reading order),
 // ";"-separated (bytes = size of the embedded data the library resolved, -1 when none).
 // headers: "H|F:BOTH|EVEN|ODD:base64(text)" for each top-level header/footer, ";"-separated.
+// paras: "ALIGN:left:right:indent:before:after:KIND:value" for each top-level body paragraph
+// (lengths in HWPUNIT: the HWPX case branch, HWP 5 values halved), ";"-separated.
 // tables: "depth:rows:cols:width:cells" for each table (nested ones after their parent),
 // ";"-separated; cells are "row.col.rowSpan.colSpan.width.height", ","-separated.
 import java.io.FileInputStream;
@@ -126,6 +128,52 @@ public class Oracle {
         }
     }
 
+    static void addPara(StringBuilder out, String align, long left, long right, long indent,
+                        long before, long after, String kind, long value) {
+        if (out.length() > 0) out.append(';');
+        out.append(align).append(':').append(left).append(':').append(right).append(':').append(indent)
+            .append(':').append(before).append(':').append(after).append(':').append(kind).append(':').append(value);
+    }
+
+    static long v(kr.dogfoot.hwpxlib.object.common.baseobject.ValueAndUnit x) {
+        return x == null || x.value() == null ? 0 : x.value();
+    }
+
+    static void hwpxPara(kr.dogfoot.hwpxlib.object.HWPXFile f, String id, StringBuilder out) {
+        for (kr.dogfoot.hwpxlib.object.content.header_xml.references.ParaPr pp :
+                f.headerXMLFile().refList().paraProperties().items()) {
+            if (!pp.id().equals(id)) continue;
+            kr.dogfoot.hwpxlib.object.content.header_xml.references.parapr.ParaMargin m = pp.margin();
+            kr.dogfoot.hwpxlib.object.content.header_xml.references.parapr.LineSpacing ls = pp.lineSpacing();
+            for (kr.dogfoot.hwpxlib.object.common.compatibility.Switch sw : pp.switchList()) {
+                for (kr.dogfoot.hwpxlib.object.common.compatibility.Case c : sw.caseObjects()) {
+                    for (kr.dogfoot.hwpxlib.object.common.HWPXObject o : c.children()) {
+                        if (o instanceof kr.dogfoot.hwpxlib.object.content.header_xml.references.parapr.ParaMargin)
+                            m = (kr.dogfoot.hwpxlib.object.content.header_xml.references.parapr.ParaMargin) o;
+                        if (o instanceof kr.dogfoot.hwpxlib.object.content.header_xml.references.parapr.LineSpacing)
+                            ls = (kr.dogfoot.hwpxlib.object.content.header_xml.references.parapr.LineSpacing) o;
+                    }
+                }
+            }
+            addPara(out, pp.align().horizontal().str(), v(m.left()), v(m.right()), v(m.intent()),
+                v(m.prev()), v(m.next()), ls.type().str(), ls.value());
+            return;
+        }
+        addPara(out, "?", 0, 0, 0, 0, 0, "?", 0);
+    }
+
+    static void hwpPara(kr.dogfoot.hwplib.object.HWPFile f, int id, StringBuilder out) {
+        kr.dogfoot.hwplib.object.docinfo.ParaShape ps = f.getDocInfo().getParaShapeList().get(id);
+        String[] aligns = {"JUSTIFY", "LEFT", "RIGHT", "CENTER", "DISTRIBUTE", "DISTRIBUTE_SPACE"};
+        String[] kinds = {"PERCENT", "FIXED", "BETWEEN_LINES", "AT_LEAST"};
+        int kind = ps.getProperty3().getLineSpaceSort().getValue();
+        long value = ps.getLineSpace2();
+        if (kind != 0) value /= 2;
+        addPara(out, aligns[ps.getProperty1().getAlignment().getValue()], ps.getLeftMargin() / 2,
+            ps.getRightMargin() / 2, ps.getIndent() / 2, ps.getTopParaSpace() / 2,
+            ps.getBottomParaSpace() / 2, kinds[kind], value);
+    }
+
     public static void main(String[] args) {
         for (String path : args) {
             try {
@@ -135,6 +183,7 @@ public class Oracle {
                 StringBuilder pics = new StringBuilder();
                 StringBuilder hfs = new StringBuilder();
                 StringBuilder tables = new StringBuilder();
+                StringBuilder paras = new StringBuilder();
                 if (magic[0] == 'P' && magic[1] == 'K') {
                     kr.dogfoot.hwpxlib.object.HWPXFile f =
                         kr.dogfoot.hwpxlib.reader.HWPXReader.fromFilepath(path);
@@ -147,6 +196,7 @@ public class Oracle {
                     }
                     for (kr.dogfoot.hwpxlib.object.content.section_xml.SectionXMLFile sec : f.sectionXMLFileList().items()) {
                         for (kr.dogfoot.hwpxlib.object.content.section_xml.paragraph.Para para : sec.paras()) {
+                            hwpxPara(f, para.paraPrIDRef(), paras);
                             for (kr.dogfoot.hwpxlib.object.content.section_xml.paragraph.Run run : para.runs()) {
                                 for (kr.dogfoot.hwpxlib.object.content.section_xml.paragraph.RunItem item : run.runItems()) {
                                     if (item instanceof kr.dogfoot.hwpxlib.object.content.section_xml.paragraph.Ctrl) {
@@ -180,6 +230,7 @@ public class Oracle {
                     }
                     for (kr.dogfoot.hwplib.object.bodytext.Section sec : f.getBodyText().getSectionList()) {
                         for (kr.dogfoot.hwplib.object.bodytext.paragraph.Paragraph para : sec.getParagraphs()) {
+                            hwpPara(f, para.getHeader().getParaShapeId(), paras);
                             if (para.getControlList() == null) continue;
                             for (kr.dogfoot.hwplib.object.bodytext.control.Control c : para.getControlList()) {
                                 if (c instanceof kr.dogfoot.hwplib.object.bodytext.control.ControlHeader) {
@@ -198,7 +249,7 @@ public class Oracle {
                 }
                 System.out.println("OK\t" + path + "\t"
                     + Base64.getEncoder().encodeToString(text.getBytes(StandardCharsets.UTF_8))
-                    + "\t" + pics + "\t" + hfs + "\t" + tables);
+                    + "\t" + pics + "\t" + hfs + "\t" + tables + "\t" + paras);
             } catch (Throwable e) {
                 String msg = (e.getClass().getSimpleName() + ": " + e.getMessage()).replace('\n', ' ').replace('\t', ' ');
                 System.out.println("FAIL\t" + path + "\t" + msg);

@@ -39,6 +39,14 @@ def _edit(doc, rng: random.Random) -> list[str]:
         text = rng.choice(WORDS) + rng.choice(WORDS)
         p.text = text
         expected.append(text)
+    body = doc.paragraphs
+    for p in rng.sample(body, min(2, len(body))):  # paragraph formats on Hancom's own shapes
+        p.set_para_format(
+            align=rng.choice(["left", "center", "right", "justify"]),
+            indent=rng.choice([-1400, 0, 1400]),
+            space_before=rng.choice([0, 600]),
+            line_spacing=rng.choice([130, 160, 200]),
+        )
     if _add_footer(doc, FOOTER):
         expected.append(FOOTER)
     doc.add_picture(PNG)
@@ -105,7 +113,7 @@ def test_java_oracle_reads_edited_corpus(tmp_path):
     for src, out in zip(originals, outputs, strict=True):
         if str(src) not in res or not res[str(src)].ok:
             continue  # the oracle cannot read the Hancom original either
-        ok, text, pics, hfs, _ = res.get(str(out), (False, "no answer", [], [], []))
+        ok, text, pics, hfs, *_ = res.get(str(out), (False, "no answer", [], [], [], []))
         name = str(src.relative_to(REFERENCES))
         if not ok:
             bad.append((name, text[:200]))

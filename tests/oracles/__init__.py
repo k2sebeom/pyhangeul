@@ -35,12 +35,26 @@ class Table(NamedTuple):
     cells: list[tuple[int, int, int, int, int, int]]  # row, col, row span, col span, w, h
 
 
+class Para(NamedTuple):
+    """Paragraph shape of a top-level body paragraph, as the Java library read it."""
+
+    align: str  # JUSTIFY, LEFT, RIGHT, CENTER, DISTRIBUTE, DISTRIBUTE_SPACE
+    left: int
+    right: int
+    indent: int
+    before: int
+    after: int
+    spacing_kind: str  # PERCENT, FIXED, BETWEEN_LINES, AT_LEAST
+    spacing: int
+
+
 class Result(NamedTuple):
     ok: bool
     text: str  # extracted text, or the error message
     pictures: list[Picture]  # cells included, in reading order
     headers_footers: list[HeaderFooter]
     tables: list[Table]  # nested ones right after their parent
+    paras: list[Para]
 
 
 def java_read_full(paths: list[Path]) -> dict[str, tuple[bool, str, list[Picture]]]:
@@ -60,7 +74,8 @@ def java_read_results(paths: list[Path]) -> dict[str, Result]:
             timeout=900,
         )
         for line in res.stdout.splitlines():
-            status, path, payload, pics, hfs, tbls = [*line.split("\t", 5), "", "", "", ""][:6]
+            fields = [*line.split("\t", 6), "", "", "", "", ""]
+            status, path, payload, pics, hfs, tbls, prs = fields[:7]
             if status == "OK":
                 found = []
                 for item in filter(None, pics.split(";")):
@@ -81,10 +96,14 @@ def java_read_results(paths: list[Path]) -> dict[str, Result]:
                     depth, rows, cols, width, cells = item.split(":", 4)
                     spec = [tuple(map(int, c.split("."))) for c in filter(None, cells.split(","))]
                     tables.append(Table(int(depth), int(rows), int(cols), int(width), spec))
+                paras = []
+                for item in filter(None, prs.split(";")):
+                    a, *nums, kind, val = item.split(":")
+                    paras.append(Para(a, *map(int, nums), kind, int(val)))
                 text = base64.b64decode(payload).decode("utf-8", "replace")
-                out[path] = Result(True, text, found, heads, tables)
+                out[path] = Result(True, text, found, heads, tables, paras)
             elif status == "FAIL":
-                out[path] = Result(False, payload, [], [], [])
+                out[path] = Result(False, payload, [], [], [], [])
     return out
 
 
