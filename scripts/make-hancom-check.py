@@ -131,6 +131,37 @@ def nested_doc(fmt):
     )
 
 
+def cell_objects_doc(fmt):
+    from pyhangeul import Border
+
+    d = pyhangeul.new(fmt)
+    d.paragraphs[0].text = "셀 안 개체 API 확인 문서 (보도자료 머리 상자)"
+    box = d.add_table(1, 2, col_widths=[mm(40), mm(105)])
+    box.set_borders(outer=Border("solid", mm(0.4)), inner=None)
+    box.cell(0, 0).add_picture(png(160, 42), height=mm(8))
+    title = box.cell(0, 1)
+    title.add_paragraph("보 도 자 료", bold=True, size=pt(20), align="center")
+    title.add_paragraph("배포 즉시 보도해 주시기 바랍니다", align="center")
+    d.add_paragraph("별지 서식: 셀 안 결재란")
+    form = d.add_table(2, 1)
+    top = form.cell(0, 0)
+    top.add_paragraph("신청서", bold=True, align="center")
+    approval = top.add_table(2, 3, col_widths=[mm(20)] * 3)
+    approval.align = "right"
+    for c, who in enumerate(("담당", "팀장", "국장")):
+        approval.cell(0, c).text = who
+    approval.set_row_height(1, mm(12))
+    form.cell(1, 0).add_paragraph("내용")
+    d.add_paragraph("표 뒤 문단")
+    return d, (
+        "머리 상자: 왼쪽 칸에 높이 8mm 빨간 그림(로고 자리), "
+        "오른쪽 칸에 가운데 정렬 '보 도 자 료'(20pt 굵게)와 안내 문장. "
+        "상자 바깥선만 0.4mm, 가운데 선 없음. 별지 서식: 첫 칸에 '신청서', "
+        "그 아래 오른쪽에 3칸 결재란 표(담당·팀장·국장, 서명 칸 12mm). "
+        "셀 첫 줄에 빈 줄이 없고 안쪽 표가 칸을 넘지 않는다"
+    )
+
+
 def para_format_doc(fmt):
     from pyhangeul import LineSpacing
 
@@ -303,6 +334,7 @@ def main() -> None:
         ("picture", picture_doc),
         ("header_footer", header_footer_doc),
         ("nested", nested_doc),
+        ("cell_objects", cell_objects_doc),
         ("para_format", para_format_doc),
         ("char_format", char_format_doc),
         ("table_format", table_format_doc),
