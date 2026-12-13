@@ -26,6 +26,15 @@ from pyhangeul.units import mm, pt
 doc.paragraphs[0].text = "제목\t탭\n줄바꿈"
 p = doc.add_paragraph("보통 ")
 p.add_run("굵게", bold=True, size=pt(14), color="#FF0000")
+# 문단 모양: 정렬, 여백, 들여쓰기(+)/내어쓰기(−), 문단 간격, 줄 간격, 줄 나눔
+from pyhangeul import Align, LineSpacing
+
+p = doc.add_paragraph("본문", align="justify", line_spacing=160, indent=pt(14))
+p.align = Align.CENTER
+p.left, p.space_before = mm(5), pt(6)
+p.line_spacing = LineSpacing.fixed(pt(20))  # percent / fixed / between_lines / at_least
+p.word_break = "word"  # 한글 줄 나눔: "word"(어절) | "char"(글자)
+print(p.para_format)  # ParaFormat(align=…, left=…, indent=…, …)
 doc.tables[0].cell(0, 0).text = "첫 줄\n둘째 줄"
 t = doc.add_table(3, 4)  # 문서 끝에 3행 4열 표(단 너비, 실선 테두리)
 t.cell(0, 0).text = "머리"

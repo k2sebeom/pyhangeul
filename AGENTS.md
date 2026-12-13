@@ -35,10 +35,11 @@ Notes for coding agents working on pyhangeul.
 
 ## Open risks
 
-- After inserting a table or picture in the middle of an HWP5 document, the cached vertical
-  positions (`PARA_LINE_SEG` vpos) of the following paragraphs are not recomputed. If Hancom trusts
-  that cache, text below could overlap the new object. HWPX is not affected (Hancom lays it out
-  again on open). Confirm with the samples from `scripts/make-hancom-check.py`, and add vpos
-  re-chaining if needed.
+- HWP5 line cache (`PARA_LINE_SEG`): edits rebuild the edited paragraph's lines from the rules
+  in `docs/hwp5/hancom-verified-rules.md` and re-chain the vertical positions of the paragraphs
+  below until a page/column start. Line *wrapping* is not computed (one cached line per hard line
+  break), so a long new paragraph claims less height than Hancom will draw. If Hancom trusts the
+  cache, text below could overlap. HWPX is not affected (Hancom lays it out again on open).
+  Confirm with the samples from `scripts/make-hancom-check.py`.
 - No output has been opened in real Hancom yet. Results of the manual check should feed back into
   validator rules and `docs/hwp5/hancom-verified-rules.md`.

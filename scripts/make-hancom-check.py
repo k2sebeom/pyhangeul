@@ -131,6 +131,35 @@ def nested_doc(fmt):
     )
 
 
+def para_format_doc(fmt):
+    from pyhangeul import LineSpacing
+
+    d = pyhangeul.new(fmt)
+    d.paragraphs[0].text = "문단 모양 확인 문서"
+    long = "가나다라마바사 아자차카타파하 " * 6
+    for align, name in (("left", "왼쪽"), ("center", "가운데"), ("right", "오른쪽")):
+        d.add_paragraph(f"{name} 정렬", align=align)
+    d.add_paragraph(f"양쪽 정렬: {long}", align="justify")
+    d.add_paragraph(f"첫 줄 들여쓰기 14pt: {long}", indent=pt(14))
+    d.add_paragraph(f"내어쓰기 14pt: {long}", indent=-pt(14))
+    d.add_paragraph(f"왼쪽 여백 20mm, 오른쪽 10mm: {long}", left=mm(20), right=mm(10))
+    d.add_paragraph("위 간격 12pt, 아래 간격 12pt", space_before=pt(12), space_after=pt(12))
+    d.add_paragraph(f"줄 간격 200%: {long}", line_spacing=200)
+    d.add_paragraph(f"줄 간격 고정 30pt: {long}", line_spacing=LineSpacing.fixed(pt(30)))
+    d.add_paragraph("마지막 문단(보통)", line_spacing=160)
+    t = d.add_table(1, 2)
+    t.cell(0, 0).text = "셀 가운데"
+    t.cell(0, 0).paragraphs[0].align = "center"
+    t.cell(0, 1).text = "셀 오른쪽"
+    t.cell(0, 1).paragraphs[0].align = "right"
+    return d, (
+        "정렬 3줄이 왼쪽/가운데/오른쪽. 양쪽 정렬 문단의 줄 끝이 맞다. 들여쓰기 문단은 첫 줄만, "
+        "내어쓰기 문단은 둘째 줄부터 14pt 안으로. 여백 문단은 좌 20mm·우 10mm 안쪽. 간격 문단 "
+        "위아래가 띄어져 있다. 200%·고정 30pt 문단의 줄 사이가 넓다. 문단끼리 겹치지 않는다. "
+        "표의 왼쪽 셀은 가운데, 오른쪽 셀은 오른쪽 정렬. 문단을 클릭해 서식 > 문단 모양 값이 같다."
+    )
+
+
 def corpus_edits():
     added = "끝에 문단·표·그림 추가"
     headers = "첫 머리말이 바뀌고 짝수 쪽 꼬리말 추가"
@@ -168,6 +197,7 @@ def main() -> None:
         ("picture", picture_doc),
         ("header_footer", header_footer_doc),
         ("nested", nested_doc),
+        ("para_format", para_format_doc),
     )
     for name, build in builds:
         for fmt in ("hwp", "hwpx"):
