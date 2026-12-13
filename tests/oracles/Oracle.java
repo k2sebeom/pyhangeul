@@ -8,6 +8,9 @@
 // (lengths in HWPUNIT: the HWPX case branch, HWP 5 values halved), ";"-separated.
 // chars: "spacing:ratio:relSz:offset:shade:MARK:hangulFace:latinFace" (Hangul slot values) of
 // the first run of each top-level body paragraph, ";"-separated (shade: #RRGGBB or none).
+// pages: per section "w:h:landscape:left:right:top:bottom:header:footer:gutter:startPage:
+// numPos:numFormat:sideChar" (HWPX enum names, HWP 5 codes; "-:-:-1" without a page number).
+// breaks: per section, one 0/1 page-break flag per body paragraph, ";"-terminated.
 // tables: "depth:rows:cols:width:cells" for each table (nested ones after their parent),
 // ";"-separated; cells are "row.col.rowSpan.colSpan.width.height" plus the cell format
 // (see hwpxCellFormat), ","-separated.
@@ -306,6 +309,8 @@ public class Oracle {
                 StringBuilder tables = new StringBuilder();
                 StringBuilder paras = new StringBuilder();
                 StringBuilder chars = new StringBuilder();
+                StringBuilder pages = new StringBuilder();
+                StringBuilder breaks = new StringBuilder();
                 if (magic[0] == 'P' && magic[1] == 'K') {
                     kr.dogfoot.hwpxlib.object.HWPXFile f =
                         kr.dogfoot.hwpxlib.reader.HWPXReader.fromFilepath(path);
@@ -317,14 +322,21 @@ public class Oracle {
                         if (it.attachedFile() != null) sizes.put(it.id(), it.attachedFile().data().length);
                     }
                     for (kr.dogfoot.hwpxlib.object.content.section_xml.SectionXMLFile sec : f.sectionXMLFileList().items()) {
+                        kr.dogfoot.hwpxlib.object.content.section_xml.paragraph.secpr.SecPr secPr = null;
+                        kr.dogfoot.hwpxlib.object.content.section_xml.paragraph.ctrl.PageNum pageNum = null;
                         for (kr.dogfoot.hwpxlib.object.content.section_xml.paragraph.Para para : sec.paras()) {
                             hwpxPara(f, para.paraPrIDRef(), paras);
                             hwpxChar(f, para, chars);
+                            breaks.append(Boolean.TRUE.equals(para.pageBreak()) ? '1' : '0');
                             for (kr.dogfoot.hwpxlib.object.content.section_xml.paragraph.Run run : para.runs()) {
+                                if (run.secPr() != null && secPr == null) secPr = run.secPr();
                                 for (kr.dogfoot.hwpxlib.object.content.section_xml.paragraph.RunItem item : run.runItems()) {
                                     if (item instanceof kr.dogfoot.hwpxlib.object.content.section_xml.paragraph.Ctrl) {
                                         for (kr.dogfoot.hwpxlib.object.content.section_xml.paragraph.CtrlItem ci :
                                                 ((kr.dogfoot.hwpxlib.object.content.section_xml.paragraph.Ctrl) item).ctrlItems()) {
+                                            if (ci instanceof kr.dogfoot.hwpxlib.object.content.section_xml.paragraph.ctrl.PageNum && pageNum == null) {
+                                                pageNum = (kr.dogfoot.hwpxlib.object.content.section_xml.paragraph.ctrl.PageNum) ci;
+                                            }
                                             if (ci instanceof kr.dogfoot.hwpxlib.object.content.section_xml.paragraph.ctrl.inner.HeaderFooterCore) {
                                                 kr.dogfoot.hwpxlib.object.content.section_xml.paragraph.ctrl.inner.HeaderFooterCore<?> hf =
                                                     (kr.dogfoot.hwpxlib.object.content.section_xml.paragraph.ctrl.inner.HeaderFooterCore<?>) ci;
@@ -341,6 +353,19 @@ public class Oracle {
                             }
                         }
                         hwpxObjects(f, sec.paras(), 0, sizes, pics, tables);
+                        breaks.append(';');
+                        if (secPr != null && secPr.pagePr() != null) {
+                            kr.dogfoot.hwpxlib.object.content.section_xml.paragraph.secpr.pagepr.PagePr pp = secPr.pagePr();
+                            kr.dogfoot.hwpxlib.object.content.section_xml.paragraph.secpr.pagepr.PageMargin m = pp.margin();
+                            String pn = pageNum == null ? "-:-:-1" : pageNum.pos().str() + ":" + pageNum.formatType().str() + ":"
+                                + (pageNum.sideChar() == null || pageNum.sideChar().isEmpty() ? -1 : (int) pageNum.sideChar().charAt(0));
+                            pages.append(pp.width()).append(':').append(pp.height()).append(':')
+                                .append(pp.landscape() == kr.dogfoot.hwpxlib.object.content.section_xml.enumtype.PageDirection.NARROWLY ? 1 : 0).append(':')
+                                .append(m.left()).append(':').append(m.right()).append(':').append(m.top()).append(':').append(m.bottom()).append(':')
+                                .append(m.header()).append(':').append(m.footer()).append(':').append(m.gutter()).append(':')
+                                .append(secPr.startNum() == null || secPr.startNum().page() == null ? 0 : secPr.startNum().page()).append(':')
+                                .append(pn).append(';');
+                        }
                     }
                 } else {
                     kr.dogfoot.hwplib.object.HWPFile f =
@@ -352,12 +377,19 @@ public class Oracle {
                         sizes.put(b.getName(), b.getData() == null ? -1 : b.getData().length);
                     }
                     for (kr.dogfoot.hwplib.object.bodytext.Section sec : f.getBodyText().getSectionList()) {
+                        kr.dogfoot.hwplib.object.bodytext.control.ControlSectionDefine secd = null;
+                        kr.dogfoot.hwplib.object.bodytext.control.ControlPageNumberPosition pgnp = null;
                         for (kr.dogfoot.hwplib.object.bodytext.paragraph.Paragraph para : sec.getParagraphs()) {
                             hwpPara(f, para.getHeader().getParaShapeId(), paras);
                             hwpChar(f, para, chars);
+                            breaks.append(para.getHeader().getDivideSort().isDividePage() ? '1' : '0');
                             if (para.getControlList() == null) continue;
                             for (kr.dogfoot.hwplib.object.bodytext.control.Control c : para.getControlList()) {
-                                if (c instanceof kr.dogfoot.hwplib.object.bodytext.control.ControlHeader) {
+                                if (c instanceof kr.dogfoot.hwplib.object.bodytext.control.ControlSectionDefine && secd == null) {
+                                    secd = (kr.dogfoot.hwplib.object.bodytext.control.ControlSectionDefine) c;
+                                } else if (c instanceof kr.dogfoot.hwplib.object.bodytext.control.ControlPageNumberPosition && pgnp == null) {
+                                    pgnp = (kr.dogfoot.hwplib.object.bodytext.control.ControlPageNumberPosition) c;
+                                } else if (c instanceof kr.dogfoot.hwplib.object.bodytext.control.ControlHeader) {
                                     kr.dogfoot.hwplib.object.bodytext.control.ControlHeader h =
                                         (kr.dogfoot.hwplib.object.bodytext.control.ControlHeader) c;
                                     addHeaderFooter(hfs, "H", hwpPage(h.getHeader().getApplyPage()), paragraphsText(h.getParagraphList()));
@@ -369,11 +401,30 @@ public class Oracle {
                             }
                         }
                         hwpObjects(f, java.util.Arrays.asList(sec.getParagraphs()), 0, sizes, pics, tables);
+                        breaks.append(';');
+                        if (secd != null) {
+                            kr.dogfoot.hwplib.object.bodytext.control.sectiondefine.PageDef pd = secd.getPageDef();
+                            String pn = "-:-:-1";
+                            if (pgnp != null) {
+                                String side = pgnp.getHeader().getAfterDecorationLetter().toUTF16LEString();
+                                pn = pgnp.getHeader().getProperty().getNumberPosition().getValue() + ":"
+                                    + pgnp.getHeader().getProperty().getNumberShape().getValue() + ":"
+                                    + (side == null || side.isEmpty() ? -1 : (int) side.charAt(0));
+                            }
+                            pages.append(pd.getPaperWidth()).append(':').append(pd.getPaperHeight()).append(':')
+                                .append(pd.getProperty().getPaperDirection().getValue()).append(':')
+                                .append(pd.getLeftMargin()).append(':').append(pd.getRightMargin()).append(':')
+                                .append(pd.getTopMargin()).append(':').append(pd.getBottomMargin()).append(':')
+                                .append((int) pd.getHeaderMargin()).append(':').append((int) pd.getFooterMargin()).append(':')
+                                .append(pd.getGutterMargin()).append(':')
+                                .append(secd.getHeader().getPageStartNumber()).append(':').append(pn).append(';');
+                        }
                     }
                 }
                 System.out.println("OK\t" + path + "\t"
                     + Base64.getEncoder().encodeToString(text.getBytes(StandardCharsets.UTF_8))
-                    + "\t" + pics + "\t" + hfs + "\t" + tables + "\t" + paras + "\t" + chars);
+                    + "\t" + pics + "\t" + hfs + "\t" + tables + "\t" + paras + "\t" + chars
+                    + "\t" + pages + "\t" + breaks);
             } catch (Throwable e) {
                 String msg = (e.getClass().getSimpleName() + ": " + e.getMessage()).replace('\n', ' ').replace('\t', ' ');
                 System.out.println("FAIL\t" + path + "\t" + msg);

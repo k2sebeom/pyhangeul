@@ -78,6 +78,17 @@ class Chars(NamedTuple):
     latin: str
 
 
+class Page(NamedTuple):
+    """Page setup of a section as the Java library read it."""
+
+    width: int
+    height: int
+    landscape: bool
+    margins: tuple[int, int, int, int, int, int, int]  # left right top bottom header footer gutter
+    start_page: int
+    number: tuple[str, str, int] | None  # position, format (HWPX names / HWP 5 codes), side
+
+
 class Result(NamedTuple):
     ok: bool
     text: str  # extracted text, or the error message
@@ -86,6 +97,8 @@ class Result(NamedTuple):
     tables: list[Table]  # nested ones right after their parent
     paras: list[Para]
     chars: list[Chars]
+    pages: list[Page]
+    breaks: list[list[bool]]  # per section, the page-break flag of each body paragraph
 
 
 def java_read_full(paths: list[Path]) -> dict[str, tuple[bool, str, list[Picture]]]:
@@ -105,8 +118,8 @@ def java_read_results(paths: list[Path]) -> dict[str, Result]:
             timeout=900,
         )
         for line in res.stdout.splitlines():
-            fields = [*line.split("\t", 7), "", "", "", "", "", ""]
-            status, path, payload, pics, hfs, tbls, prs, chs = fields[:8]
+            fields = [*line.split("\t", 9), "", "", "", "", "", "", "", ""]
+            status, path, payload, pics, hfs, tbls, prs, chs, pgs, brks = fields[:10]
             if status == "OK":
                 found = []
                 for item in filter(None, pics.split(";")):
@@ -137,10 +150,17 @@ def java_read_results(paths: list[Path]) -> dict[str, Result]:
                 for item in filter(None, chs.split(";")):
                     *nums, shade, mark, hangul, latin = item.split(":", 7)
                     chars.append(Chars(*map(int, nums), shade, mark, hangul, latin))
+                pages = []
+                for item in filter(None, pgs.split(";")):
+                    *nums, pos, fmt, side = item.split(":")
+                    w, h, land, *margins, start = map(int, nums)
+                    number = None if pos == "-" else (pos, fmt, int(side))
+                    pages.append(Page(w, h, bool(land), tuple(margins), start, number))
+                breaks = [[c == "1" for c in sec] for sec in brks.split(";")[:-1]]
                 text = base64.b64decode(payload).decode("utf-8", "replace")
-                out[path] = Result(True, text, found, heads, tables, paras, chars)
+                out[path] = Result(True, text, found, heads, tables, paras, chars, pages, breaks)
             elif status == "FAIL":
-                out[path] = Result(False, payload, [], [], [], [], [])
+                out[path] = Result(False, payload, [], [], [], [], [], [], [])
     return out
 
 
