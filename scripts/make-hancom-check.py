@@ -160,6 +160,41 @@ def para_format_doc(fmt):
     )
 
 
+def char_format_doc(fmt):
+    from pyhangeul.model import Fonts
+
+    d = pyhangeul.new(fmt)
+    d.paragraphs[0].text = "글자 모양 확인 문서"
+    line = "공문서는 자간으로 줄을 맞춘다"
+    for sp in (0, -10, -25, 20):
+        d.add_paragraph(f"자간 {sp}%: {line}", spacing=sp)
+    for ra in (100, 80, 120):
+        d.add_paragraph(f"장평 {ra}%: {line}", ratio=ra)
+    p = d.add_paragraph("상대 크기·위치: 기준 ")
+    p.add_run("작게(70%)", relative_size=70)
+    p.add_run(" 위로(30%)", offset=-30)
+    p.add_run(" 아래로(30%)", offset=30)
+    p = d.add_paragraph("음영: ")
+    p.add_run("노란 형광펜", shade_color="#FFFF00")
+    p.add_run(" 보통 ")
+    p.add_run("하늘색 음영", shade_color="#BDD7EE")
+    p = d.add_paragraph("강조점: ")
+    p.add_run("위 점", emphasis="DOT_ABOVE")
+    p.add_run(" 아래 점", emphasis="DOT_BELOW")
+    p.add_run(" 동그라미", emphasis="RING_ABOVE")
+    d.add_paragraph(
+        "언어별 글꼴: 한글은 함초롬돋움, Latin is Times New Roman 123",
+        fonts=Fonts(hangul="함초롬돋움", latin="Times New Roman"),
+    )
+    return d, (
+        "자간 문단: 0%보다 -10%·-25%는 글자 사이가 좁고 20%는 넓다. 장평 80%는 홀쭉, 120%는 넓적. "
+        "상대 크기 70%는 작고, 위로/아래로는 기준선에서 올라가고 내려간다. "
+        "음영은 글자 뒤 노란색·하늘색. "
+        "강조점이 글자 위/아래에 찍힌다. 마지막 문단 한글은 돋움, 영문·숫자는 Times New Roman. "
+        "서식 > 글자 모양에서 값이 같다."
+    )
+
+
 def corpus_edits():
     added = "끝에 문단·표·그림 추가"
     headers = "첫 머리말이 바뀌고 짝수 쪽 꼬리말 추가"
@@ -198,6 +233,7 @@ def main() -> None:
         ("header_footer", header_footer_doc),
         ("nested", nested_doc),
         ("para_format", para_format_doc),
+        ("char_format", char_format_doc),
     )
     for name, build in builds:
         for fmt in ("hwp", "hwpx"):

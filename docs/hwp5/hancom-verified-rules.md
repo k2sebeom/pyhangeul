@@ -29,6 +29,18 @@ pyhangeul의 쓰기 경로와 `hwp5/validate.py`는 이 규칙을 지킨다.
 | HWPX switch 두 개 | `heading`을 담은 switch가 따로 있는 paraPr도 있다(3,639개). 여백은 `margin`을 담은 switch에서 찾는다 | 코퍼스 |
 | `intent` | OWPML은 들여쓰기를 `hc:intent`라고 쓴다(오타가 표준) | 스키마, 코퍼스 |
 
+## 글자 모양
+
+| 항목 | HWP5 `CHAR_SHAPE` | HWPX `hh:charPr` |
+|---|---|---|
+| 자간·장평·상대 크기·글자 위치 | 언어 7개 바이트 배열(`spacings` −50…50, `ratios` 50…200, `rel_sizes` 10…250, `offsets` −100…100) | `hh:spacing`·`hh:ratio`·`hh:relSz`·`hh:offset`의 언어별 속성 |
+| 음영 | `shade_color`, 없으면 `0xFFFFFFFF` | `shadeColor`, 없으면 `"none"` |
+| 강조점 | 속성 bit 21–24, 0 없음 … 12 아래 점(hwplib `EmphasisSort`) | `symMark` 이름(`DOT_ABOVE` …), 같은 순서 |
+| 글꼴 | 언어별 FACE_NAME 순번 7개 | `hh:fontRef`의 언어별 `hh:font` id |
+
+pyhangeul은 비율 값을 쓸 때 일곱 언어에 같은 값을 넣는다(보도자료 세 건이 모두 그렇다). 읽을 때는 한글 값을 돌려준다.
+hwp2hwpx 41쌍(한컴이 같은 문서를 두 포맷으로 저장)에서 모든 런의 값이 두 포맷 사이에 같다(테스트).
+
 ## 줄 배치 캐시 (`PARA_LINE_SEG`)
 
 - HWP5는 한글이 열 때 줄 배치를 다시 계산하지 않고 캐시를 그대로 그린다(kordoc 실측). 편집한 문단은 강제 줄마다 세그먼트를 하나씩 만든다.

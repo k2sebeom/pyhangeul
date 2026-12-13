@@ -26,6 +26,14 @@ from pyhangeul.units import mm, pt
 doc.paragraphs[0].text = "제목\t탭\n줄바꿈"
 p = doc.add_paragraph("보통 ")
 p.add_run("굵게", bold=True, size=pt(14), color="#FF0000")
+# 글자 모양: 자간·장평·상대 크기·글자 위치(%), 음영, 강조점, 언어별 글꼴
+from pyhangeul import Fonts
+
+r = p.add_run("양자내성암호", spacing=-5, ratio=95)
+r.shade_color = "#FFFF00"  # 형광펜, None이면 없음
+r.offset, r.relative_size = -10, 90
+r.emphasis = "dot"  # Emphasis.DOT_ABOVE 등 13가지
+r.fonts = Fonts(hangul="함초롬바탕", latin="Times New Roman")  # r.font = "돋움"은 모든 언어
 # 문단 모양: 정렬, 여백, 들여쓰기(+)/내어쓰기(−), 문단 간격, 줄 간격, 줄 나눔
 from pyhangeul import Align, LineSpacing
 
