@@ -94,12 +94,32 @@ def picture_doc(fmt):
     )
 
 
+def header_footer_doc(fmt):
+    d = pyhangeul.new(fmt)
+    d.paragraphs[0].text = "머리말/꼬리말 확인 문서 (1쪽)"
+    d.add_header("모든 쪽 머리말")
+    d.add_header("홀수 쪽 머리말", page="odd")
+    h = d.add_header("짝수 쪽 머리말\n둘째 줄", page="even")
+    h.paragraphs[0].runs[0].bold = True
+    d.add_footer("모든 쪽 꼬리말")
+    d.add_footer("짝수 쪽 꼬리말", page="even")
+    for n in range(2, 101):  # about 41 lines fit on an A4 page: three pages
+        d.add_paragraph(f"본문 {n}번째 문단")
+    return d, (
+        "3쪽 문서. 1·3쪽 위에 '홀수 쪽 머리말', 2쪽 위에 굵은 '짝수 쪽 머리말'과 '둘째 줄'. "
+        "1·3쪽 아래 '모든 쪽 꼬리말', 2쪽 아래 '짝수 쪽 꼬리말'. 머리말이 본문과 겹치지 않는다. "
+        "머리말을 두 번 눌러 고칠 수 있다(쪽 > 머리말/꼬리말)."
+    )
+
+
 def corpus_edits():
     added = "끝에 문단·표·그림 추가"
+    headers = "첫 머리말이 바뀌고 짝수 쪽 꼬리말 추가"
     picks = [
         ("hwp2hwpx/test/memo/from.hwp", f"메모 문서: 메모가 그대로 있고 {added}"),
         ("hwp2hwpx/test/table/from.hwp", f"표 문서: 첫 셀 글자 변경, {added}"),
-        ("hwp2hwpx/test/header_footer/from.hwp", f"머리말/꼬리말 문서: 그대로 있고 {added}"),
+        ("hwp2hwpx/test/header_footer/from.hwp", f"머리말/꼬리말 문서: {headers}, {added}"),
+        ("hwp2hwpx/test/header_footer/from.hwpx", f"HWPX 머리말/꼬리말 문서: {headers}, {added}"),
         ("hwp2hwpx/test/memo/from.hwpx", f"HWPX 메모 문서: 메모가 그대로 있고 {added}"),
         ("hwp2hwpx/test/table/from.hwpx", f"HWPX 표 문서: 첫 셀 글자 변경, {added}"),
     ]
@@ -113,6 +133,9 @@ def corpus_edits():
         d.add_paragraph("pyhangeul이 추가한 문단 ").add_run("굵게", bold=True)
         d.add_table(2, 2).cell(0, 0).text = "추가한 표"
         d.add_picture(png(48, 48))
+        if d.headers:
+            d.headers[0].text = "pyhangeul이 바꾼 머리말"
+            d.add_footer("pyhangeul이 추가한 짝수 쪽 꼬리말", page="even")
         yield rel.replace("/", "_"), d, what
 
 
@@ -120,7 +143,13 @@ def main() -> None:
     out = Path(sys.argv[1] if len(sys.argv) > 1 else "hancom-check")
     out.mkdir(parents=True, exist_ok=True)
     lines = ["# 한컴 뷰어 확인표", "", "| 파일 | 확인할 것 |", "|---|---|"]
-    for name, build in (("text", text_doc), ("table", table_doc), ("picture", picture_doc)):
+    builds = (
+        ("text", text_doc),
+        ("table", table_doc),
+        ("picture", picture_doc),
+        ("header_footer", header_footer_doc),
+    )
+    for name, build in builds:
         for fmt in ("hwp", "hwpx"):
             d, what = build(fmt)
             path = out / f"{name}.{fmt}"
