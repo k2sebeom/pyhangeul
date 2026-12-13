@@ -112,6 +112,25 @@ def header_footer_doc(fmt):
     )
 
 
+def nested_doc(fmt):
+    d = pyhangeul.new(fmt)
+    d.paragraphs[0].text = "셀 안 표·그림 확인 문서"
+    t = d.add_table(2, 2)
+    t.cell(0, 0).text = "왼쪽 위 셀: 아래에 2×2 표"
+    inner = t.cell(0, 0).paragraphs[0].insert_table_after(2, 2)
+    inner.cell(0, 0).text = "안쪽 표"
+    inner.cell(1, 1).paragraphs[0].insert_table_after(1, 1).cell(0, 0).text = "2단 중첩"
+    t.cell(0, 1).text = "오른쪽 위 셀: 넓은 그림"
+    t.cell(0, 1).paragraphs[0].add_picture(png(1600, 200))
+    t.cell(1, 0).text = "왼쪽 아래 셀: 작은 그림 "
+    t.cell(1, 0).paragraphs[0].add_picture(png(64, 32))
+    d.add_paragraph("표 뒤 문단")
+    return d, (
+        "2×2 표. 왼쪽 위 셀 안에 2×2 표가 있고 그 오른쪽 아래 셀에 또 1×1 표('2단 중첩'). "
+        "오른쪽 위 셀의 넓은 그림은 셀 너비로 줄어 있다. 안쪽 표와 그림이 셀 밖으로 넘치지 않는다."
+    )
+
+
 def corpus_edits():
     added = "끝에 문단·표·그림 추가"
     headers = "첫 머리말이 바뀌고 짝수 쪽 꼬리말 추가"
@@ -148,6 +167,7 @@ def main() -> None:
         ("table", table_doc),
         ("picture", picture_doc),
         ("header_footer", header_footer_doc),
+        ("nested", nested_doc),
     )
     for name, build in builds:
         for fmt in ("hwp", "hwpx"):
