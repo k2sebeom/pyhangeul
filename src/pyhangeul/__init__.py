@@ -40,6 +40,7 @@ __all__ = [
     "Underline",
     "UnsupportedFileError",
     "ValidationError",
+    "convert",
     "detect_format",
     "extract_text",
     "new",
@@ -82,6 +83,18 @@ def extract_text(source: Source, *, markers: bool = False) -> str:
     from .hwpx.package import HwpxPackage
 
     return hwpx_text(HwpxPackage(data))
+
+
+def convert(source: Source, target: str | PathLike[str] | None = None, *, validate: bool = True):
+    """Convert an HWP 5 document to HWPX, keeping the formatting; write it to ``target``
+    if given. Returns a :class:`~pyhangeul.conversion.Conversion` with the HWPX bytes
+    (``data``) and ``warnings`` for anything that could not be carried over."""
+    from .conversion import convert as _convert
+
+    data = _read(source)
+    if detect(data) is not Format.HWP5:
+        raise UnsupportedFileError("convert: the source is not an HWP 5 document")
+    return _convert(data, target, validate=validate)
 
 
 def open(source: Source):

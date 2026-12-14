@@ -889,6 +889,38 @@ class Hwp5Document(ListDocumentMixin, StyleDocumentMixin, FormDocumentMixin):
     def save(self, path: str | Path, *, validate: bool = True) -> None:
         Path(path).write_bytes(self.to_bytes(validate=validate))
 
+    def to_hwpx(self, *, validate: bool = True):
+        """This document converted to HWPX, as an :class:`HwpxDocument` (formatting kept;
+        see :mod:`pyhangeul.conversion`). Its ``conversion_warnings`` lists what could not
+        be carried over (empty when nothing was lost)."""
+        from ..conversion import hwp5_to_hwpx
+        from ..hwpx.document import HwpxDocument
+        from ..hwpx.package import HwpxPackage
+
+        result = hwp5_to_hwpx(Hwp5File(self.to_bytes(validate=validate)))
+        doc = HwpxDocument(HwpxPackage(result.data))
+        doc.conversion_warnings = result.warnings
+        if validate:
+            problems = doc.validate()
+            if problems:
+                from ..errors import ValidationError
+
+                raise ValidationError(problems)
+        return doc
+
+    def save_as(self, path: str | Path, *, validate: bool = True) -> list[str]:
+        """Save in the format the file name asks for: ``.hwp`` as is, ``.hwpx`` converted.
+        Returns the conversion warnings (empty when nothing was lost)."""
+        suffix = Path(path).suffix.lower()
+        if suffix == ".hwp":
+            self.save(path, validate=validate)
+            return []
+        if suffix != ".hwpx":
+            raise ValueError(f"save_as: use a .hwp or .hwpx file name, not {suffix or path!r}")
+        doc = self.to_hwpx(validate=validate)
+        Path(path).write_bytes(doc.pkg.source)
+        return list(doc.conversion_warnings)
+
     @property
     def preview_text(self) -> str:
         """The text preview as Hancom writes it (cells as ``<…>``, CRLF lines, ≤ 1022 chars)."""

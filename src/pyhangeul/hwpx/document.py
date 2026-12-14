@@ -958,6 +958,21 @@ class HwpxDocument(ListDocumentMixin, StyleDocumentMixin, FormDocumentMixin):
     def save(self, path: str | Path, *, validate: bool = True) -> None:
         Path(path).write_bytes(self.to_bytes(validate=validate))
 
+    #: What a conversion from HWP 5 could not carry over (see ``Hwp5Document.to_hwpx``).
+    conversion_warnings: list[str] = []  # noqa: RUF012 (replaced per instance, never mutated)
+
+    def save_as(self, path: str | Path, *, validate: bool = True) -> list[str]:
+        """Save as ``.hwpx``. Converting HWPX to HWP 5 is not supported yet."""
+        suffix = Path(path).suffix.lower()
+        if suffix == ".hwpx":
+            self.save(path, validate=validate)
+            return []
+        if suffix == ".hwp":
+            from ..errors import UnsupportedFileError
+
+            raise UnsupportedFileError("converting HWPX to HWP 5 is not supported yet")
+        raise ValueError(f"save_as: use a .hwpx file name, not {suffix or path!r}")
+
     @property
     def preview_text(self) -> str:
         """The text preview as Hancom writes it (cells as ``<…>``, CRLF lines, ≤ 1022 chars)."""

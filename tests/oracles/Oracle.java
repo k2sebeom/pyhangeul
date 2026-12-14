@@ -418,7 +418,7 @@ public class Oracle {
                         false, new kr.dogfoot.hwpxlib.tool.textextractor.TextMarks());
                     java.util.Map<String, Integer> sizes = new java.util.HashMap<>();
                     for (kr.dogfoot.hwpxlib.object.content.context_hpf.ManifestItem it : f.contentHPFFile().manifest().items()) {
-                        if (it.attachedFile() != null) sizes.put(it.id(), it.attachedFile().data().length);
+                        if (it.attachedFile() != null && it.attachedFile().data() != null) sizes.put(it.id(), it.attachedFile().data().length);
                     }
                     kr.dogfoot.hwpxlib.tool.textextractor.paraHead.ParaHeadMaker xmaker =
                         new kr.dogfoot.hwpxlib.tool.textextractor.paraHead.ParaHeadMaker(f);
