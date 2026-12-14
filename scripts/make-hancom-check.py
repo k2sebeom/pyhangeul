@@ -641,16 +641,33 @@ EXAMPLES = {
 }
 
 
-def examples():
+DRAFT_FORM = (
+    "별지 제1호서식 모양의 서식을 채운 기안문: 본문 칸 맨 위에 1. 2. 가. 나. 항목과 "
+    '"붙임  서식 현황 제출 양식 1부.  끝.", 그 아래 빈 줄 15개, 직인(글 앞, 오른쪽)과 '
+    "발신명의가 본문 아래에 그대로. 본문 글이 서로 겹치지 않음"
+)
+
+
+def _example(name: str):
     import importlib.util
 
+    path = Path(__file__).parent / "examples" / f"{name}.py"
+    spec = importlib.util.spec_from_file_location(f"example_{name}", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def examples():
     for name, what in EXAMPLES.items():
-        path = Path(__file__).parent / "examples" / f"{name}.py"
-        spec = importlib.util.spec_from_file_location(f"example_{name}", path)
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
+        module = _example(name)
         for fmt in ("hwp", "hwpx"):
             yield f"{name}.{fmt}", module.build(fmt), what
+    draft = _example("draft")
+    for fmt in ("hwp", "hwpx"):
+        d = draft.form_like(fmt)
+        draft.fill_form(d)
+        yield f"draft_form.{fmt}", d, DRAFT_FORM
 
 
 def main() -> None:
