@@ -37,6 +37,15 @@ from __future__ import annotations
 import unicodedata
 from collections.abc import Sequence
 
+# 별지 제1호서식 비고: these terms are not shown; their content is written in their place.
+DRAFT_TERMS = (
+    "행정기관명", "발신명", "기안자", "검토자", "결재권자", "직위(직급) 서명",
+    "처리과명-연도별 일련번호(시행일)", "도로명주소", "홈페이지 주소", "공무원의 전자우편주소",
+    "공개 구분",
+)  # fmt: skip
+DRAFT_ROLES = ("기안자", "검토자", "결재권자")  # each followed by its 직위(직급) 서명
+SIGN = "직위(직급) 서명"
+
 HANGUL_ORDER = "가나다라마바사아자차카타파하"
 # After 하 the sequence goes on with the next vowel (거 너 … 허, 고 노 … 호), as 공문서 do.
 _HANGUL_MORE = ("거너더러머버서어저처커터퍼허", "고노도로모보소오조초코토포호")
@@ -318,3 +327,27 @@ def attachments(
     if slots is not None:
         _settle(slots, len(out), leftover)
     return out
+
+
+def phone_in_form(form, label: str, value: str) -> bool:
+    """``전화번호(   )`` / ``전송(   )`` in a 기안문 form: the area code goes in the
+    parentheses and the rest after them ("044-000-0002" → "전화번호(044) 000-0002");
+    a number without an area code goes after them. False when no cell holds the label
+    with empty parentheses."""
+    import re
+
+    from .forms import _term_spans
+
+    head = label + "("
+    for cell in form._cells():
+        for p, _start, b in _term_spans(cell, head):
+            text = p.flat_text
+            m = re.compile(r"[ \t]*\)").match(text, b)
+            if not m:
+                continue
+            area, _, rest = value.partition("-")
+            if not (rest and area.isdigit() and area.startswith("0")):
+                area, rest = "", value
+            p.edit_text([(b, m.end(), f"{area}) {rest}" if area else f"   ) {rest}")])
+            return True
+    return False

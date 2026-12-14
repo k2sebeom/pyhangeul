@@ -12,6 +12,18 @@ a trailing colon, because forms space them out ("성  명", "성명:").
     doc.fields["본문"].value = "…"        # 누름틀 by name
     doc.check("개인정보 수집에 동의함")     # □ → ■ (☐ → ☑, [ ] → [√])
 
+Some forms name the content to write in its place instead of labelling a blank: the
+기안문 (별지 제1호서식) says "공개 구분", "기안자  직위(직급) 서명" … are not shown, their
+content is written instead. ``form.put`` replaces such a term inside its cell;
+``doc.form(style="gongmun")`` does that for the 기안문 terms when assigning:
+
+    form.put("공개 구분", "대국민공개")
+    form.put("직위(직급) 서명", "주무관 ○○○", near="검토자")   # the one by 검토자
+    gform = doc.form(style="gongmun")
+    gform["기안자"] = "주무관 ○○○"        # "기안자  직위(직급) 서명" → "주무관 ○○○"
+
+A term only quoted ("공개 구분"의 …, as the form's own 비고 row lists them) is never taken.
+
 Each backend provides ``_click_fields()``: the document's click-here fields as ``Field``
 objects with ``name``, ``guide`` and a ``value`` property.
 """
@@ -24,6 +36,7 @@ from collections.abc import Iterator
 from ._textedit import OBJECT_MARK
 
 # Unchecked → checked box symbols, as forms write them.
+QUOTES = {'"': '"', "“": "”", "‘": "’", "'": "'", "「": "」", "『": "』"}
 CHECK_BOXES = (("□", "■"), ("☐", "☑"), ("[ ]", "[√]"), ("[  ]", "[√]"), ("( )", "(√)"))
 
 
@@ -103,17 +116,24 @@ class FormDocumentMixin:
         """The document's click-here fields (누름틀), cells and headers included."""
         return Fields(self._click_fields())
 
-    def form(self) -> Form:
-        return Form(self)
+    def form(self, style: str | None = None) -> Form:
+        """A ``Form`` to fill this document by its labels. ``style="gongmun"`` also knows
+        the terms of the 기안문 (별지 제1호서식) that are replaced by their content."""
+        return Form(self, style=style)
 
-    def find_cells(self, label: str) -> list:
-        """Cells (nested tables included) whose text is ``label``, ignoring white space."""
+    def find_cells(self, label: str, *, partial: bool = False) -> list:
+        """Cells (nested tables included) whose text is ``label``, ignoring white space;
+        with ``partial``, cells whose text contains it (not only inside quotes)."""
         want = normalize(label)
-        return [c for t in self.iter_tables() for c in t.cells if normalize(c.text) == want]
+        cells = [c for t in self.iter_tables() for c in t.cells]
+        if not partial:
+            return [c for c in cells if normalize(c.text) == want]
+        return [c for c in cells if _term_spans(c, label)]
 
-    def find_cell(self, label: str):
-        """The first cell whose text is ``label`` (``cell.table``, ``.row``, ``.col``), or None."""
-        found = self.find_cells(label)
+    def find_cell(self, label: str, *, partial: bool = False):
+        """The first cell whose text is ``label`` (``cell.table``, ``.row``, ``.col``), or None;
+        ``partial=True`` also finds "기안자  직위(직급) 서명" by "기안자"."""
+        found = self.find_cells(label, partial=partial)
         return found[0] if found else None
 
     def find_paragraphs(self, text: str) -> list:
@@ -155,11 +175,75 @@ def _box_near(text: str, start: int, end: int, pairs) -> tuple[int, int, str] | 
     return None
 
 
+def _quoted(text: str, start: int, end: int) -> bool:
+    """``text[start:end]`` is in quotes: "공개 구분"의 …"""
+    before = text[:start].rstrip()
+    after = text[end:].lstrip()
+    if not before or not after:
+        return False
+    return QUOTES.get(before[-1]) == after[0]
+
+
+def _term_spans(cell, term: str, tail: str | None = None) -> list[tuple]:
+    """(paragraph, start, end) of each unquoted ``term`` in the cell's own paragraphs
+    (white space between its characters may vary). With ``tail``, a following ``tail``
+    (after white space) is taken in too."""
+    rx = _label_pattern(term)
+    if tail:
+        rx += r"(?:[ \t]*" + _label_pattern(tail) + ")?"
+    pattern = re.compile(rx)
+    out = []
+    for p in cell.paragraphs:
+        text = p.flat_text
+        for m in pattern.finditer(text):
+            if not _quoted(text, m.start(), m.end()):
+                out.append((p, m.start(), m.end()))
+    return out
+
+
+def _distance(a, b) -> float:
+    """How far cell ``b`` is from cell ``a``: 0 for the same cell, rows + columns apart in
+    the same table, infinite in different tables."""
+    if a == b:
+        return 0
+    if a.table != b.table:
+        return float("inf")
+    return abs(a.row - b.row) + abs(a.col - b.col)
+
+
 class Form:
     """Fill a form by its labels (see the module docstring)."""
 
-    def __init__(self, doc):
+    def __init__(self, doc, style: str | None = None):
+        if style not in (None, "gongmun"):
+            raise ValueError(f"style must be None or 'gongmun', not {style!r}")
         self.doc = doc
+        self.style = style
+
+    def put(self, term: str, value: str, *, near: str | None = None, tail: str | None = None):
+        """Write ``value`` in place of ``term`` inside the cell holding it (white space in
+        the term may differ; the term's run format is kept) and return the cell.
+
+        Occurrences in quotes are skipped (a form's note listing its terms). When several
+        cells hold the term, ``near`` picks the one holding (or else closest to a cell
+        holding) that text, e.g. ``near="검토자"``. ``tail`` also replaces a text following
+        the term (``tail="직위(직급) 서명"``). KeyError when no cell holds it."""
+        value = str(value)
+        found = [(c, spans) for c in self._cells() if (spans := _term_spans(c, term, tail))]
+        if not found:
+            raise KeyError(f"no cell holds {term!r}")
+        if near is not None:
+            anchors = self.doc.find_cells(near, partial=True)
+            if not anchors:
+                raise KeyError(f"no cell holds {near!r}")
+            found.sort(key=lambda f: min(_distance(a, f[0]) for a in anchors))
+        cell, spans = found[0]
+        p, a, b = spans[0]
+        p.edit_text([(a, b, value)])
+        return cell
+
+    def _cells(self) -> list:
+        return [c for t in self.doc.iter_tables() for c in t.cells]
 
     def cell_after(self, label: str):
         """The cell right of the cell labelled ``label`` (after its merged columns)."""
@@ -219,6 +303,8 @@ class Form:
 
     def __setitem__(self, label: str, value: str) -> None:
         value = str(value)
+        if self.style == "gongmun" and self._put_gongmun(label, value):
+            return
         if label in self.doc.fields:
             for f in self.doc.fields.all(label):
                 f.value = value
@@ -235,3 +321,23 @@ class Form:
         if a > 0 and not text[a - 1].isspace():
             value = " " + value  # "수신" alone: keep a space between label and value
         p.edit_text([(a, b, value)])
+
+    def _put_gongmun(self, label: str, value: str) -> bool:
+        """The 기안문 rules (see ``gongmun.DRAFT_TERMS``); False when ``label`` is not one
+        of its terms or no cell holds it."""
+        from .gongmun import DRAFT_ROLES, DRAFT_TERMS, SIGN, phone_in_form
+
+        key = normalize(label)
+        if key in {normalize(t) for t in DRAFT_ROLES}:
+            tail = SIGN
+        elif key in {normalize(t) for t in DRAFT_TERMS}:
+            tail = None
+        elif key in ("전화번호", "전송"):
+            return phone_in_form(self, label, value)
+        else:
+            return False
+        try:
+            self.put(label, value, tail=tail)
+        except KeyError:
+            return False
+        return True
