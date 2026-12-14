@@ -42,5 +42,9 @@ Notes for coding agents working on pyhangeul.
 - Text boxes: Hancom does not grow a text box with its text. `add_textbox` estimates the
   height from the text (character widths guessed, no real line breaking), so a long text may
   be cut off; check the `shapes` sample from `scripts/make-hancom-check.py`.
+- Forms: `delete_rows`/`delete_cols` follow pyhangeul's own merged-cell rule (no Hancom-saved
+  delete pair exists); the 기안문 phone format `전화번호(044) 000-0002` and keeping unused
+  placeholder lines (`leftover="keep"`) are unconfirmed. Check `table_rows` and
+  `example_draft_form` from `scripts/make-hancom-check.py`.
 - No output has been opened in real Hancom yet. Results of the manual check should feed back into
   validator rules and `docs/hwp5/hancom-verified-rules.md`.
