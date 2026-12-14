@@ -15,6 +15,7 @@ from .lists import ListMarker, Numbering
 from .model import Align, CharFormat, Emphasis, Fonts, LineSpacing, ParaFormat, Underline
 from .page import PageMargins, PageNumber, PageSize
 from .placement import Placement
+from .shapes import ChartData, ChartSeries
 
 __version__ = "0.1.0"
 
@@ -23,6 +24,8 @@ __all__ = [
     "Border",
     "Borders",
     "CharFormat",
+    "ChartData",
+    "ChartSeries",
     "Emphasis",
     "Fonts",
     "Format",

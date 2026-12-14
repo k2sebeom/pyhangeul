@@ -188,6 +188,8 @@ def _check_list(records, header, ctx, limits, problems) -> None:
                     problems.append(f"{ctx}/p{i}: object placement {bad} out of range")
             if _is_header_footer(c):
                 _check_header_footer(c, f"{ctx}/p{i}", problems)
+            if len(c.payload) >= 4 and struct.unpack_from("<I", c.payload)[0] == _GSO:
+                _check_gso(c, f"{ctx}/p{i}", limits, problems)
             for j, (lh, sub) in enumerate(_lists(c.children)):
                 if len(lh.payload) >= 4:
                     declared = struct.unpack_from("<h", lh.payload)[0]
@@ -247,6 +249,49 @@ def _check_table(ctrl: Record, ctx: str, limits, problems: list[str]) -> None:
     tid = struct.unpack_from("<H", t.payload, at)[0] if len(t.payload) >= at + 2 else None
     if tid is not None and not 1 <= tid <= n:
         problems.append(f"{ctx}: table border fill {tid} out of range")
+
+
+_GSO = make_ctrl_id("gso ")
+# The record each kind of SHAPE_COMPONENT holds (hwplib ForControlXxx).
+_SHAPE_RECORDS = {
+    "$lin": Tag.SHAPE_COMPONENT_LINE, "$rec": Tag.SHAPE_COMPONENT_RECTANGLE,
+    "$ell": Tag.SHAPE_COMPONENT_ELLIPSE, "$arc": Tag.SHAPE_COMPONENT_ARC,
+    "$pol": Tag.SHAPE_COMPONENT_POLYGON, "$cur": Tag.SHAPE_COMPONENT_CURVE,
+    "$ole": Tag.SHAPE_COMPONENT_OLE, "$pic": Tag.SHAPE_COMPONENT_PICTURE,
+    "$tat": Tag.SHAPE_COMPONENT_TEXTART,  # a group ($con) has no record of its own
+}  # fmt: skip
+
+
+def _check_gso(ctrl: Record, ctx: str, limits, problems: list[str]) -> None:
+    """A drawing object: one SHAPE_COMPONENT; paragraphs directly under the control only
+    in a caption (after its LIST_HEADER); each component holds its kind's record and a
+    text box's paragraphs follow its LIST_HEADER (true for every corpus file)."""
+    comps = ctrl.children_of(Tag.SHAPE_COMPONENT)
+    if len(comps) != 1:
+        problems.append(f"{ctx}: drawing object has {len(comps)} SHAPE_COMPONENTs")
+    caption = False
+    for r in ctrl.children:
+        if r.tag == Tag.LIST_HEADER:
+            caption = True
+        elif r.tag == Tag.PARA_HEADER and not caption:
+            problems.append(f"{ctx}: paragraph under a drawing object outside its caption")
+            break
+    for sc in comps:
+        _check_component(sc, ctx, limits, problems)
+
+
+def _check_component(sc: Record, ctx: str, limits, problems: list[str]) -> None:
+    kind = sc.payload[3::-1].decode("latin-1") if len(sc.payload) >= 4 else ""
+    want = _SHAPE_RECORDS.get(kind)
+    if want is not None and sc.child(want) is None:
+        problems.append(f"{ctx}: {kind} shape has no {Tag(want).name} record")
+    for j, (lh, sub) in enumerate(_lists(sc.children)):
+        declared = struct.unpack_from("<h", lh.payload)[0] if len(lh.payload) >= 4 else -1
+        if declared != len(sub) or not sub:
+            problems.append(f"{ctx}: text box declares {declared} paragraphs, has {len(sub)}")
+        _check_list(sub, lh, f"{ctx}/box{j}", limits, problems)
+    for c in sc.children_of(Tag.SHAPE_COMPONENT):  # members of a group
+        _check_component(c, ctx, limits, problems)
 
 
 def _is_header_footer(ctrl: Record) -> bool:

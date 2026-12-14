@@ -71,6 +71,7 @@ def check_document(doc: HwpxDocument) -> list[str]:
         _check_section(sec, ids, problems)
         _check_page(sec, problems)
         _check_fields(sec, problems)
+        _check_shapes(sec, problems)
     for el in (e for sec in doc.sections for e in sec.root.iter() if localname(e.tag) == "img"):
         ref = el.get("binaryItemIDRef")
         if ref and ref not in pkg.manifest:
@@ -272,6 +273,43 @@ def _check_placement(part: str, el, problems) -> None:
             ok = False
         if not ok:
             problems.append(f"{part}: {name} pos@{attr}={v!r} is not a 32-bit number")
+
+
+# hp:lineShape@style (OWPML LineType2 and the names Hancom writes beyond it).
+_LINE_STYLES = {
+    "NONE", "SOLID", "DOT", "DASH", "DASH_DOT", "DASH_DOT_DOT", "LONG_DASH", "CIRCLE",
+    "DOUBLE_SLIM", "SLIM_THICK", "THICK_SLIM", "SLIM_THICK_SLIM", "WAVE", "DOUBLEWAVE",
+    "THICK3D", "THICKREV3D", "3D", "REV3D",
+}  # fmt: skip
+_SHAPE_POINTS = {
+    "rect": ("pt0", "pt1", "pt2", "pt3"),
+    "line": ("startPt", "endPt"),
+    "connectLine": ("startPt", "endPt"),
+    "ellipse": ("center", "ax1", "ax2"),
+}
+
+
+def _check_shapes(sec, problems) -> None:
+    """Rectangles carry their four corners, lines their end points, outlines a known line
+    type, and a text box's ``hp:drawText`` a ``hp:subList`` with paragraphs (true for
+    every Hancom-written file in the corpus)."""
+    for el in sec.root.iter():
+        name = localname(el.tag) if isinstance(el.tag, str) else ""
+        points = _SHAPE_POINTS.get(name)
+        if points is None and name not in ("arc", "polygon", "curve", "container"):
+            continue
+        kids = {localname(c.tag) for c in el if isinstance(c.tag, str)}
+        missing = [p for p in points or () if p not in kids]
+        if missing:
+            problems.append(f"{sec.part}: {name} has no {', '.join(missing)}")
+        ls = child(el, "lineShape")
+        if ls is not None and ls.get("style", "SOLID") not in _LINE_STYLES:
+            problems.append(f"{sec.part}: {name} lineShape style={ls.get('style')!r}")
+        dt = child(el, "drawText")
+        if dt is not None:
+            sub = child(dt, "subList")
+            if sub is None or child(sub, "p") is None:
+                problems.append(f"{sec.part}: {name} text box has no paragraphs")
 
 
 def _check_styles(header, ids, problems) -> None:

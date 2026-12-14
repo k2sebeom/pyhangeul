@@ -18,7 +18,7 @@ from .._tables import (
     coerce_margins,
     table_layout,
 )
-from ..borders import BorderFill, Borders, Margins
+from ..borders import Border, BorderFill, Borders, Margins
 from ..forms import FieldBase, FormDocumentMixin, parse_guide
 from ..lists import (
     KINDS,
@@ -59,11 +59,20 @@ from ..page import (
 )
 from ..placement import Placement, to_hwp5_attr
 from ..placement import from_hwp5 as placement_from_hwp5
+from ..shapes import (
+    DEFAULT_OUTLINE,
+    DEFAULT_TEXT_MARGIN,
+    ChartData,
+    ShapeMixin,
+    is_hwp_chart_storage,
+)
 from ..styles import StyleDocumentMixin, StyleMixin, StyleParagraphMixin
 from . import headerfooter as hf
 from . import heads
 from . import picture as pic
+from . import shape as shp
 from . import table as tbl
+from .cfb import CompoundFile
 from .edit import (
     DEFAULT_TAB_DATA,
     FIRST_LINE_FLAGS,
@@ -799,6 +808,34 @@ class Hwp5Document(ListDocumentMixin, StyleDocumentMixin, FormDocumentMixin):
         return [x for p in self.iter_paragraphs() for x in p.pictures]
 
     @property
+    def shapes(self) -> list[Hwp5Shape]:
+        """Drawing objects (lines, rectangles, text boxes, groups, pictures, OLE objects,
+        charts …) in reading order, those in cells and text boxes included; the members of
+        a group are its ``children``."""
+        return [x for p in self.iter_paragraphs() for x in p.shapes]
+
+    def iter_shapes(self) -> Iterator[Hwp5Shape]:
+        """Every shape, group members right after their group."""
+        for s in self.shapes:
+            yield from s.walk()
+
+    @property
+    def charts(self) -> list[Hwp5Shape]:
+        """Chart objects. HWP 5 keeps a chart in Hancom's own format inside an OLE object;
+        its ``chart`` (the data) is not read (None)."""
+        return [s for s in self.iter_shapes() if s.kind == "chart"]
+
+    def add_textbox(self, text: str = "", **kw) -> Hwp5Shape:
+        """Append a paragraph holding a text box (see ``Hwp5Paragraph.add_textbox``)."""
+        return self.sections[-1].add_textbox(text, **kw)
+
+    def add_rect(self, width: int, height: int, **kw) -> Hwp5Shape:
+        return self.sections[-1].add_rect(width, height, **kw)
+
+    def add_line(self, length: int | None = None, **kw) -> Hwp5Shape:
+        return self.sections[-1].add_line(length, **kw)
+
+    @property
     def headers(self) -> list[Hwp5HeaderFooter]:
         """Every header (머리말) in the document, in reading order."""
         return [h for s in self.sections for h in s.headers]
@@ -849,6 +886,23 @@ class Hwp5Document(ListDocumentMixin, StyleDocumentMixin, FormDocumentMixin):
         mode = (e.attr >> 4) & 3  # 0: follow the document, 1: compressed, 2: stored
         compressed = mode == 1 or (mode == 0 and self.file.header.compressed)
         return e.ext, self.file.stream(name, decompress=compressed)
+
+    def _ole_bytes(self, ref: int) -> bytes | None:
+        """Contents of an OLE object's BinData stream (BIN_DATA kind 2, ``BINxxxx.OLE``)."""
+        entries = self.docinfo.bin_data()
+        if not 1 <= ref <= len(entries) or entries[ref - 1].storage_id is None:
+            return None
+        e = entries[ref - 1]
+        prefix = f"bindata/bin{e.storage_id:04x}.ole"
+        name = next((n for n in self.file.streams() if n.lower() == prefix), None)
+        if name is None:
+            return None
+        mode = (e.attr >> 4) & 3
+        compressed = mode == 1 or (mode == 0 and self.file.header.compressed)
+        try:
+            return self.file.stream(name, decompress=compressed)
+        except Exception:  # stored although the document is compressed
+            return self.file.stream(name, decompress=False)
 
     def replace(self, old: str, new: str) -> int:
         """Replace ``old`` with ``new`` everywhere (within runs); returns the count."""
@@ -1023,6 +1077,15 @@ class Hwp5Section(PageSetupMixin):
     def add_picture(self, image, **kw) -> Hwp5Picture:
         p = self.paragraphs[-1].insert_paragraph_after()
         return p.add_picture(image, **kw)
+
+    def add_textbox(self, text: str = "", **kw) -> Hwp5Shape:
+        return self.paragraphs[-1].insert_paragraph_after().add_textbox(text, **kw)
+
+    def add_rect(self, width: int, height: int, **kw) -> Hwp5Shape:
+        return self.paragraphs[-1].insert_paragraph_after().add_rect(width, height, **kw)
+
+    def add_line(self, length: int | None = None, **kw) -> Hwp5Shape:
+        return self.paragraphs[-1].insert_paragraph_after().add_line(length, **kw)
 
     @property
     def headers(self) -> list[Hwp5HeaderFooter]:
@@ -1455,6 +1518,14 @@ class Hwp5Paragraph(te.TextEditMixin, ListParagraphMixin, StyleParagraphMixin):
         bin_id, info = self.doc._embed(img.load(image))
         w, h = img.fit_size(info, width, height, self.available_width)
         ctrl = pic.build(self.record.level + 1, w, h, info.size, bin_id, self.doc.ids.next())
+        self._append_object(ctrl, h)
+        picture = Hwp5Picture(self.doc, ctrl)
+        if placement is not None:
+            picture.placement = placement
+        return picture
+
+    def _append_object(self, ctrl: Record, height: int) -> None:
+        """Put a 'gso ' control at the end of the paragraph, its line ``height`` high."""
         tokens = self._tokens()
         end = tokens.pop() if tokens and tokens[-1].code == PARA_BREAK else None
         base = end.cs if end else next((t.cs for t in tokens if t.is_text), 0)
@@ -1463,12 +1534,110 @@ class Hwp5Paragraph(te.TextEditMixin, ListParagraphMixin, StyleParagraphMixin):
             Token(base, seg=Segment(Kind.EXTENDED, 0, code=OBJECT, data=data_), ctrl=ctrl)
         )
         tokens.append(end or char_token(PARA_BREAK, base))
-        self._commit(tokens)
-        _fit_last_line(self.record, h)
-        picture = Hwp5Picture(self.doc, ctrl)
+        self._commit(tokens, rechain=False)
+        _fit_last_line(self.record, height)
+        self._rechain()
+
+    @property
+    def shapes(self) -> list[Hwp5Shape]:
+        """Drawing objects anchored in this paragraph (pictures included)."""
+        out = []
+        for c in self.controls:
+            sc = c.child(Tag.SHAPE_COMPONENT) if _ctrl_id(c) == pic.CTRL_GSO else None
+            if sc is not None:
+                out.append(Hwp5Shape(self.doc, sc, self.section, c))
+        return out
+
+    def add_textbox(
+        self,
+        text: str = "",
+        *,
+        width: int | None = None,
+        height: int | None = None,
+        border: Border | None = DEFAULT_OUTLINE,
+        fill: str | None = None,
+        margin: int = DEFAULT_TEXT_MARGIN,
+        vertical_align: str = "center",
+        placement: Placement | None = None,
+    ) -> Hwp5Shape:
+        """Append a text box (글상자: a rectangle holding paragraphs), treated as a character
+        unless ``placement`` says otherwise.
+
+        ``width`` defaults to the room in the line; without ``height`` the box is made tall
+        enough for ``text`` (an estimate: Hancom does not grow a box with its text). Each
+        line of ``text`` becomes a paragraph in the "바탕글" style; ``box.paragraphs`` /
+        ``box.add_paragraph`` format and add more, ``box.fit_height()`` sizes it again.
+        ``border`` is the outline (None: no line), ``fill`` a background colour, ``margin``
+        the inner margin on every side, ``vertical_align`` "top", "center" or "bottom".
+        """
+        if vertical_align not in shp.VALIGNS:
+            raise ValueError(f"vertical_align must be one of {shp.VALIGNS}")
+        info = self.doc.docinfo
+        w = width or self.available_width
+        level = self.record.level
+        para = new_paragraph_record(self.record, level + 3)  # ctrl, component, list
+        h0 = ParaHeader.parse(para.payload)
+        h0.style_id = 0
+        h0.para_shape_id = info.styles[0].para_shape_id if info.styles else h0.para_shape_id
+        para.payload = h0.to_bytes()
+        cs = info.style_char_shape(0)
+        write_tokens(para, [char_token(PARA_BREAK, cs)])
+        spacing = hf.line_spacing(info.para_shape_payload(h0.para_shape_id))
+        size = info.char_format(cs).size
+        tbl.set_line_seg(para, hf.line_seg(size, max(w - 2 * margin, 0), spacing))
+        set_last_in_list([para])
+        ctrl = shp.build_rect(
+            level + 1, w, height or size + 2 * margin, line=border, fill=fill,
+            inst=self.doc.ids.next(), text=(para, margin, vertical_align),
+        )  # fmt: skip
+        self._append_object(ctrl, struct.unpack_from("<I", ctrl.payload, 20)[0])
+        box = Hwp5Shape(self.doc, ctrl.child(Tag.SHAPE_COMPONENT), self.section, ctrl)
+        if text:
+            box.text = text
+        if height is None:
+            box.fit_height()
         if placement is not None:
-            picture.placement = placement
-        return picture
+            box.placement = placement
+        return box
+
+    def add_rect(
+        self,
+        width: int,
+        height: int,
+        *,
+        border: Border | None = DEFAULT_OUTLINE,
+        fill: str | None = None,
+        placement: Placement | None = None,
+    ) -> Hwp5Shape:
+        """Append a rectangle (no text; see ``add_textbox``)."""
+        ctrl = shp.build_rect(
+            self.record.level + 1, width, height, line=border, fill=fill, inst=self.doc.ids.next()
+        )
+        self._append_object(ctrl, height)
+        shape = Hwp5Shape(self.doc, ctrl.child(Tag.SHAPE_COMPONENT), self.section, ctrl)
+        if placement is not None:
+            shape.placement = placement
+        return shape
+
+    def add_line(
+        self,
+        length: int | None = None,
+        *,
+        border: Border = DEFAULT_OUTLINE,
+        placement: Placement | None = None,
+    ) -> Hwp5Shape:
+        """Append a horizontal line ``length`` long (default: the room in the line), drawn
+        with ``border`` (type, width, colour), e.g. a rule under a title."""
+        if border is None or border.type == "none":
+            raise ValueError("a line needs a visible border")
+        w = length or self.available_width
+        ctrl = shp.build_line(self.record.level + 1, w, 0, line=border, inst=self.doc.ids.next())
+        seg = tbl.last_line_seg(self.record)
+        self._append_object(ctrl, seg.text_height if seg else 1000)
+        shape = Hwp5Shape(self.doc, ctrl.child(Tag.SHAPE_COMPONENT), self.section, ctrl)
+        if placement is not None:
+            shape.placement = placement
+        return shape
 
     @property
     def available_width(self) -> int:
@@ -2556,3 +2725,129 @@ class Hwp5Picture(_Placed):
 
     def __repr__(self) -> str:
         return f"<Picture {self.width}x{self.height} bin={self.bin_id}>"
+
+
+class Hwp5Shape(ShapeMixin, _SubList, _Placed):
+    """A drawing object ('gso ' control, or a member of a group): its kind, size,
+    placement, outline and fill and, for a text box, its paragraphs."""
+
+    def __init__(
+        self, doc: Hwp5Document, sc: Record, section: Hwp5Section | None, ctrl: Record | None
+    ):
+        self.doc, self.sc, self.section, self.ctrl = doc, sc, section, ctrl
+        lh = sc.child(Tag.LIST_HEADER)
+        self._list = _ParaList(sc.children, lh) if lh is not None else None
+
+    def __eq__(self, other) -> bool:
+        return isinstance(other, Hwp5Shape) and other.sc is self.sc
+
+    def __hash__(self) -> int:
+        return id(self.sc)
+
+    @property
+    def kind(self) -> str:
+        """ "line", "rect", "ellipse", "arc", "polygon", "curve", "connector", "group",
+        "picture", "ole", "chart", "textart" … (see ``shapes.KINDS``)."""
+        k = shp.kind(self.sc)
+        if k == "ole" and self._is_chart():
+            return "chart"
+        return k
+
+    def _is_chart(self) -> bool:
+        rec = self.sc.child(Tag.SHAPE_COMPONENT_OLE)
+        if rec is None or len(rec.payload) < 14:
+            return False
+        data = self.doc._ole_bytes(struct.unpack_from("<H", rec.payload, 12)[0])
+        if data is None or len(data) < 8:
+            return False
+        try:  # a 4-byte length, then the OLE compound file
+            return is_hwp_chart_storage(CompoundFile(data[4:]).streams())
+        except Exception:  # not a compound file
+            return False
+
+    @property
+    def chart(self) -> ChartData | None:
+        """Data of a chart: not read from HWP 5 (Hancom's own chart format), always None."""
+        return None
+
+    @property
+    def width(self) -> int:
+        if self.ctrl is not None:
+            return struct.unpack_from("<I", self.ctrl.payload, 16)[0]
+        return shp.current_size(self.sc)[0]
+
+    @property
+    def height(self) -> int:
+        if self.ctrl is not None:
+            return struct.unpack_from("<I", self.ctrl.payload, 20)[0]
+        return shp.current_size(self.sc)[1]
+
+    @property
+    def placement(self) -> Placement | None:
+        """Where the shape sits (None for a member of a group: the group places it)."""
+        return ctrl_placement(self.ctrl) if self.ctrl is not None else None
+
+    @placement.setter
+    def placement(self, value) -> None:
+        if self.ctrl is None:
+            raise ValueError("a member of a group is placed by its group")
+        _Placed.placement.fset(self, value)
+
+    @property
+    def line(self) -> Border | None:
+        """The outline (None: no line, or not a drawing)."""
+        return shp.outline(self.sc)
+
+    @property
+    def fill(self) -> str | None:
+        """Background colour (None: no colour fill)."""
+        return shp.fill_color(self.sc)
+
+    @property
+    def children(self) -> list[Hwp5Shape]:
+        """Members of a group (empty for other shapes)."""
+        return [
+            Hwp5Shape(self.doc, c, self.section, None)
+            for c in self.sc.children
+            if c.tag == Tag.SHAPE_COMPONENT
+        ]
+
+    # -- text box --------------------------------------------------------------
+
+    @property
+    def is_text_box(self) -> bool:
+        return self._list is not None
+
+    @property
+    def paragraphs(self) -> list[Hwp5Paragraph]:
+        return super().paragraphs if self._list is not None else []
+
+    @property
+    def text(self) -> str:
+        """Text of a text box ("" for other shapes)."""
+        return super().text if self._list is not None else ""
+
+    @text.setter
+    def text(self, value: str) -> None:
+        if self._list is None:
+            raise ValueError(f"a {self.kind} has no text")
+        _SubList.text.fset(self, value)
+
+    def _text_room(self) -> tuple[int, int]:
+        """Inner width and top + bottom margins of a text box."""
+        m = shp.text_margins(self._list.header)
+        return max(self.width - m[0] - m[1], 0), m[2] + m[3]
+
+    def set_size(self, width: int, height: int) -> None:
+        """Resize a line, rectangle or text box that is not scaled or rotated."""
+        if self.ctrl is None or shp.kind_id(self.sc) not in ("$rec", "$lin"):
+            raise ValueError("only top-level lines, rectangles and text boxes can be resized")
+        old = self.width
+        shp.set_size(self.ctrl, width, height)
+        if self._list is not None and width != old:
+            _widen_lines(self._list.paras(), width - old)
+        anchor = self.doc._paragraph_holding(self.ctrl)
+        if anchor is not None:
+            _refit_object_lines(anchor.record, self.doc.docinfo)
+            anchor._rechain()
+            anchor._mark_dirty()

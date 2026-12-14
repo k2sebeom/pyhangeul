@@ -23,7 +23,7 @@ from .._tables import (
     table_layout,
 )
 from .._xml import Element, child, children, localname
-from ..borders import BorderFill, Borders, Margins
+from ..borders import Border, BorderFill, Borders, Margins
 from ..errors import UnsupportedFileError
 from ..forms import FieldBase, FormDocumentMixin, parse_guide
 from ..lists import (
@@ -64,9 +64,18 @@ from ..page import (
 )
 from ..placement import Placement, hwpx_object_attrs, hwpx_pos_attrs
 from ..placement import from_hwpx as placement_from_hwpx
+from ..shapes import (
+    DEFAULT_OUTLINE,
+    DEFAULT_TEXT_MARGIN,
+    HWPX_KINDS,
+    ChartData,
+    ShapeMixin,
+    parse_ooxml_chart,
+)
 from ..styles import StyleDocumentMixin, StyleMixin, StyleParagraphMixin
 from . import headerfooter as hwpx_hf
 from . import picture as hwpx_picture
+from . import shape as hwpx_shape
 from . import table as hwpx_table
 from .extract import _t_text
 from .package import HwpxPackage
@@ -873,6 +882,33 @@ class HwpxDocument(ListDocumentMixin, StyleDocumentMixin, FormDocumentMixin):
         return [x for p in self.iter_paragraphs() for x in p.pictures]
 
     @property
+    def shapes(self) -> list[HwpxShape]:
+        """Drawing objects (lines, rectangles, text boxes, groups, pictures, OLE objects,
+        charts …) in reading order, those in cells and text boxes included; the members of
+        a group are its ``children``."""
+        return [x for p in self.iter_paragraphs() for x in p.shapes]
+
+    def iter_shapes(self) -> Iterator[HwpxShape]:
+        """Every shape, group members right after their group."""
+        for s in self.shapes:
+            yield from s.walk()
+
+    @property
+    def charts(self) -> list[HwpxShape]:
+        """Chart objects (``hp:chart``); ``chart.chart`` reads its data."""
+        return [s for s in self.iter_shapes() if s.kind == "chart"]
+
+    def add_textbox(self, text: str = "", **kw) -> HwpxShape:
+        """Append a paragraph holding a text box (see ``HwpxParagraph.add_textbox``)."""
+        return self.sections[-1].add_textbox(text, **kw)
+
+    def add_rect(self, width: int, height: int, **kw) -> HwpxShape:
+        return self.sections[-1].add_rect(width, height, **kw)
+
+    def add_line(self, length: int | None = None, **kw) -> HwpxShape:
+        return self.sections[-1].add_line(length, **kw)
+
+    @property
     def headers(self) -> list[HwpxHeaderFooter]:
         """Every header (머리말) in the document, in reading order."""
         return [h for s in self.sections for h in s.headers]
@@ -1005,6 +1041,15 @@ class HwpxSection(PageSetupMixin):
 
     def add_picture(self, image, **kw) -> HwpxPicture:
         return self.paragraphs[-1].insert_paragraph_after().add_picture(image, **kw)
+
+    def add_textbox(self, text: str = "", **kw) -> HwpxShape:
+        return self.paragraphs[-1].insert_paragraph_after().add_textbox(text, **kw)
+
+    def add_rect(self, width: int, height: int, **kw) -> HwpxShape:
+        return self.paragraphs[-1].insert_paragraph_after().add_rect(width, height, **kw)
+
+    def add_line(self, length: int | None = None, **kw) -> HwpxShape:
+        return self.paragraphs[-1].insert_paragraph_after().add_line(length, **kw)
 
     @property
     def headers(self) -> list[HwpxHeaderFooter]:
@@ -1548,11 +1593,17 @@ class HwpxParagraph(te.TextEditMixin, ListParagraphMixin, StyleParagraphMixin):
 
     @property
     def available_width(self) -> int:
-        """Width a line of this paragraph can use: the cell's inner width inside a table
-        cell, otherwise the section's body width."""
-        tc = next((a for a in self.element.iterancestors() if localname(a.tag) == "tc"), None)
-        if tc is not None:
-            return cell_inner_width(tc)
+        """Width a line of this paragraph can use: the inner width of the table cell or
+        text box it is in, otherwise the section's body width."""
+        holder = next(
+            (a for a in self.element.iterancestors() if localname(a.tag) in ("tc", "drawText")),
+            None,
+        )
+        if holder is not None and localname(holder.tag) == "tc":
+            return cell_inner_width(holder)
+        if holder is not None:
+            m = hwpx_shape.text_margins(holder.getparent())
+            return max(hwpx_shape.size(holder.getparent())[0] - m[0] - m[1], 0)
         sec = self.doc._section_of(self.element)
         return sec.text_width if sec else 42520
 
@@ -1584,6 +1635,102 @@ class HwpxParagraph(te.TextEditMixin, ListParagraphMixin, StyleParagraphMixin):
         if placement is not None:
             picture.placement = placement
         return picture
+
+    @property
+    def shapes(self) -> list[HwpxShape]:
+        """Drawing objects anchored in this paragraph (pictures included)."""
+        out = []
+        for o in self._objects():
+            if localname(o.tag) == "switch":  # a chart: hp:case holds hp:chart, hp:default an OLE
+                branch = child(o, "case")
+                branch = branch if branch is not None else child(o, "default")
+                o = next((c for c in branch if localname(c.tag) in HWPX_KINDS), None)
+                if o is None:
+                    continue
+            if localname(o.tag) in HWPX_KINDS:
+                out.append(HwpxShape(self.doc, o))
+        return out
+
+    def _append_shape(self, el: Element) -> HwpxShape:
+        run = self._new_run(self._base_char_pr())
+        run.append(el)
+        run.append(_make(run, "t"))  # as after pictures
+        self._touched()
+        return HwpxShape(self.doc, el)
+
+    def add_textbox(
+        self,
+        text: str = "",
+        *,
+        width: int | None = None,
+        height: int | None = None,
+        border: Border | None = DEFAULT_OUTLINE,
+        fill: str | None = None,
+        margin: int = DEFAULT_TEXT_MARGIN,
+        vertical_align: str = "center",
+        placement: Placement | None = None,
+    ) -> HwpxShape:
+        """Append a text box (see the HWP 5 version)."""
+        if vertical_align not in hwpx_shape.VALIGNS:
+            raise ValueError(f"vertical_align must be one of {tuple(hwpx_shape.VALIGNS)}")
+        header = self.doc.header
+        style = next((e for e in header.style_elements() if e.get("id") == "0"), None)
+        para = _make(self.element, "p", id="0")
+        para.set("paraPrIDRef", style.get("paraPrIDRef", "0") if style is not None else "0")
+        para.set("styleIDRef", "0")
+        for k in ("pageBreak", "columnBreak", "merged"):
+            para.set(k, "0")
+        char_pr = header.style_char_pr("0") or "0"
+        para.append(_make(para, "run", charPrIDRef=char_pr))
+        w = width or self.available_width
+        size = header.char_format(char_pr).size
+        el = hwpx_shape.build_rect(
+            _ns(self.element), width=w, height=height or size + 2 * margin, line=border,
+            fill=fill, shape_id=self.doc.ids.next(), inst=self.doc.ids.next(),
+            text=(para, margin, vertical_align),
+        )  # fmt: skip
+        box = self._append_shape(el)
+        if text:
+            box.text = text
+        if height is None:
+            box.fit_height()
+        if placement is not None:
+            box.placement = placement
+        return box
+
+    def add_rect(
+        self,
+        width: int,
+        height: int,
+        *,
+        border: Border | None = DEFAULT_OUTLINE,
+        fill: str | None = None,
+        placement: Placement | None = None,
+    ) -> HwpxShape:
+        """Append a rectangle (no text; see ``add_textbox``)."""
+        el = hwpx_shape.build_rect(
+            _ns(self.element), width=width, height=height, line=border, fill=fill,
+            shape_id=self.doc.ids.next(), inst=self.doc.ids.next(),
+        )  # fmt: skip
+        shape = self._append_shape(el)
+        if placement is not None:
+            shape.placement = placement
+        return shape
+
+    def add_line(
+        self, length: int | None = None, *, border: Border = DEFAULT_OUTLINE, placement=None
+    ) -> HwpxShape:
+        """Append a horizontal line (see the HWP 5 version)."""
+        if border is None or border.type == "none":
+            raise ValueError("a line needs a visible border")
+        el = hwpx_shape.build_line(
+            _ns(self.element), width=length or self.available_width, height=0, line=border,
+            shape_id=self.doc.ids.next(), inst=self.doc.ids.next(),
+        )  # fmt: skip
+        shape = self._append_shape(el)
+        if placement is not None:
+            shape.placement = placement
+        return shape
 
     @property
     def headers_footers(self) -> list[HwpxHeaderFooter]:
@@ -2213,3 +2360,114 @@ class HwpxPicture(_Placed):
 
     def __repr__(self) -> str:
         return f"<Picture {self.width}x{self.height} bin={self.bin_ref}>"
+
+
+class HwpxShape(ShapeMixin, _SubList, _Placed):
+    """A drawing object (``hp:rect``, ``hp:line``, ``hp:container`` …): its kind, size,
+    placement, outline and fill and, for a text box, its paragraphs."""
+
+    def __init__(self, doc: HwpxDocument, el: Element):
+        self.doc, self.element = doc, el
+
+    def __eq__(self, other) -> bool:
+        return isinstance(other, HwpxShape) and other.element is self.element
+
+    def __hash__(self) -> int:
+        return id(self.element)
+
+    @property
+    def kind(self) -> str:
+        """ "line", "rect", "ellipse", "arc", "polygon", "curve", "connector", "group",
+        "picture", "ole", "chart", "textart" … (see ``shapes.KINDS``)."""
+        return HWPX_KINDS.get(localname(self.element.tag), localname(self.element.tag))
+
+    @property
+    def chart(self) -> ChartData | None:
+        """Type, title and series of a chart (from its OOXML chart part), else None."""
+        ref = self.element.get("chartIDRef") if self.kind == "chart" else None
+        if not ref or not self.doc.pkg.exists(ref):
+            return None
+        return parse_ooxml_chart(self.doc.pkg.read(ref))
+
+    @property
+    def width(self) -> int:
+        return hwpx_shape.size(self.element)[0]
+
+    @property
+    def height(self) -> int:
+        return hwpx_shape.size(self.element)[1]
+
+    @property
+    def placement(self) -> Placement | None:
+        """Where the shape sits (None for a member of a group: the group places it)."""
+        return object_placement(self.element) if child(self.element, "pos") is not None else None
+
+    @placement.setter
+    def placement(self, value) -> None:
+        if child(self.element, "pos") is None:
+            raise ValueError("a member of a group is placed by its group")
+        _Placed.placement.fset(self, value)
+        self._anchor_touched()
+
+    @property
+    def line(self) -> Border | None:
+        """The outline (None: no line, or not a drawing)."""
+        return hwpx_shape.outline(self.element)
+
+    @property
+    def fill(self) -> str | None:
+        """Background colour (None: no colour fill)."""
+        return hwpx_shape.fill_color(self.element)
+
+    @property
+    def children(self) -> list[HwpxShape]:
+        """Members of a group (empty for other shapes)."""
+        return [HwpxShape(self.doc, c) for c in hwpx_shape.members(self.element, HWPX_KINDS)]
+
+    # -- text box --------------------------------------------------------------
+
+    def _draw_text(self) -> Element | None:
+        return child(self.element, "drawText")
+
+    def _sub_list(self) -> Element:
+        return child(self._draw_text(), "subList")
+
+    @property
+    def is_text_box(self) -> bool:
+        dt = self._draw_text()
+        return dt is not None and child(dt, "subList") is not None
+
+    @property
+    def paragraphs(self) -> list[HwpxParagraph]:
+        return super().paragraphs if self.is_text_box else []
+
+    @property
+    def text(self) -> str:
+        """Text of a text box ("" for other shapes)."""
+        return super().text if self.is_text_box else ""
+
+    @text.setter
+    def text(self, value: str) -> None:
+        if not self.is_text_box:
+            raise ValueError(f"a {self.kind} has no text")
+        _SubList.text.fset(self, value)
+
+    def _text_room(self) -> tuple[int, int]:
+        m = hwpx_shape.text_margins(self.element)
+        return max(self.width - m[0] - m[1], 0), m[2] + m[3]
+
+    def set_size(self, width: int, height: int) -> None:
+        """Resize a line, rectangle or text box that is not scaled or rotated."""
+        if (
+            self.kind not in ("rect", "line")
+            or child(self.element, "pos") is None
+            or not hwpx_shape.is_unscaled(self.element)
+        ):
+            raise ValueError("only unscaled top-level lines, rectangles and text boxes resize")
+        hwpx_shape.set_size(self.element, width, height)
+        self._anchor_touched()
+
+    def _anchor_touched(self) -> None:
+        p = next((a for a in self.element.iterancestors() if localname(a.tag) == "p"), None)
+        if p is not None:
+            HwpxParagraph(self.doc, p)._touched()
