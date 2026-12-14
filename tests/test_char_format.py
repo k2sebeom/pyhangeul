@@ -5,6 +5,7 @@ import pytest
 import pyhangeul
 from pyhangeul.model import CharFormat, Emphasis, Fonts
 
+from .corpus import REFERENCES
 from .independent import independent_open
 from .oracles import java_available, java_read_results
 
@@ -140,3 +141,60 @@ def test_java_oracle_reads_char_formats(tmp_path):
         first, second = r.chars[0], r.chars[1]
         assert first[:6] == (-5, 95, 90, -10, "#FFFF00", "DOT_ABOVE")
         assert (second.mark, second.hangul, second.latin) == ("DOT_BELOW", "함초롬돋움", "Arial")
+
+
+@pytest.mark.parametrize("fmt", ["hwp", "hwpx"])
+def test_add_run_starts_from_the_paragraph_break_shape(fmt, tmp_path):
+    """#28: a run added after a bold start is not bold, in both formats; the paragraph
+    break keeps the base shape (HWPX: a trailing empty run, as Hancom writes it)."""
+    from pyhangeul.units import pt
+
+    d = pyhangeul.new(fmt)
+    d.add_paragraph("이전 문단은 굵게", bold=True)
+    p = d.add_paragraph("기관명", bold=True)
+    p.add_run("(설명)는 ")
+    p.add_run("크게", size=pt(16))
+    p.add_run(" 빨강", color="#FF0000")
+    p.add_run(" 끝")
+    plain = d.add_paragraph("새 문단")  # starts from the style, not the bold paragraph before
+    expect = [
+        ("기관명", True, 1000, "#000000"),
+        ("(설명)는 ", False, 1000, "#000000"),
+        ("크게", False, 1600, "#000000"),
+        (" 빨강", False, 1000, "#FF0000"),
+        (" 끝", False, 1000, "#000000"),
+    ]
+
+    def view(par):
+        return [
+            (r.text, r.char_format.bold, r.char_format.size, r.char_format.color) for r in par.runs
+        ]
+
+    assert view(p) == expect
+    assert [r.char_format.bold for r in plain.runs] == [False]
+    path = tmp_path / f"runs.{fmt}"
+    d.save(path)
+    again = pyhangeul.open(path)
+    assert view(again.paragraphs[-2]) == expect
+    if fmt == "hwpx":
+        last = again.paragraphs[-2].element.findall("{*}run")[-1]
+        assert len(last) == 0  # the break run
+        again.paragraphs[-2].text = "글 전체를 바꿔도"
+        assert again.validate() == []
+
+
+def test_add_run_follows_hancom_files_alike_in_both_formats():
+    pairs = REFERENCES / "hwp2hwpx" / "test"
+    compared = 0
+    for d in sorted(pairs.iterdir()):
+        try:
+            a, b = pyhangeul.open(d / "from.hwp"), pyhangeul.open(d / "from.hwpx")
+        except (pyhangeul.PyHangeulError, FileNotFoundError):
+            continue
+        if len(a.paragraphs) != len(b.paragraphs):
+            continue
+        for x, y in zip(a.paragraphs, b.paragraphs, strict=True):
+            if x.text.strip():
+                assert x.add_run("추가").char_format == y.add_run("추가").char_format, d
+                compared += 1
+    assert compared >= 20
