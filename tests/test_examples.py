@@ -91,6 +91,9 @@ def test_draft_example_fills_a_form(fmt, tmp_path):
     assert texts[len(body)] == "붙임  서식 현황 제출 양식 1부.  끝."
     assert [bool(p.tables) for p in cell.paragraphs].index(True) > len(body)  # above the seal
     assert "비고(이 난은" not in d.text and "백상지" not in d.text
+    for term in ("직위(직급) 서명", "공개 구분", "행정기관명", "도로명주소"):
+        assert term not in d.text, term
+    assert "주무관 박○○" in d.text and "대국민공개" in d.text
     assert d.validate() == []
     path = tmp_path / f"draft_form.{fmt}"
     d.save(path)
