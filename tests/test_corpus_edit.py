@@ -6,6 +6,7 @@ import random
 import pytest
 
 import pyhangeul
+from pyhangeul import Placement
 from pyhangeul.errors import PyHangeulError
 from pyhangeul.hwp5.cfb_check import check_compound_file
 from pyhangeul.model import PageType
@@ -66,6 +67,15 @@ def _edit(doc, rng: random.Random) -> list[str]:
             space_before=rng.choice([0, 600]),
             line_spacing=rng.choice([130, 160, 200]),
         )
+    para_styles = [st for st in doc.styles if st.kind == "para"]
+    if para_styles and body:  # styles: apply one, edit one, add one
+        rng.choice(body).style = rng.choice(para_styles)
+        para_styles[0].set_para_format(space_after=rng.choice([0, 300]))
+        if "편집스타일" not in doc.styles and len(doc.styles) < 255:
+            doc.add_style("편집스타일", base=para_styles[0], size=rng.choice([1100, 1300]))
+            doc.add_paragraph("스타일 문단", style="편집스타일")
+    for obj in [*doc.tables[:1], *doc.pictures[:1]]:
+        obj.placement = rng.choice([Placement.inline(), Placement(wrap="square"), Placement()])
     if _add_footer(doc, FOOTER):
         expected.append(FOOTER)
     doc.add_picture(PNG)
