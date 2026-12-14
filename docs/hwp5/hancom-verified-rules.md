@@ -155,6 +155,17 @@ hwp2hwpx 41쌍(한컴이 같은 문서를 두 포맷으로 저장)에서 모든 
 pyhangeul은 원본 크기 = 현재 크기로 만들어 변환 행렬을 모두 단위 행렬로 둔다.
 코퍼스에서 그림이 있는 186개 파일 모두, 우리가 읽은 그림(크기, 임베드 바이트 수)이 hwplib/hwpxlib가 읽은 것과 같다.
 
+## 누름틀(필드)
+
+| 항목 | 값 |
+|---|---|
+| HWP5 | 필드 시작은 확장 제어 문자 3(`CTRL_HEADER` `%clk`: ctrl id, 속성 UINT32, 기타 BYTE, 명령 HWPString, instance id …), 끝은 인라인 제어 문자 4. 필드 이름은 `CTRL_DATA`의 매개변수 묶음: 묶음 id UINT16(0x021b), 개수 INT16, 항목 id UINT32(0x40000000 = 이름), 종류 UINT16(1 = 문자열), WORD 길이 + WCHAR |
+| HWPX | `hp:ctrl/hp:fieldBegin type="CLICK_HERE" id name …` … `hp:ctrl/hp:fieldEnd beginIDRef`. 안내문은 `hp:stringParam name="Command"`의 `Direction:wstring:길이:글` |
+| 겹친 필드 | 필드 안에 필드가 있을 수 있다(hwp2hwpx `field`: 바깥 `다라마바사아자`, 안 `바사`). HWP5의 끝 문자에는 짝 정보가 없어서 시작·끝을 깊이로 짝짓는다 |
+| 여러 문단 | 필드가 여러 문단에 걸칠 수 있다(코퍼스 HWPX 153개 중 9개 이하, HWP5 `멀티라인누름틀`). pyhangeul은 읽기만 하고, 값을 쓰면 `ValueError` |
+| 값 쓰기 | 시작과 끝 사이의 글을 지우고 새 글을 시작 표시 바로 뒤에 넣는다. 사이에 있던 다른 필드 표시는 남긴다. 새 글은 필드 안 첫 글의 글자 모양(없으면 시작 표시의 것) |
+| 검증기 | HWPX `fieldEnd`는 앞서 시작한 `fieldBegin`을 가리키고, HWP5 끝 문자는 앞선 시작보다 많지 않다(코퍼스 1569개 통과) |
+
 ## 스타일
 
 | 항목 | 값 |

@@ -78,6 +78,17 @@ doc.add_picture("로고.png", width=mm(30))
 doc.paragraphs[0].add_picture(png_bytes)
 for pic in doc.pictures:
     print(pic.width, pic.height, pic.ext, len(pic.data))
+# 서식 채우기: 라벨로 칸 찾기, 누름틀, 체크박스(런 서식 유지)
+form = doc.form()
+form["수신"] = "수신자 참조"  # 이름이 '수신'인 누름틀 → '수신' 칸의 오른쪽 칸 → '수신 …' 문단 뒤
+form["기안자"] = "주무관 ○○○"  # 라벨의 공백·콜론은 무시("기 안 자", "성명:")
+form.cell_after("검토자").text = "사무관 ○○○"  # 병합된 라벨이면 병합 끝 다음 칸
+print(doc.find_cell("성명"))  # cell.table, cell.row, cell.col / doc.find_paragraphs("경유")
+for f in doc.fields:  # 누름틀: 이름, 안내문, 값
+    print(f.name, f.guide, f.value)
+doc.fields["본문"].value = "…"
+doc.check("개인정보 수집에 동의함")  # □ → ■, ☐ → ☑, [ ] → [√] (checked=False로 되돌림)
+p.replace("○○기관(과장)", "기록정책과")  # 런 경계를 넘는 글도 바꾼다(첫 런의 서식)
 # 스타일: 읽기·적용·편집·추가(두 포맷)
 p = doc.add_paragraph("관련 문서", style="개요 1")  # p.style = "본문", p.style.name
 doc.styles["본문"].line_spacing = 160  # 스타일을 그대로 쓰는 문단도 바뀐다

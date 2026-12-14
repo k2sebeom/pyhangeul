@@ -427,6 +427,57 @@ def styles_doc(fmt):
     )
 
 
+def form_doc(fmt):
+    d = pyhangeul.new(fmt)
+    d.paragraphs[0].text = "서식 채우기 확인 문서(기안문 모양)"
+    t = d.add_table(4, 4)
+    head = t.merge(0, 0, 0, 3)
+    head.text = "수신  ○○○"
+    head.add_paragraph("(경유)")
+    head.add_paragraph("제목")
+    t.cell(1, 0).text = "기 안 자"
+    t.cell(1, 2).text = "검토자:"
+    t.merge(2, 0, 2, 1).text = "시행"
+    t.cell(3, 0).text = "□ 개인정보 수집에 동의함"
+    t.cell(3, 1).text = "동의 안 함 [ ]"
+    p = t.cell(3, 2).paragraphs[0]
+    p.add_run("○○")
+    p.add_run("기관", bold=True)
+    form = d.form()
+    form["수신"] = "수신자 참조"
+    form["제목"] = "2027년 표준 보고 서식 정비 협조 요청"
+    form["기안자"] = "주무관 홍길동"
+    form["시행"] = "기록정책과-123"
+    form.cell_after("검토자").text = "사무관 김철수"
+    d.check("개인정보 수집에 동의함")
+    d.replace("○○기관", "기록정책과")  # across two runs
+    return d, (
+        "표 첫 칸: '수신  수신자 참조', '(경유)', '제목 2027년 …'. 기 안 자 옆 '주무관 홍길동', "
+        "검토자 옆 '사무관 김철수', 병합된 '시행' 옆 '기록정책과-123'. '■ 개인정보 수집에 동의함', "
+        "'동의 안 함 [ ]'은 그대로. 셋째 칸 '기록정책과'(앞 런 서식, 굵게 아님)"
+    )
+
+
+def field_edits():
+    picks = [
+        ("hwp2hwpx/test/field/from.hwp", "안쪽 누름틀(필드_in) 값이 '채운 값'"),
+        ("hwp2hwpx/test/field/from.hwpx", "HWPX 안쪽 누름틀 값이 '채운 값'"),
+        ("hwplib/sample_hwp/getting_clickhere_text.hwp",
+         "누름틀 '필드1'이 '홍길동', 표 안 누름틀이 '셀 안 값', 나머지 누름틀 그대로"),
+    ]  # fmt: skip
+    for rel, what in picks:
+        src = REFERENCES / rel
+        if not src.exists():
+            continue
+        d = pyhangeul.open(src)
+        if "필드1" in d.fields:
+            d.fields["필드1"].value = "홍길동"
+            d.fields["Table필드1"].value = "셀 안 값"
+        else:
+            d.fields[1].value = "채운 값"
+        yield "fields_" + rel.replace("/", "_"), d, what
+
+
 def corpus_edits():
     added = "끝에 문단·표·그림 추가"
     headers = "첫 머리말이 바뀌고 짝수 쪽 꼬리말 추가"
@@ -474,6 +525,7 @@ def main() -> None:
         ("lists", lists_doc),
         ("placement", placement_doc),
         ("styles", styles_doc),
+        ("form", form_doc),
     )
     for name, build in builds:
         for fmt in ("hwp", "hwpx"):
@@ -481,7 +533,7 @@ def main() -> None:
             path = out / f"{name}.{fmt}"
             d.save(path)
             lines.append(f"| {path.name} | {what} |")
-    for name, d, what in corpus_edits():
+    for name, d, what in [*corpus_edits(), *field_edits()]:
         path = out / f"edited_{name}"
         d.save(path)
         lines.append(f"| {path.name} | {what} |")
