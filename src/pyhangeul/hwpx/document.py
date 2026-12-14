@@ -1318,7 +1318,25 @@ class HwpxParagraph(te.TextEditMixin, ListParagraphMixin, StyleParagraphMixin):
 
     @property
     def runs(self) -> list[HwpxRun]:
-        return [HwpxRun(self, r) for r in children(self.element, "run")]
+        """The runs, without a trailing empty run (it only carries the paragraph break's
+        character shape, like the hidden last char-shape run of HWP 5)."""
+        runs = children(self.element, "run")
+        if self._break_run() is not None:
+            runs = runs[:-1]
+        return [HwpxRun(self, r) for r in runs]
+
+    def _break_run(self) -> Element | None:
+        """A trailing empty ``hp:run`` after other runs: Hancom writes one when the
+        paragraph break's character shape differs from the last text's (761 corpus
+        paragraphs)."""
+        runs = children(self.element, "run")
+        return runs[-1] if len(runs) > 1 and len(runs[-1]) == 0 else None
+
+    def _break_char_pr(self) -> str:
+        """Character shape of the paragraph break: the last run's (HWP 5: the shape on the
+        paragraph break character)."""
+        runs = children(self.element, "run")
+        return runs[-1].get("charPrIDRef", "0") if runs else "0"
 
     @property
     def para_pr_id(self) -> str | None:
@@ -1399,11 +1417,16 @@ class HwpxParagraph(te.TextEditMixin, ListParagraphMixin, StyleParagraphMixin):
         self._touched()
 
     def add_run(self, text: str, **fmt) -> HwpxRun:
-        base = self._base_char_pr()
+        """Append a run. Like HWP 5, it starts from the paragraph break's character shape,
+        not from the shape of the run before it; the break keeps that shape."""
+        base = self._break_char_pr()
         cs = self.doc.header.derive_char_pr(base, **fmt) if fmt else base
+        had_break_run = self._break_run() is not None
         run = self._new_run(cs)
         if text:
             run.append(_make_t(run, text))
+        if cs != base and not had_break_run:
+            self._new_run(base)
         self._touched()
         return HwpxRun(self, run)
 
@@ -1414,9 +1437,13 @@ class HwpxParagraph(te.TextEditMixin, ListParagraphMixin, StyleParagraphMixin):
         return src.get("charPrIDRef", "0") if src is not None else "0"
 
     def _new_run(self, char_pr: str) -> Element:
+        """A run at the end of the paragraph (before a trailing break run)."""
         run = _make(self.element, "run", charPrIDRef=char_pr)
         runs = children(self.element, "run")
-        if runs:
+        brk = self._break_run()
+        if brk is not None:
+            brk.addprevious(run)
+        elif runs:
             runs[-1].addnext(run)
         else:
             self.element.insert(0, run)
@@ -1516,6 +1543,8 @@ class HwpxParagraph(te.TextEditMixin, ListParagraphMixin, StyleParagraphMixin):
         run = p._new_run(cs)
         if text:
             run.append(_make_t(run, text))
+            if cs != base:  # the paragraph break keeps the base shape (as in HWP 5)
+                p._new_run(base)
         p.set_para_format(**para_fmt)
         if has_list:
             p._apply_list(bullet, numbering)
