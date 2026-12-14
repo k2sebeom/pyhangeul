@@ -57,6 +57,7 @@ from ..page import (
 )
 from ..placement import Placement, to_hwp5_attr
 from ..placement import from_hwp5 as placement_from_hwp5
+from ..styles import StyleDocumentMixin, StyleMixin, StyleParagraphMixin
 from . import headerfooter as hf
 from . import heads
 from . import picture as pic
@@ -116,7 +117,8 @@ class DocInfo:
         self._id_rec = next((r for r in flat if r.tag == Tag.ID_MAPPINGS), None)
         self.id_mappings = IdMappings.parse(self._id_rec.payload) if self._id_rec else None
         self.char_shape_records = [r for r in flat if r.tag == Tag.CHAR_SHAPE]
-        self.styles = [Style.parse(r.payload) for r in flat if r.tag == Tag.STYLE]
+        self.style_records = [r for r in flat if r.tag == Tag.STYLE]
+        self.styles = [Style.parse(r.payload) for r in self.style_records]
         self.char_shapes = [CharShape.parse(r.payload) for r in self.char_shape_records]
         faces = [FaceName.parse(r.payload) for r in flat if r.tag == Tag.FACE_NAME]
         self.face_names: dict[str, list[FaceName]] = {}
@@ -129,6 +131,7 @@ class DocInfo:
     dirty = False
 
     def _insert_after(self, anchor: Record, rec: Record) -> None:
+        self.__dict__.pop("_ps_records", None)
         for root in self.roots:
             for r in root.walk():
                 if anchor in r.children:
@@ -283,6 +286,42 @@ class DocInfo:
                 return cs
         return 0
 
+    def set_style_refs(self, style_id: int, *, para: int | None = None, char: int | None = None):
+        """Point STYLE ``style_id`` at another paragraph and/or character shape."""
+        rec = self.style_records[style_id]
+        st = Style.parse(rec.payload)
+        rest = bytearray(st.rest)
+        if para is not None:
+            struct.pack_into("<H", rest, 4, para)
+        if char is not None:
+            struct.pack_into("<H", rest, 6, char)
+        rec.payload = rec.payload[: len(rec.payload) - len(st.rest)] + bytes(rest)
+        self.styles[style_id] = Style.parse(rec.payload)
+        self.dirty = True
+
+    def add_style(self, name: str, eng_name: str, base_id: int, para: int, char: int) -> int:
+        """Append a paragraph STYLE copied from ``base_id`` (its own next style)."""
+        new_id = len(self.style_records)
+        if new_id > 0xFF:
+            raise ValueError("HWP 5 documents hold at most 256 styles")
+        base = self.style_records[base_id]
+        rest = bytearray(Style.parse(base.payload).rest)
+        rest[0] &= ~0x07  # kind: paragraph style
+        rest[1] = new_id  # next style: itself (as Hancom's own paragraph styles)
+        struct.pack_into("<HH", rest, 4, para, char)
+
+        def wstr(v: str) -> bytes:
+            data = v.encode("utf-16-le")
+            return struct.pack("<H", len(data) // 2) + data
+
+        rec = Record(Tag.STYLE, base.level, wstr(name) + wstr(eng_name) + bytes(rest))
+        self._insert_after(self.style_records[-1], rec)
+        self.style_records.append(rec)
+        self.styles.append(Style.parse(rec.payload))
+        self._bump("style")
+        self.dirty = True
+        return new_id
+
     def find_style(self, *names: str) -> int | None:
         """Id of the first style whose Korean or English name is one of ``names``."""
         for i, s in enumerate(self.styles):
@@ -295,12 +334,23 @@ class DocInfo:
         return flat[para_shape_id].payload if 0 <= para_shape_id < len(flat) else b""
 
     def _para_shape_records(self) -> list[Record]:
-        return [r for root in self.roots for r in root.walk() if r.tag == Tag.PARA_SHAPE]
+        cached = self.__dict__.get("_ps_records")
+        if cached is None:
+            cached = [r for root in self.roots for r in root.walk() if r.tag == Tag.PARA_SHAPE]
+            self._ps_records = cached
+        return cached
 
     def para_format(self, para_shape_id: int) -> ParaFormat:
         data = self.para_shape_payload(para_shape_id)
         if not data:
             return ParaFormat()
+        cache = self.__dict__.setdefault("_pf_cache", {})
+        hit = cache.get(data)
+        if hit is None:
+            hit = cache[data] = self._parse_para_format(data)
+        return hit
+
+    def _parse_para_format(self, data: bytes) -> ParaFormat:
         ps = ParaShape.parse(data)
         kind = ps.attr3 & 0x1F if ps.has("attr3") else ps.field(0, 1)
         kind_name = _SPACING_NAMES.get(kind, "percent")
@@ -420,6 +470,7 @@ class DocInfo:
         return len(same) + 1
 
     def _insert_before(self, anchor: Record, rec: Record) -> None:
+        self.__dict__.pop("_ps_records", None)
         for root in self.roots:
             for r in root.walk():
                 if anchor in r.children:
@@ -496,7 +547,41 @@ def _half(raw: int) -> int:
     return (raw - 1) // 2 if raw & 1 else raw // 2
 
 
-class Hwp5Document(ListDocumentMixin):
+class Hwp5Style(StyleMixin):
+    """A STYLE record (by its position in DocInfo, which paragraphs refer to)."""
+
+    def __init__(self, doc: Hwp5Document, style_id: int):
+        self.doc, self.id = doc, style_id
+
+    @property
+    def _record(self) -> Style:
+        return self.doc.docinfo.styles[self.id]
+
+    @property
+    def name(self) -> str:
+        return self._record.name
+
+    @property
+    def eng_name(self) -> str:
+        return self._record.eng_name
+
+    @property
+    def kind(self) -> str:
+        """``"para"`` (문단 스타일) or ``"char"`` (글자 스타일)."""
+        rest = self._record.rest
+        return "char" if rest and rest[0] & 0x07 == 1 else "para"
+
+    def _para_ref(self) -> int:
+        return self._record.para_shape_id
+
+    def _char_ref(self) -> int:
+        return self._record.char_shape_id
+
+    def _set_refs(self, *, para: int | None = None, char: int | None = None) -> None:
+        self.doc.docinfo.set_style_refs(self.id, para=para, char=char)
+
+
+class Hwp5Document(ListDocumentMixin, StyleDocumentMixin):
     format = "hwp5"
 
     def __init__(self, file: Hwp5File):
@@ -566,6 +651,37 @@ class Hwp5Document(ListDocumentMixin):
     def add_paragraph(self, text: str = "", **fmt) -> Hwp5Paragraph:
         """Append a paragraph to the end of the last section."""
         return self.sections[-1].add_paragraph(text, **fmt)
+
+    # -- style hooks (see styles.py) ------------------------------------------------
+
+    def _style_list(self) -> list[Hwp5Style]:
+        return [Hwp5Style(self, i) for i in range(len(self.docinfo.styles))]
+
+    def _create_style(self, name, eng_name, base, para_ref, char_ref) -> Hwp5Style:
+        return Hwp5Style(self, self.docinfo.add_style(name, eng_name, base.id, para_ref, char_ref))
+
+    def _derive_para(self, base: int, **changes) -> int:
+        return self.docinfo.derive_para_shape(base, **changes)
+
+    def _replace_para_refs(self, paragraphs, new: int) -> None:
+        """Many paragraphs at once, re-chaining each paragraph list once (a style edit can
+        touch thousands of paragraphs)."""
+        for p in paragraphs:
+            p._replace_para_ref(new, rechain=False)
+        _rechain_all(self, paragraphs)
+
+    def _replace_char_refs(self, paragraphs, mapping: dict[int, int]) -> None:
+        changed = [p for p in paragraphs if p._replace_char_refs(mapping, rechain=False)]
+        _rechain_all(self, changed)
+
+    def _derive_char(self, base: int, **changes) -> int:
+        return self.docinfo.derive_char_shape(base, **changes)
+
+    def _para_format_of(self, ref: int) -> ParaFormat:
+        return self.docinfo.para_format(ref)
+
+    def _char_format_of(self, ref: int) -> CharFormat:
+        return self.docinfo.char_format(ref)
 
     def add_table(self, rows: int, cols: int, **kw) -> Hwp5Table:
         """Append a table (rows × cols, as wide as the column) at the end of the document."""
@@ -1027,7 +1143,7 @@ def _add_run_props(cls):
 _add_run_props(Hwp5Run)
 
 
-class Hwp5Paragraph(ListParagraphMixin):
+class Hwp5Paragraph(ListParagraphMixin, StyleParagraphMixin):
     def __init__(
         self,
         doc: Hwp5Document,
@@ -1086,13 +1202,48 @@ class Hwp5Paragraph(ListParagraphMixin):
         """
         if not changes:
             return
-        old = self.para_format
-        h = self.header
-        h.para_shape_id = self.doc.docinfo.derive_para_shape(h.para_shape_id, **changes)
-        self.record.payload = h.to_bytes()
-        _relayout(self.record, old, self.para_format)
-        self._rechain()
+        self._replace_para_ref(self.doc.docinfo.derive_para_shape(self.para_shape_id, **changes))
+
+    # -- style hooks (see styles.py) ------------------------------------------------
+
+    @property
+    def _style_ref(self) -> int:
+        return self.record.payload[10]  # PARA_HEADER: … para shape UINT16 @8, style BYTE @10
+
+    @property
+    def _para_ref(self) -> int:
+        return struct.unpack_from("<H", self.record.payload, 8)[0]
+
+    def _replace_para_ref(self, new: int, *, rechain: bool = True) -> None:
+        info = self.doc.docinfo
+        old = info.para_format(self._para_ref)
+        payload = bytearray(self.record.payload)
+        struct.pack_into("<H", payload, 8, new)
+        self.record.payload = bytes(payload)
+        _relayout(self.record, old, info.para_format(new))
+        if rechain:
+            self._rechain()
         self._mark_dirty()
+
+    def _replace_char_refs(self, mapping: dict[int, int], *, rechain: bool = True) -> bool:
+        tokens = self._tokens()
+        if not any(t.cs in mapping for t in tokens):
+            return False
+        for t in tokens:
+            t.cs = mapping.get(t.cs, t.cs)
+        self._commit(tokens, rechain=rechain)
+        return True
+
+    def _apply_style(self, style: Hwp5Style) -> None:
+        h = self.header
+        h.style_id = style.id
+        self.record.payload = h.to_bytes()
+        self._replace_para_ref(style._para_ref())
+        cs = style._char_ref()
+        tokens = self._tokens()
+        for t in tokens:
+            t.cs = cs
+        self._commit(tokens or [char_token(PARA_BREAK, cs)])
 
     @property
     def _list_key(self) -> Record:
@@ -1289,9 +1440,20 @@ class Hwp5Paragraph(ListParagraphMixin):
         if self.container is None:
             raise ValueError("this paragraph is not in an editable list")
         page_break = fmt.pop("page_break", False)
+        style = fmt.pop("style", None)
+        if style is not None:
+            style = self.doc.styles[style]
+            if style.kind != "para":
+                raise ValueError(f"{style.name!r} is a character style")
         fmt, bullet, numbering, has_list = split_list_keywords(fmt)
         fmt, para_fmt = split_format(fmt)
         rec = new_paragraph_record(self.record, self.record.level)
+        if style is not None:
+            h = ParaHeader.parse(rec.payload)
+            old_fmt = self.doc.docinfo.para_format(h.para_shape_id)
+            h.style_id, h.para_shape_id = style.id, style._para_ref()
+            rec.payload = h.to_bytes()
+            _relayout(rec, old_fmt, style.para_format)
         # New text uses the style's character shape (like a fresh "Normal" paragraph),
         # not whatever direct formatting the reference paragraph happens to carry.
         cs = self.doc.docinfo.style_char_shape(ParaHeader.parse(rec.payload).style_id)
@@ -1300,6 +1462,8 @@ class Hwp5Paragraph(ListParagraphMixin):
         p = Hwp5Paragraph(self.doc, rec, self.section, self.container)
         if text or fmt:
             p.add_run(text, **fmt)
+        elif style is not None:
+            p._commit(p._tokens())  # line height of the style's font
         p.set_para_format(**para_fmt)
         if has_list:
             p._apply_list(bullet, numbering)
@@ -1434,7 +1598,7 @@ class Hwp5Paragraph(ListParagraphMixin):
     def _tab_data(self, tokens: list[Token]) -> bytes:
         return next((t.seg.data for t in tokens if t.code == TAB and t.seg), DEFAULT_TAB_DATA)
 
-    def _commit(self, tokens: list[Token]) -> None:
+    def _commit(self, tokens: list[Token], *, rechain: bool = True) -> None:
         first = next((t.cs for t in tokens if t.is_text), tokens[0].cs if tokens else 0)
         info = self.doc.docinfo
         write_tokens(
@@ -1444,7 +1608,8 @@ class Hwp5Paragraph(ListParagraphMixin):
             size_of=lambda cs: info.char_format(cs).size,
             gap=self.para_format.line_spacing.gap,
         )
-        self._rechain()
+        if rechain:
+            self._rechain()
         self._mark_dirty()
 
     def _mark_dirty(self) -> None:
@@ -2005,7 +2170,7 @@ def _relayout(para: Record, old: ParaFormat, new: ParaFormat) -> None:
     segs = parse_line_segs(rec.payload) if rec else []
     if not segs:
         return
-    has_objects = bool(ParaHeader.parse(para.payload).ctrl_mask & (1 << OBJECT))
+    has_objects = bool(struct.unpack_from("<I", para.payload, 4)[0] & (1 << OBJECT))
     out = []
     for seg in segs:
         width = seg.horz_pos + seg.horz_size + old.right
@@ -2021,7 +2186,7 @@ def _relayout(para: Record, old: ParaFormat, new: ParaFormat) -> None:
     rec.payload = serialize_line_segs(out)
 
 
-def rechain(paras: list[Record], start: Record, para_format) -> None:
+def rechain(paras: list[Record], start: Record, para_format, *, index: int | None = None) -> int:
     """Recompute cached vertical positions from paragraph ``start`` on.
 
     Each line starts below the previous one (``vpos + height + gap``); a paragraph's first
@@ -2030,11 +2195,12 @@ def rechain(paras: list[Record], start: Record, para_format) -> None:
     positions are already right, and where a new page or column starts: Hancom never sets
     the line flags for that (bits 0/1 are clear in all 149,780 corpus lines); its cached
     position goes back instead, to 0 in 16,466 of 16,482 cases, and the paragraph header
-    carries the page/column break of a hard break (Ctrl+Enter).
+    carries the page/column break of a hard break (Ctrl+Enter). Returns the index of the
+    paragraph it stopped before.
     """
-    idx = next((i for i, p in enumerate(paras) if p is start), None)
+    idx = index if index is not None else next((i for i, p in enumerate(paras) if p is start), None)
     if idx is None:
-        return
+        return -1
     prev_end = None
     if idx > 0:
         prev_segs = _segs(paras[idx - 1])
@@ -2046,17 +2212,18 @@ def rechain(paras: list[Record], start: Record, para_format) -> None:
     for i, p in enumerate(paras[idx:]):
         segs = _segs(p)
         if not segs:
-            return
-        h = ParaHeader.parse(p.payload)
-        fmt = para_format(h.para_shape_id)
-        new_page = bool(h.break_type & _PAGE_OR_COLUMN_BREAK) or bool(
+            return idx + i
+        # PARA_HEADER: para shape UINT16 @8, break type BYTE @11 (no full parse: hot loop)
+        shape_id, break_type = struct.unpack_from("<H", p.payload, 8)[0], p.payload[11]
+        fmt = para_format(shape_id)
+        new_page = bool(break_type & _PAGE_OR_COLUMN_BREAK) or bool(
             segs[0].flags & FIRST_LINE_FLAGS
         )
         top = segs[0].vert_pos
         if i > 0 and (top == 0 or (prev_top is not None and top <= prev_top)):
             new_page = True  # at the top, or not below its predecessor: on the next page
         if new_page and i > 0:
-            return
+            return idx + i
         if i > 0:
             prev_top = top
         vpos = segs[0].vert_pos if new_page or prev_end is None else prev_end + fmt.space_before
@@ -2071,17 +2238,40 @@ def rechain(paras: list[Record], start: Record, para_format) -> None:
             out.append(replace(seg, vert_pos=vpos))
             vpos += seg.vert_size + seg.spacing
         if i > 0 and not changed:
-            return
+            return idx + i
         p.child(Tag.PARA_LINE_SEG).payload = serialize_line_segs(out)
         if page_start:
-            return
+            return idx + i + 1
         prev_end = max(vpos, _object_bottom(p, out[0].vert_pos)) + fmt.space_after
+    return len(paras)
+
+
+def _rechain_all(doc, paragraphs) -> None:
+    """Re-chain the lists holding ``paragraphs`` (Hwp5Paragraph), once per list."""
+    groups: dict[int, tuple] = {}
+    for p in paragraphs:
+        if p.container is not None:
+            key = (id(p.container.records), id(p.container.header))
+            groups.setdefault(key, (p.container, []))[1].append(p.record)
+    for container, records in groups.values():
+        rechain_many(container.paras(), records, doc.docinfo.para_format)
+
+
+def rechain_many(paras: list[Record], starts: list[Record], para_format) -> None:
+    """``rechain`` from each of ``starts`` (paragraphs of ``paras`` whose lines changed),
+    walking each stretch once: a start already passed by an earlier re-chain is done."""
+    index = {id(p): i for i, p in enumerate(paras)}
+    reached = -1
+    for i in sorted(index[id(r)] for r in starts if id(r) in index):
+        if i < reached:
+            continue
+        reached = rechain(paras, paras[i], para_format, index=i)
 
 
 def _line_end(p: Record, segs: list, para_format) -> int:
     """Where the next paragraph's first line starts, by ``p``'s cached lines."""
     last = segs[-1]
-    after = para_format(ParaHeader.parse(p.payload).para_shape_id).space_after
+    after = para_format(struct.unpack_from("<H", p.payload, 8)[0]).space_after
     end = last.vert_pos + last.vert_size + last.spacing
     return max(end, _object_bottom(p, segs[0].vert_pos)) + after
 

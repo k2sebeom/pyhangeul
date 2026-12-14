@@ -238,6 +238,8 @@ def _line_sizes(tokens, line_starts, size_of) -> list[int]:
             sizes[line] = max(sizes[line], size_of(t.cs))
         pos += t.width
     fallback = max(sizes) or 0
+    if not fallback:  # no text at all: the line is as tall as the paragraph end's font
+        fallback = max((size_of(t.cs) for t in tokens if t.code in (10, 13)), default=0)
     return [s or fallback for s in sizes] if fallback else []
 
 

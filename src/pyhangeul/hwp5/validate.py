@@ -70,6 +70,7 @@ def check_document(doc: Hwp5Document) -> list[str]:
         if any(section_tail_start(p) is not None for p in body[:-1]):
             problems.append(f"{ctx}: memo list is not under the section's last paragraph")
     _check_heads(info, counts, problems)
+    _check_styles(info, limits, problems)
     _check_pictures(doc, problems)
     for s in doc.sections:
         _check_page(s, problems)
@@ -335,3 +336,23 @@ def _check_paragraph(p: Record, h: ParaHeader, ctx: str, limits, problems) -> No
 
 
 __all__ = ["CellListHeader", "CharShape", "check_document"]
+
+
+def _check_styles(info, limits, problems: list[str]) -> None:
+    """STYLE records point at existing shapes and next styles; names are unique (true for
+    every Hancom-written file in the corpus)."""
+    seen: set[str] = set()
+    n = len(info.styles)
+    for i, st in enumerate(info.styles):
+        if len(st.rest) < 8:
+            continue
+        kind, nxt = st.rest[0] & 0x07, st.rest[1]
+        if kind == 0 and not 0 <= st.para_shape_id < limits["para_shape"]:
+            problems.append(f"DocInfo: STYLE {i} para shape {st.para_shape_id} out of range")
+        if not 0 <= st.char_shape_id < limits["char_shape"]:
+            problems.append(f"DocInfo: STYLE {i} char shape {st.char_shape_id} out of range")
+        if nxt >= n:
+            problems.append(f"DocInfo: STYLE {i} next style {nxt} out of range")
+        if st.name in seen:
+            problems.append(f"DocInfo: two styles are named {st.name!r}")
+        seen.add(st.name)

@@ -62,6 +62,7 @@ from ..page import (
 )
 from ..placement import Placement, hwpx_object_attrs, hwpx_pos_attrs
 from ..placement import from_hwpx as placement_from_hwpx
+from ..styles import StyleDocumentMixin, StyleMixin, StyleParagraphMixin
 from . import headerfooter as hwpx_hf
 from . import picture as hwpx_picture
 from . import table as hwpx_table
@@ -176,6 +177,25 @@ class Header:
             ):
                 return el
         return None
+
+    def style_elements(self) -> list[Element]:
+        lst = self._ref_list_child("styles")
+        return children(lst, "style") if lst is not None else []
+
+    def add_style(self, name: str, eng_name: str, base: Element, para: str, char: str) -> Element:
+        """Append a ``hh:style`` copied from ``base`` (its own next style; ids stay 0..n-1)."""
+        lst = self._ref_list_child("styles")
+        new_id = str(len(children(lst, "style")))
+        el = copy.deepcopy(base)
+        for k, v in (
+            ("id", new_id), ("type", "PARA"), ("name", name), ("engName", eng_name),
+            ("paraPrIDRef", para), ("charPrIDRef", char), ("nextStyleIDRef", new_id),
+        ):  # fmt: skip
+            el.set(k, v)
+        lst.append(el)
+        lst.set("itemCnt", str(len(children(lst, "style"))))
+        self.dirty = True
+        return el
 
     def style_char_pr(self, style_id: str | None) -> str | None:
         for el in self.root.iter():
@@ -619,7 +639,44 @@ def _set_flag(el: Element, name: str, on: bool) -> None:
         el.remove(cur)
 
 
-class HwpxDocument(ListDocumentMixin):
+class HwpxStyle(StyleMixin):
+    """An ``hh:style`` (paragraphs refer to it by ``styleIDRef``)."""
+
+    def __init__(self, doc: HwpxDocument, el: Element):
+        self.doc, self.element = doc, el
+
+    @property
+    def id(self) -> int:
+        return _int(self.element.get("id"))
+
+    @property
+    def name(self) -> str:
+        return self.element.get("name", "")
+
+    @property
+    def eng_name(self) -> str:
+        return self.element.get("engName", "")
+
+    @property
+    def kind(self) -> str:
+        """``"para"`` (문단 스타일) or ``"char"`` (글자 스타일)."""
+        return "char" if self.element.get("type") == "CHAR" else "para"
+
+    def _para_ref(self) -> str:
+        return self.element.get("paraPrIDRef", "0")
+
+    def _char_ref(self) -> str:
+        return self.element.get("charPrIDRef", "0")
+
+    def _set_refs(self, *, para: str | None = None, char: str | None = None) -> None:
+        if para is not None:
+            self.element.set("paraPrIDRef", para)
+        if char is not None:
+            self.element.set("charPrIDRef", char)
+        self.doc.header.dirty = True
+
+
+class HwpxDocument(ListDocumentMixin, StyleDocumentMixin):
     format = "hwpx"
 
     def __init__(self, pkg: HwpxPackage):
@@ -691,6 +748,28 @@ class HwpxDocument(ListDocumentMixin):
 
     def add_paragraph(self, text: str = "", **fmt) -> HwpxParagraph:
         return self.sections[-1].add_paragraph(text, **fmt)
+
+    # -- style hooks (see styles.py) ------------------------------------------------
+
+    def _style_list(self) -> list[HwpxStyle]:
+        return [HwpxStyle(self, el) for el in self.header.style_elements()]
+
+    def _create_style(self, name, eng_name, base, para_ref, char_ref) -> HwpxStyle:
+        return HwpxStyle(
+            self, self.header.add_style(name, eng_name, base.element, para_ref, char_ref)
+        )
+
+    def _derive_para(self, base: str, **changes) -> str:
+        return self.header.derive_para_pr(base, **changes)
+
+    def _derive_char(self, base: str, **changes) -> str:
+        return self.header.derive_char_pr(base, **changes)
+
+    def _para_format_of(self, ref: str) -> ParaFormat:
+        return self.header.para_format(ref)
+
+    def _char_format_of(self, ref: str) -> CharFormat:
+        return self.header.char_format(ref)
 
     def add_table(self, rows: int, cols: int, **kw) -> HwpxTable:
         """Append a table (rows × cols, as wide as the column) at the end of the document."""
@@ -1078,7 +1157,7 @@ def _add_run_props(cls):
 _add_run_props(HwpxRun)
 
 
-class HwpxParagraph(ListParagraphMixin):
+class HwpxParagraph(ListParagraphMixin, StyleParagraphMixin):
     def __init__(self, doc: HwpxDocument, el: Element):
         self.doc, self.element = doc, el
 
@@ -1104,7 +1183,37 @@ class HwpxParagraph(ListParagraphMixin):
         """Change paragraph formatting, e.g. ``p.set_para_format(align="center")``."""
         if not changes:
             return
-        self.element.set("paraPrIDRef", self.doc.header.derive_para_pr(self.para_pr_id, **changes))
+        self._replace_para_ref(self.doc.header.derive_para_pr(self.para_pr_id, **changes))
+
+    # -- style hooks (see styles.py) ------------------------------------------------
+
+    @property
+    def _style_ref(self) -> int:
+        return _int(self.element.get("styleIDRef"))
+
+    @property
+    def _para_ref(self) -> str:
+        return self.element.get("paraPrIDRef", "0")
+
+    def _replace_para_ref(self, new: str) -> None:
+        self.element.set("paraPrIDRef", new)
+        self._touched()
+
+    def _replace_char_refs(self, mapping: dict[str, str]) -> None:
+        changed = False
+        for run in children(self.element, "run"):
+            new = mapping.get(run.get("charPrIDRef"))
+            if new is not None:
+                run.set("charPrIDRef", new)
+                changed = True
+        if changed:
+            self._touched()
+
+    def _apply_style(self, style: HwpxStyle) -> None:
+        self.element.set("styleIDRef", str(style.id))
+        self.element.set("paraPrIDRef", style._para_ref())
+        for run in children(self.element, "run"):
+            run.set("charPrIDRef", style._char_ref())
         self._touched()
 
     @property
@@ -1205,12 +1314,20 @@ class HwpxParagraph(ListParagraphMixin):
         ``page_break=True`` starts it on a new page; ``bullet="-"`` / ``numbering=0`` (a level or
         a ``Numbering``) give it a head, ``bullet=None`` drops the one it would inherit."""
         page_break = fmt.pop("page_break", False)
+        style = fmt.pop("style", None)
+        if style is not None:
+            style = self.doc.styles[style]
+            if style.kind != "para":
+                raise ValueError(f"{style.name!r} is a character style")
         fmt, bullet, numbering, has_list = split_list_keywords(fmt)
         fmt, para_fmt = split_format(fmt)
         el = _make(self.element, "p", id="0")  # Hancom's attribute order: id first
         for k in ("paraPrIDRef", "styleIDRef"):
             if self.element.get(k) is not None:
                 el.set(k, self.element.get(k))
+        if style is not None:
+            el.set("paraPrIDRef", style._para_ref())
+            el.set("styleIDRef", str(style.id))
         for k in ("pageBreak", "columnBreak", "merged"):
             el.set(k, "0")
         self.element.addnext(el)

@@ -65,6 +65,7 @@ def check_document(doc: HwpxDocument) -> list[str]:
         _check_para_pr(pp, problems)
         _check_heading(pp, ids, problems)
     _check_head_definitions(header, problems)
+    _check_styles(header, ids, problems)
 
     for sec in doc.sections:
         _check_section(sec, ids, problems)
@@ -270,3 +271,22 @@ def _check_placement(part: str, el, problems) -> None:
             ok = False
         if not ok:
             problems.append(f"{part}: {name} pos@{attr}={v!r} is not a 32-bit number")
+
+
+def _check_styles(header, ids, problems) -> None:
+    """A paragraph style points at existing paraPr/charPr and next style; style names are
+    unique (true for every Hancom-written file in the corpus; character styles carry
+    paraPrIDRef values that are not paraPr ids, so only their charPr is checked)."""
+    seen: set[str] = set()
+    for st in (e for e in header.iter() if localname(e.tag) == "style"):
+        sid, name = st.get("id"), st.get("name", "")
+        refs = [("charPrIDRef", "charPr"), ("nextStyleIDRef", "style")]
+        if st.get("type", "PARA") == "PARA":
+            refs.append(("paraPrIDRef", "paraPr"))
+        for attr, target in refs:
+            v = st.get(attr)
+            if v is not None and target in ids and v not in ids[target]:
+                problems.append(f"header: style {sid} {attr}={v} does not exist")
+        if name in seen:
+            problems.append(f"header: two styles are named {name!r}")
+        seen.add(name)
