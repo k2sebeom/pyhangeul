@@ -1,5 +1,6 @@
 """Seeded random edits over the whole corpus; every result must validate and re-read."""
 
+import contextlib
 import io
 import random
 
@@ -50,6 +51,9 @@ def _merge_or_split(t, rng: random.Random) -> None:
 
 
 def _edit(doc, rng: random.Random) -> list[str]:
+    for f in list(doc.fields)[:2]:  # fill Hancom's click-here fields
+        with contextlib.suppress(ValueError):  # fields over several paragraphs can't be set
+            f.value = "필드채움"
     for t in doc.tables[:1]:
         _merge_or_split(t, rng)
         rng.choice(t.cells).text = "셀\n편집"
