@@ -394,6 +394,36 @@ def placement_doc(fmt):
     )
 
 
+def shapes_doc(fmt):
+    from pyhangeul import Border, Placement
+
+    d = pyhangeul.new(fmt)
+    d.paragraphs[0].text = "도형 확인 문서: 제목 아래 0.4 mm 남색 선"
+    d.add_line(border=Border("solid", mm(0.4), "#1F4E79"))
+    d.add_textbox(
+        "핵심 요약\n□ 시범 운영 결과 만족도가 높았다(4.5점/5점).\n"
+        "□ 다음 해에는 대상 기관을 12곳에서 30곳으로 넓히고, 운영 지침을 고쳐 배포한다.",
+        fill="#F2F2F2",
+    )
+    box = d.shapes[-1]
+    box.add_paragraph("※ 굵은 글: 상자 안 문단도 서식이 있다", bold=True)
+    box.fit_height()
+    d.add_paragraph("빨간 사각형(선 없음, 30 × 10 mm):")
+    d.add_rect(mm(30), mm(10), border=None, fill="#FF0000")
+    d.add_textbox(
+        "글 앞 상자", width=mm(40), border=Border("dash", mm(0.25)), vertical_align="top",
+        placement=Placement(wrap="in_front_of_text", vert_rel="paper", horz_rel="paper",
+                            horz_align="right", vert_offset=mm(20), horz_offset=mm(20),
+                            allow_overlap=True, flow_with_text=False),
+    )  # fmt: skip
+    d.add_paragraph("마지막 문단: 위 상자들과 겹치지 않는다")
+    return d, (
+        "제목 아래 본문 폭의 0.4 mm 남색 가로선. 회색 바탕 글상자(0.12 mm 테두리, 세로 가운데)에 "
+        "4문단이 다 보이고(마지막은 굵게) 잘리지 않음. 선 없는 빨간 30×10 mm 사각형. 쪽 오른쪽 위 "
+        "(종이 기준 20 mm 안쪽)에 점선 글상자가 글 앞으로 겹침. 글상자 글을 고칠 수 있음"
+    )
+
+
 def styles_doc(fmt):
     from pyhangeul import gongmun
 
@@ -503,6 +533,21 @@ def corpus_edits():
             d.headers[0].text = "pyhangeul이 바꾼 머리말"
             d.add_footer("pyhangeul이 추가한 짝수 쪽 꼬리말", page="even")
         yield rel.replace("/", "_"), d, what
+    for fmt in ("hwp", "hwpx"):  # text boxes Hancom drew
+        rel = f"hwp2hwpx/test/rectangle/from.{fmt}"
+        if not (REFERENCES / rel).exists():
+            continue
+        d = pyhangeul.open(REFERENCES / rel)
+        box = next(s for s in d.shapes if s.is_text_box)
+        box.text = "pyhangeul이 바꾼\n글상자 글"
+        yield (
+            rel.replace("/", "_"),
+            d,
+            (
+                "사각형 문서: 맨 아래 글상자의 글이 두 줄(pyhangeul이 바꾼 / 글상자 글)로 바뀌고 "
+                "다른 사각형은 그대로"
+            ),
+        )
 
 
 def press_release_hwp5():
@@ -596,6 +641,7 @@ def main() -> None:
         ("table_merge", table_merge_doc),
         ("lists", lists_doc),
         ("placement", placement_doc),
+        ("shapes", shapes_doc),
         ("styles", styles_doc),
         ("form", form_doc),
     )

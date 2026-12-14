@@ -39,5 +39,8 @@ Notes for coding agents working on pyhangeul.
   break), so a long new paragraph claims less height than Hancom will draw. If Hancom trusts the
   cache, text below could overlap. HWPX is not affected (Hancom lays it out again on open).
   Confirm with the samples from `scripts/make-hancom-check.py`.
+- Text boxes: Hancom does not grow a text box with its text. `add_textbox` estimates the
+  height from the text (character widths guessed, no real line breaking), so a long text may
+  be cut off; check the `shapes` sample from `scripts/make-hancom-check.py`.
 - No output has been opened in real Hancom yet. Results of the manual check should feed back into
   validator rules and `docs/hwp5/hancom-verified-rules.md`.

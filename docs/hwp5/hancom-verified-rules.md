@@ -191,6 +191,22 @@ pyhangeul은 원본 크기 = 현재 크기로 만들어 변환 행렬을 모두 
 | HWP5 줄 캐시 | 자리 차지·문단 기준 개체가 있는 문단의 줄은 보통 글 줄이다(높이 = 글자 크기, 개체 높이가 아님). 다음 문단 첫 줄 위치 = 이 문단 첫 줄 위치 + 세로 오프셋 + 개체 높이 + 바깥 위·아래 여백(코퍼스 19개 중 18개), 문단 자신의 줄이 더 아래에서 끝나면 그 아래. 어울림·글 앞/뒤 개체는 줄 높이와 다음 문단 위치에 영향을 주지 않는다고 본다(어울림 옆 글의 줄 너비는 계산하지 않는다, 한컴 확인 필요) |
 | 검증기 | HWP5 세로 기준·정렬·본문 배치 코드가 범위 안, HWPX 이름이 위 목록 안, 오프셋이 32비트 수(코퍼스 1569개 통과) |
 
+## 도형·글상자·묶음·차트
+
+`doc.shapes`(종류·크기·배치·선·채우기·글), `doc.charts`, `add_line` / `add_rect` / `add_textbox`. hwp2hwpx 쌍 12개에서 두 포맷으로 읽은 값(종류, 크기, 선, 채우기, 글, 묶음 구성, 배치)이 모두 같다(바깥 여백만 다름: 기울인 그림자는 HWP5 바깥 여백에 들어가고 HWPX에는 없다).
+
+| 항목 | 규칙 | 근거 |
+|---|---|---|
+| HWP5 구조 | `CTRL_HEADER 'gso '` 아래 `SHAPE_COMPONENT` 하나. 그 아래 종류 레코드(`$rec` → `SHAPE_COMPONENT_RECTANGLE`, `$lin` → `_LINE` …, 묶음 `$con`은 자기 레코드 없이 구성원의 `SHAPE_COMPONENT`들). 글상자는 `LIST_HEADER` + 문단이 종류 레코드 앞. 문단은 `LIST_HEADER`와 같은 레벨(컨트롤 + 3) | 코퍼스 전부(검증기 규칙) |
+| `SHAPE_COMPONENT` | 최상위 개체는 종류 id 두 번, 묶음 구성원은 한 번. 오프셋·묶음 수준 0, 버전 1, 원래 크기 = 현재 크기, 속성 0x00080000(글상자는 bit 24도: 0x01080000), 회전 중심 = 가운데, 행렬 한 벌(단위 행렬). 이어서 선 색·굵기·속성(bit 0-5 선 종류, 6-9 끝 모양 1 = 평면, 22-29 화살표 크기 중간, 30-31 화살표 채움; 0xD1000040 + 종류), 외곽선 0, 채우기(종류 0 = 없음: 종류 + 추가 길이 8바이트, 1 = 색: 면 색·무늬 색·무늬 −1·추가 길이 0·투명도 21바이트), 그림자 없음(색 #B2B2B2), 인스턴스 id(= CTRL_HEADER의 것 + 1, 하위 30비트), 선·그림자 투명도. 채운 사각형 252바이트, 선·채움 없는 사각형 239바이트 | hwp2hwpx `rectangle`·`line`(5.1.1.0) |
+| 공통 속성 | 글자처럼 취급하는 글상자는 0x042A2311(글자처럼, 자리 차지, 문단 기준, 크기 절대, 그림 번호). 설명 글(`사각형입니다.`)은 없어도 된다 | kordoc `textbox-nested.hwp` |
+| 글상자 `LIST_HEADER` | 33바이트: 문단 수, 속성(bit 5-6 세로 정렬: 0 위, 1 가운데, 2 아래), 안 여백 4 × UINT16(한컴 기본 283 = 1 mm), 마지막 너비 = 상자 너비, 0 13바이트. 줄 캐시는 vpos 0부터, 너비 = 상자 너비 − 좌우 여백(한컴은 2-3 작게 쓴다) | 코퍼스 5.0.3+ |
+| 선 없음 | 한컴은 선 종류 0(HWPX `NONE`)에 굵기 33을 그대로 둔다(HWPX 64개) | 코퍼스 |
+| HWPX | `hp:rect` / `hp:line` 자식 순서: offset orgSz curSz flip rotationInfo renderingInfo lineShape [hc:fillBrush] shadow [drawText] hc:pt0-3 (선: hc:startPt hc:endPt) sz pos outMargin [shapeComment]. 크기를 바꾸지 않은 도형의 `curSz`는 0 × 0. 글상자 `hp:drawText lastWidth name="" editable="0"` > `hp:subList`(vertAlign, textWidth/Height 0) + `hp:textMargin` | 코퍼스 700여 개 |
+| 차트 | HWPX: `hp:switch/hp:case`(ooxmlchart 이름공간) 안의 `hp:chart chartIDRef="Chart/chart1.xml"`(OOXML 차트 파트, 계열·항목·값), `hp:default`에는 OLE 대체본. HWP5: OLE 개체 안에 `Contents` 스트림 하나(한컴 고유 `VtChart` 형식) — 알아보기만 하고 값은 읽지 않는다 | python-hwpx 픽스처, hwplib `차트.hwp` |
+| 글상자 높이 | 한컴은 글상자를 글에 맞게 늘리지 않는다(넘친 글은 가려진다). `add_textbox`는 높이를 안 주면 글 폭을 어림해(한글·한자 = 글자 크기, 그 밖 = 절반) 줄 수 × 줄 간격 + 여백 + 1 mm로 정한다. `fit_height()`로 다시 맞춘다 | 한컴 확인 필요 |
+| 검증기 | HWP5: `SHAPE_COMPONENT`가 하나, 캡션 밖에 문단 없음, 종류 레코드가 있음, 글상자 문단 수 = 선언. HWPX: 사각형 꼭짓점 4개, 선 끝점, 타원 중심·축, 알려진 선 종류, 글상자 `subList`에 문단(코퍼스 1569개 통과) | 코퍼스 |
+
 ## 머리말/꼬리말
 
 한컴이 저장한 코퍼스(HWP5 4개 파일 9개, HWPX 32개 파일 45개)에서 확인했다. HWPX는 같은 구조를 XML로 적는다.

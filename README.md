@@ -107,6 +107,18 @@ t = doc.add_table(1, 1, placement=Placement(horz_align="right", vert_offset=mm(2
 cell.add_picture("직인.png", placement=Placement(wrap="in_front_of_text", allow_overlap=True))
 doc.paragraphs[0].add_picture("사진.png", placement="square")  # 어울림
 t.placement = Placement.inline()  # 다시 글자처럼 취급. t.placement로 읽기(vert_rel, horz_rel …)
+# 도형: 선·사각형·글상자 만들기(글자처럼 취급, placement로 따로 놓기), 읽기, 차트 값
+from pyhangeul import Border
+
+doc.add_line(border=Border("solid", mm(0.4), "#1F4E79"))  # 제목 아래 구분선(본문 폭)
+box = doc.add_textbox("핵심 요약\n□ …", fill="#F2F2F2")  # 높이는 글에 맞춰 어림한다
+box.add_paragraph("※ 굵게", bold=True)
+box.fit_height()  # 상자 안 문단도 보통 문단처럼
+doc.add_rect(mm(30), mm(10), border=None, fill="#FF0000")
+for s in doc.shapes:  # 그림·묶음·OLE·차트 포함, s.children(묶음 구성원), s.line, s.fill
+    print(s.kind, s.width, s.height, s.text, s.placement)
+for c in doc.charts:  # HWPX: c.chart.type, c.chart.series[0].values (HWP 5 차트는 None)
+    print(c.chart)
 # 쪽 설정: 용지·방향·여백, 쪽 번호, 쪽 나누기
 from pyhangeul import PageMargins, PageNumber
 
