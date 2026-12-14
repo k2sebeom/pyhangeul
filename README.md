@@ -156,6 +156,17 @@ pyhangeul.convert("보고서.hwp", "보고서.hwpx")  # Conversion(data, warning
 hx = doc.to_hwpx()  # 메모리에서 HwpxDocument로, hx.conversion_warnings
 ```
 
+### 예제: 보도자료·개조식 보고서·기안문
+
+`scripts/examples/`에 공무원 문서 세 가지를 공개 API만으로 만드는 예제가 있다(XML·레코드를 직접 고치지 않는다).
+두 포맷 모두 검증기와 독립 구현(olefile, python-hwpx, hwplib/hwpxlib)을 통과하는지 `tests/test_examples.py`가 확인한다.
+
+```sh
+uv run python scripts/examples/press_release.py out/  # 보도자료: 보도일시 표, 핵심 요약 글상자, □ ○ - 본문, 자료·담당 부서 표
+uv run python scripts/examples/report.py out/         # 개조식 보고서: 제목 상자, □ ○ - ㆍ 항목, 일정 표, 붙임, 끝.
+uv run python scripts/examples/draft.py out/          # 기안문(별지 제1호서식): 수신·제목, 1. 가. 1) 항목, 붙임, 발신명의, 결재 칸
+```
+
 ### 한글 호환성 검증 (1단계)
 
 한컴 오피스 없이 돌리는 검사다. 최종 확인은 한글로 직접 열어 보는 것이다.

@@ -622,6 +622,37 @@ def conversions():
             )
 
 
+EXAMPLES = {
+    "press_release": (
+        "보도자료 예제: 보도일시 표(왼쪽 칸 하늘색), 가운데 제목·부제, 남색 선, 회색 핵심 요약 "
+        "글상자(글이 다 보임), □ ○ - 항목이 2타씩 들여 쓰이고 둘째 줄이 내용 첫 글자에 맞음, "
+        '제목 행이 하늘색인 자료 표, 담당 부서 표(세로 병합), 아래 가운데 쪽 번호 "- 1 -"'
+    ),
+    "report": (
+        "개조식 보고서 예제: 하늘색 제목 상자(1×1 표, 0.4 mm 테두리), 오른쪽 날짜·부서, "
+        "□ ○ - ㆍ 항목(휴먼명조 15 pt), ※ 참고, 추진 일정 표, 2쪽에 붙임 표와 그 아래 "
+        '"  끝.", 머리말, 쪽 번호'
+    ),
+    "draft": (
+        "기안문 예제(별지 제1호서식): 가운데 행정기관명, 수신·(경유)·제목, 선, 1. 가. 1) 항목, "
+        '붙임 1. 2.(2.가 1. 아래에 맞음)와 "  끝.", 발신명의, 선, 테두리 없는 '
+        "기안자·검토자·결재권자 칸, 협조자·시행·주소·연락처 줄"
+    ),
+}
+
+
+def examples():
+    import importlib.util
+
+    for name, what in EXAMPLES.items():
+        path = Path(__file__).parent / "examples" / f"{name}.py"
+        spec = importlib.util.spec_from_file_location(f"example_{name}", path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        for fmt in ("hwp", "hwpx"):
+            yield f"{name}.{fmt}", module.build(fmt), what
+
+
 def main() -> None:
     out = Path(sys.argv[1] if len(sys.argv) > 1 else "hancom-check")
     out.mkdir(parents=True, exist_ok=True)
@@ -651,6 +682,10 @@ def main() -> None:
             path = out / f"{name}.{fmt}"
             d.save(path)
             lines.append(f"| {path.name} | {what} |")
+    for file_name, d, what in examples():
+        path = out / f"example_{file_name}"
+        d.save(path)
+        lines.append(f"| {path.name} | {what} |")
     for name, d, what in [*corpus_edits(), *field_edits()]:
         path = out / f"edited_{name}"
         d.save(path)
