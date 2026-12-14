@@ -103,6 +103,17 @@ def _b64(s: str) -> str:
     return base64.b64decode(s).decode("utf-8", "replace")
 
 
+class Place(NamedTuple):
+    treat_as_char: bool
+    wrap: str  # HWPX names: SQUARE, TOP_AND_BOTTOM …
+    vert_rel: str
+    horz_rel: str
+    vert_align: str
+    horz_align: str
+    vert_offset: int  # as the library reads it (HWPX: unsigned 32-bit)
+    horz_offset: int
+
+
 class Result(NamedTuple):
     ok: bool
     text: str  # extracted text, or the error message
@@ -114,6 +125,7 @@ class Result(NamedTuple):
     pages: list[Page]
     breaks: list[list[bool]]  # per section, the page-break flag of each body paragraph
     heads: list[Head]  # paragraph heads of the top-level body paragraphs
+    places: list[Place]  # placement of each picture/table, in reading order
 
 
 def java_read_full(paths: list[Path]) -> dict[str, tuple[bool, str, list[Picture]]]:
@@ -133,8 +145,8 @@ def java_read_results(paths: list[Path]) -> dict[str, Result]:
             timeout=900,
         )
         for line in res.stdout.splitlines():
-            fields = [*line.split("\t", 10), "", "", "", "", "", "", "", "", ""]
-            status, path, payload, pics, hfs, tbls, prs, chs, pgs, brks, hds = fields[:11]
+            fields = [*line.split("\t", 11), "", "", "", "", "", "", "", "", "", ""]
+            status, path, payload, pics, hfs, tbls, prs, chs, pgs, brks, hds, plc = fields[:12]
             if status == "OK":
                 found = []
                 for item in filter(None, pics.split(";")):
@@ -178,12 +190,17 @@ def java_read_results(paths: list[Path]) -> dict[str, Result]:
                     paras_heads.append(
                         Head(kind, int(id_ or 0), int(level), _b64(definition), _b64(marker))
                     )
+                places = []
+                for item in filter(None, plc.split(";")):
+                    inline, *names, vo, ho = item.split(":")
+                    places.append(Place(inline == "1", *names, int(vo), int(ho)))
                 text = base64.b64decode(payload).decode("utf-8", "replace")
                 out[path] = Result(
-                    True, text, found, heads, tables, paras, chars, pages, breaks, paras_heads
-                )
+                    True, text, found, heads, tables, paras, chars, pages, breaks, paras_heads,
+                    places,
+                )  # fmt: skip
             elif status == "FAIL":
-                out[path] = Result(False, payload, [], [], [], [], [], [], [], [])
+                out[path] = Result(False, payload, [], [], [], [], [], [], [], [], [])
     return out
 
 

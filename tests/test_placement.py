@@ -1,0 +1,236 @@
+import itertools
+import struct
+
+import pytest
+
+import pyhangeul
+from pyhangeul import Margins, Placement
+from pyhangeul.hwp5.document import _line_end, _segs, ctrl_placement
+from pyhangeul.hwp5.file import Hwp5File
+from pyhangeul.hwp5.structs import ParaHeader
+from pyhangeul.hwp5.tags import Tag, make_ctrl_id
+from pyhangeul.units import mm
+
+from .corpus import REFERENCES, hwp_files
+from .independent import independent_open
+from .oracles import java_available, java_read_results
+from .test_picture import png
+
+FORMATS = ["hwp", "hwpx"]
+PAIRS = REFERENCES / "hwp2hwpx" / "test"
+
+
+def reopen(doc):
+    return pyhangeul.open(doc.to_bytes())
+
+
+def test_placement_values():
+    p = Placement(wrap="자리 차지", horz_align="RIGHT", vert_offset=mm(2))
+    assert (p.wrap, p.horz_align, p.treat_as_char) == ("top_and_bottom", "right", False)
+    assert Placement.coerce("square").wrap == "square"
+    assert Placement.coerce({"wrap": "in-front-of-text"}).wrap == "in_front_of_text"
+    assert Placement.inline().treat_as_char
+    assert Placement(margins=mm(1)).margins == Margins(283, 283, 283, 283)
+    for bad in ({"wrap": "around"}, {"vert_rel": "column"}, {"horz_align": "top"}):
+        with pytest.raises(ValueError):
+            Placement(**bad)
+    with pytest.raises(ValueError):
+        Placement(margins=(-1, 0, 0, 0))
+    with pytest.raises(TypeError):
+        Placement.coerce(3)
+
+
+@pytest.mark.parametrize("fmt", FORMATS)
+def test_new_objects_are_inline(fmt):
+    doc = pyhangeul.new(fmt)
+    t = doc.add_table(1, 1)
+    pic = doc.add_picture(png(4, 4))
+    assert t.placement.treat_as_char and pic.placement.treat_as_char
+    assert t.placement.margins == Margins(141, 141, 141, 141)
+
+
+@pytest.mark.parametrize("fmt", FORMATS)
+def test_placement_round_trip(fmt):
+    doc = pyhangeul.new(fmt)
+    doc.paragraphs[0].text = "위"
+    want_t = Placement(horz_rel="para", horz_align="right", vert_offset=mm(2), horz_offset=-mm(3))
+    t = doc.add_table(2, 2, placement=want_t)
+    want_p = Placement(
+        wrap="in_front_of_text", vert_rel="paper", horz_rel="page", vert_align="bottom",
+        horz_align="center", allow_overlap=True, flow_with_text=False, margins=Margins(1, 2, 3, 4),
+    )  # fmt: skip
+    pic = t.cell(0, 0).add_picture(png(10, 10), placement=want_p)
+    p2 = doc.add_paragraph("어울림 그림 옆 글")
+    sq = p2.add_picture(png(20, 10), placement="square")
+    assert t.placement == Placement(**{**want_t.__dict__, "margins": Margins(141, 141, 141, 141)})
+    data = doc.to_bytes()
+    independent_open(fmt, data)
+    back = pyhangeul.open(data)
+    tables = list(back.iter_tables())
+    pics = list(back.iter_pictures())
+    assert tables[0].placement == t.placement
+    assert pics[0].placement == want_p
+    assert pics[1].placement.wrap == "square" and not pics[1].placement.treat_as_char
+    assert sq.placement == pics[1].placement
+    assert pic.placement == want_p
+    back.tables[0].placement = Placement.inline()
+    again = reopen(back)
+    assert again.tables[0].placement.treat_as_char
+    assert again.tables[0].placement.margins == Margins(141, 141, 141, 141)  # kept
+
+
+def test_hwp5_attribute_bits():
+    doc = pyhangeul.new("hwp")
+    t = doc.add_table(1, 1, placement=Placement(wrap="square", text_flow="largest_only"))
+    attr = struct.unpack_from("<I", t.ctrl.payload, 4)[0]
+    assert attr & 1 == 0
+    assert (attr >> 21) & 7 == 0 and (attr >> 24) & 3 == 3
+    assert (attr >> 15) & 7 == 4 and (attr >> 18) & 3 == 2  # absolute size kept
+    assert (attr >> 26) & 7 == 2  # still numbered as a table
+    t.placement = Placement.inline()
+    # Hancom's inline table (0x082A2311) with the horizontal base its tables mostly use
+    assert struct.unpack_from("<I", t.ctrl.payload, 4)[0] == 0x082A2211
+
+
+def test_hwpx_attributes():
+    doc = pyhangeul.new("hwpx")
+    t = doc.add_table(1, 1, placement=Placement(vert_offset=-567, wrap="behind_text"))
+    pos = next(e for e in t.element if e.tag.endswith("}pos"))
+    assert pos.get("vertOffset") == str(2**32 - 567)  # unsigned, as Hancom writes
+    assert pos.get("treatAsChar") == "0" and t.element.get("textWrap") == "BEHIND_TEXT"
+    assert t.placement.vert_offset == -567
+
+
+@pytest.mark.skipif(not PAIRS.is_dir(), reason="corpus not fetched")
+def test_both_formats_agree_on_hancom_pairs():
+    """hwp2hwpx pairs (Hancom saved the same document in both formats)."""
+    compared = 0
+    for d in sorted(PAIRS.iterdir()):
+        h, x = d / "from.hwp", d / "from.hwpx"
+        if not (h.exists() and x.exists()):
+            continue
+        a, b = pyhangeul.open(h), pyhangeul.open(x)
+        for kind in ("iter_tables", "iter_pictures"):
+            pa = [o.placement for o in getattr(a, kind)()]
+            pb = [o.placement for o in getattr(b, kind)()]
+            if len(pa) == len(pb):
+                assert pa == pb, (d.name, kind)
+                compared += len(pa)
+    assert compared >= 5
+
+
+@pytest.mark.parametrize("fmt", FORMATS)
+def test_corpus_placements_read(fmt):
+    """Hancom files with objects placed on their own read as such."""
+    found = set()
+    for d in sorted(PAIRS.iterdir()) if PAIRS.is_dir() else []:
+        f = d / ("from." + fmt)
+        if f.exists():
+            doc = pyhangeul.open(f)
+            for o in [*doc.iter_tables(), *doc.iter_pictures()]:
+                found.add((o.placement.treat_as_char, o.placement.wrap))
+    if not found:
+        pytest.skip("corpus not fetched")
+    assert (True, "top_and_bottom") in found and any(not t for t, _ in found)
+
+
+def test_hwp5_line_cache_below_a_top_and_bottom_table():
+    doc = pyhangeul.new("hwp")
+    doc.paragraphs[0].text = "위"
+    t = doc.add_table(2, 2, placement=Placement(vert_offset=mm(2)))
+    below = doc.add_paragraph("아래")
+    anchor = next(p for p in doc.paragraphs if p.tables)
+    a = _segs(anchor.record)[0]
+    assert (a.vert_size, a.baseline, a.spacing) == (1000, 850, 600)  # a text line
+    m = t.placement.margins
+    spare = doc.paragraphs[doc.paragraphs.index(anchor) + 1]
+    assert _segs(spare.record)[0].vert_pos == a.vert_pos + 567 + t.height + m.top + m.bottom
+    t.placement = "square"  # beside the text: no longer pushes it
+    assert _segs(spare.record)[0].vert_pos == a.vert_pos + 1600
+    t.placement = Placement.inline()
+    a = _segs(anchor.record)[0]
+    assert a.vert_size == t.height + m.top + m.bottom
+    assert _segs(spare.record)[0].vert_pos == a.vert_pos + a.vert_size + a.spacing
+    assert _segs(below.record)[0].vert_pos > _segs(spare.record)[0].vert_pos
+
+
+@pytest.mark.skipif(not hwp_files(), reason="corpus not fetched")
+def test_hwp5_line_end_matches_hancom_below_placed_objects():
+    """Where Hancom starts the paragraph after a 자리 차지 object anchored by its paragraph."""
+    tbl, gso = make_ctrl_id("tbl "), make_ctrl_id("gso ")
+    hits = total = 0
+    for f in hwp_files():
+        try:
+            secs = Hwp5File(f.read_bytes()).sections()
+        except Exception:
+            continue
+        info = None
+        for sec in secs:
+            paras = [r for r in sec if r.tag == Tag.PARA_HEADER]
+            for p, nxt in itertools.pairwise(paras):
+                objs = [
+                    c
+                    for c in p.children_of(Tag.CTRL_HEADER)
+                    if len(c.payload) >= 46 and struct.unpack_from("<I", c.payload)[0] in (tbl, gso)
+                ]
+                if len(objs) != 1 or not ctrl_placement(objs[0]).pushes_text:
+                    continue
+                segs, nsegs = _segs(p), _segs(nxt)
+                if not segs or not nsegs or nsegs[0].vert_pos == 0:
+                    continue
+                if info is None:
+                    info = pyhangeul.open(f.read_bytes()).docinfo
+                total += 1
+                nfmt = info.para_format(ParaHeader.parse(nxt.payload).para_shape_id)
+                end = _line_end(p, segs, info.para_format) + nfmt.space_before
+                hits += end == nsegs[0].vert_pos
+    assert total >= 15 and hits >= total - 1, (hits, total)
+
+
+@pytest.mark.parametrize("fmt", FORMATS)
+def test_validator_flags_bad_placement(fmt):
+    doc = pyhangeul.new(fmt)
+    t = doc.add_table(1, 1)
+    if fmt == "hwp":
+        payload = bytearray(t.ctrl.payload)
+        struct.pack_into("<I", payload, 4, 0x082A2311 | (7 << 21))
+        t.ctrl.payload = bytes(payload)
+        doc.sections[0].dirty = True
+    else:
+        t.element.set("textWrap", "AROUND")
+    assert any("wrap" in p.lower() for p in doc.validate())
+
+
+@pytest.mark.skipif(not java_available(), reason="needs a JDK and scripts/build-oracles.sh")
+def test_java_oracle_reads_placements(tmp_path):
+    paths = []
+    want = Placement(
+        wrap="square", horz_rel="para", vert_rel="paper", vert_align="center",
+        horz_align="right", vert_offset=mm(5), horz_offset=mm(7),
+    )  # fmt: skip
+    for fmt in FORMATS:
+        doc = pyhangeul.new(fmt)
+        doc.paragraphs[0].text = "본문"
+        doc.add_table(1, 2, placement=want)
+        doc.add_picture(png(8, 8), placement=Placement(wrap="behind_text"))
+        doc.add_table(1, 1)
+        path = tmp_path / f"placed.{fmt}"
+        doc.save(path)
+        paths.append(path)
+    res = java_read_results(paths)
+    for path in paths:
+        r = res[str(path)]
+        assert r.ok, r.text
+        got = sorted(r.places, key=lambda p: (p.treat_as_char, p.wrap))
+        assert [(p.treat_as_char, p.wrap) for p in got] == [
+            (False, "BEHIND_TEXT"), (False, "SQUARE"), (True, "TOP_AND_BOTTOM"),
+        ]  # fmt: skip
+        sq = got[1]
+        assert (sq.vert_rel, sq.horz_rel, sq.vert_align, sq.horz_align) == (
+            "PAPER", "PARA", "CENTER", "RIGHT",
+        )  # fmt: skip
+        assert (sq.vert_offset, sq.horz_offset) == (mm(5), mm(7))
+
+
+def test_placement_exported():
+    assert pyhangeul.Placement is Placement

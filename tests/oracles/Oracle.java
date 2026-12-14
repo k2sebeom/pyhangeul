@@ -17,6 +17,9 @@
 // tables: "depth:rows:cols:width:cells" for each table (nested ones after their parent),
 // ";"-separated; cells are "row.col.rowSpan.colSpan.width.height" plus the cell format
 // (see hwpxCellFormat), ","-separated.
+// places: "treatAsChar:WRAP:VERTREL:HORZREL:VALIGN:HALIGN:vertOffset:horzOffset" for each picture
+// and table in the order of pictures and tables above (pictures and tables interleaved in reading
+// order), ";"-separated; HWPX enum names (HWP 5 codes are written as the same names).
 import java.io.FileInputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
@@ -50,6 +53,32 @@ public class Oracle {
         if (out.length() > 0) out.append(';');
         out.append(depth).append(':').append(rows).append(':').append(cols).append(':')
             .append(width).append(':').append(cells);
+    }
+
+    static final StringBuilder PLACES = new StringBuilder();
+    static final String[] WRAPS = {"SQUARE", "TOP_AND_BOTTOM", "BEHIND_TEXT", "IN_FRONT_OF_TEXT"};
+    static final String[] VRELS = {"PAPER", "PAGE", "PARA"};
+    static final String[] HRELS = {"PAPER", "PAGE", "COLUMN", "PARA"};
+    static final String[] VALIGNS = {"TOP", "CENTER", "BOTTOM", "INSIDE", "OUTSIDE"};
+    static final String[] HALIGNS = {"LEFT", "CENTER", "RIGHT", "INSIDE", "OUTSIDE"};
+
+    static void addPlace(boolean inline, String wrap, String vrel, String hrel, String valign, String halign, long vo, long ho) {
+        if (PLACES.length() > 0) PLACES.append(';');
+        PLACES.append(inline ? 1 : 0).append(':').append(wrap).append(':').append(vrel).append(':').append(hrel).append(':')
+            .append(valign).append(':').append(halign).append(':').append(vo).append(':').append(ho);
+    }
+
+    static void hwpxPlace(kr.dogfoot.hwpxlib.object.content.section_xml.paragraph.object.shapeobject.ShapeObject<?> o) {
+        kr.dogfoot.hwpxlib.object.content.section_xml.paragraph.object.shapeobject.ShapePosition p = o.pos();
+        addPlace(Boolean.TRUE.equals(p.treatAsChar()), o.textWrap().str(), p.vertRelTo().str(), p.horzRelTo().str(),
+            p.vertAlign().str(), p.horzAlign().str(), p.vertOffset(), p.horzOffset());
+    }
+
+    static void hwpPlace(kr.dogfoot.hwplib.object.bodytext.control.ctrlheader.CtrlHeaderGso h) {
+        kr.dogfoot.hwplib.object.bodytext.control.ctrlheader.gso.GsoHeaderProperty p = h.getProperty();
+        addPlace(p.isLikeWord(), WRAPS[p.getTextFlowMethod().getValue()], VRELS[p.getVertRelTo().getValue()],
+            HRELS[p.getHorzRelTo().getValue()], VALIGNS[p.getVertRelativeArrange().getValue()],
+            HALIGNS[p.getHorzRelativeArrange().getValue()], h.getyOffset(), h.getxOffset());
     }
 
     static void addPicture(StringBuilder pics, String ref, long w, long h, int bytes) {
@@ -137,6 +166,7 @@ public class Oracle {
                             (kr.dogfoot.hwpxlib.object.content.section_xml.paragraph.object.Picture) item;
                         String ref = pic.img().binaryItemIDRef();
                         addPicture(pics, ref, pic.sz().width(), pic.sz().height(), sizes.getOrDefault(ref, -1));
+                        hwpxPlace(pic);
                     } else if (item instanceof kr.dogfoot.hwpxlib.object.content.section_xml.paragraph.object.Table) {
                         kr.dogfoot.hwpxlib.object.content.section_xml.paragraph.object.Table t =
                             (kr.dogfoot.hwpxlib.object.content.section_xml.paragraph.object.Table) item;
@@ -151,6 +181,7 @@ public class Oracle {
                             }
                         }
                         addTable(tables, depth, t.rowCnt(), t.colCnt(), t.sz().width(), cells);
+                        hwpxPlace(t);
                         for (kr.dogfoot.hwpxlib.object.content.section_xml.paragraph.object.table.Tr tr : t.trs()) {
                             for (kr.dogfoot.hwpxlib.object.content.section_xml.paragraph.object.table.Tc tc : tr.tcs()) {
                                 if (tc.subList() != null) hwpxObjects(f, tc.subList().paras(), depth + 1, sizes, pics, tables);
@@ -183,6 +214,7 @@ public class Oracle {
                         }
                     }
                     addPicture(pics, String.valueOf(id), pic.getHeader().getWidth(), pic.getHeader().getHeight(), bytes);
+                    hwpPlace(pic.getHeader());
                 } else if (c instanceof kr.dogfoot.hwplib.object.bodytext.control.ControlTable) {
                     kr.dogfoot.hwplib.object.bodytext.control.ControlTable t =
                         (kr.dogfoot.hwplib.object.bodytext.control.ControlTable) c;
@@ -198,6 +230,7 @@ public class Oracle {
                         }
                     }
                     addTable(tables, depth, t.getTable().getRowCount(), t.getTable().getColumnCount(), t.getHeader().getWidth(), cells);
+                    hwpPlace(t.getHeader());
                     for (kr.dogfoot.hwplib.object.bodytext.control.table.Row row : t.getRowList()) {
                         for (kr.dogfoot.hwplib.object.bodytext.control.table.Cell cell : row.getCellList()) {
                             hwpObjects(f, java.util.Arrays.asList(cell.getParagraphList().getParagraphs()), depth + 1, sizes, pics, tables);
@@ -376,6 +409,7 @@ public class Oracle {
                 StringBuilder pages = new StringBuilder();
                 StringBuilder breaks = new StringBuilder();
                 StringBuilder heads = new StringBuilder();
+                PLACES.setLength(0);
                 if (magic[0] == 'P' && magic[1] == 'K') {
                     kr.dogfoot.hwpxlib.object.HWPXFile f =
                         kr.dogfoot.hwpxlib.reader.HWPXReader.fromFilepath(path);
@@ -497,7 +531,7 @@ public class Oracle {
                 System.out.println("OK\t" + path + "\t"
                     + Base64.getEncoder().encodeToString(text.getBytes(StandardCharsets.UTF_8))
                     + "\t" + pics + "\t" + hfs + "\t" + tables + "\t" + paras + "\t" + chars
-                    + "\t" + pages + "\t" + breaks + "\t" + heads);
+                    + "\t" + pages + "\t" + breaks + "\t" + heads + "\t" + PLACES);
             } catch (Throwable e) {
                 String msg = (e.getClass().getSimpleName() + ": " + e.getMessage()).replace('\n', ' ').replace('\t', ' ');
                 System.out.println("FAIL\t" + path + "\t" + msg);
