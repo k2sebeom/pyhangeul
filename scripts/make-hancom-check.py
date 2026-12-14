@@ -394,6 +394,39 @@ def placement_doc(fmt):
     )
 
 
+def styles_doc(fmt):
+    from pyhangeul import gongmun
+
+    d = pyhangeul.new(fmt)
+    d.paragraphs[0].text = "스타일·공문서 도우미 확인 문서"
+    d.add_paragraph("개요 1 스타일 문단", style="개요 1")
+    d.add_paragraph("개요 2 스타일 문단", style="개요 2")
+    d.add_paragraph("본문 스타일 문단(줄 간격 200 %로 고친 본문)", style="본문")
+    d.styles["본문"].line_spacing = 200
+    d.add_style("보도자료 본문", base="바탕글", size=pt(14), indent=pt(14))
+    press = "보도자료 본문 스타일: 14 pt, 첫 줄 들여쓰기 14 pt. " * 3
+    d.add_paragraph(press, style="보도자료 본문")
+    p = d.add_paragraph("제목  표준 보고 서식 정비 협조 요청", style="바탕글", size=pt(15))
+    p.runs[0].bold = True
+    gongmun.items(d, [
+        "관련: 기록정책과-88(2026. 10. 30.)",
+        ("점검 내용", [
+            "점검 기간: 2027. 1. 4.~1. 29. 이 항목은 일부러 길게 써서 둘째 줄이 생기게 한다. "
+            "둘째 줄은 항목 내용의 첫 글자에 맞춰 시작해야 한다.",
+            ("점검 대상", ["전자기록물", "비전자기록물"]),
+        ]),
+    ], size=pt(15))  # fmt: skip
+    report = [("추진 배경", ["현황", "문제점"]), "추진 계획"]
+    gongmun.items(d, report, symbols="report", size=pt(15))
+    gongmun.attachments(d, ["시범 운영 세부 결과 1부.", "설문 결과 1부."], size=pt(15))
+    return d, (
+        "스타일 목록(F6)에 '보도자료 본문'이 있고 각 문단의 스타일 이름이 문단 글과 같음. 본문 "
+        "스타일 줄 간격 200 %. 항목: 1. / 2. / 가.(2타 오른쪽) / 나. / 1) 2)(다시 2타), 긴 가. "
+        "항목의 둘째 줄이 '점검'의 '점' 아래에서 시작. □ ○ ○ □. 마지막에 '붙임  1. …' 다음 줄 "
+        "'2. …  끝.'의 2.가 1. 아래에 맞음"
+    )
+
+
 def corpus_edits():
     added = "끝에 문단·표·그림 추가"
     headers = "첫 머리말이 바뀌고 짝수 쪽 꼬리말 추가"
@@ -440,6 +473,7 @@ def main() -> None:
         ("table_merge", table_merge_doc),
         ("lists", lists_doc),
         ("placement", placement_doc),
+        ("styles", styles_doc),
     )
     for name, build in builds:
         for fmt in ("hwp", "hwpx"):

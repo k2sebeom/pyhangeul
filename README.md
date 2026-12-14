@@ -78,6 +78,17 @@ doc.add_picture("로고.png", width=mm(30))
 doc.paragraphs[0].add_picture(png_bytes)
 for pic in doc.pictures:
     print(pic.width, pic.height, pic.ext, len(pic.data))
+# 스타일: 읽기·적용·편집·추가(두 포맷)
+p = doc.add_paragraph("관련 문서", style="개요 1")  # p.style = "본문", p.style.name
+doc.styles["본문"].line_spacing = 160  # 스타일을 그대로 쓰는 문단도 바뀐다
+doc.add_style("보도자료 본문", base="바탕글", font="함초롬바탕", size=pt(14), indent=pt(14))
+# 공문서 도우미: 항목 기호(1. 가. 1) 가) (1) (가) ① ㉮)와 2타 들여쓰기, 붙임, 끝.
+from pyhangeul import gongmun
+
+gongmun.items(doc, ["관련: 기록정책과-88", ("점검 내용", ["점검 기간: …", "점검 대상: …"])])
+gongmun.items(doc, [("추진 배경", ["현황"])], symbols="report")  # □ ○ - ㆍ
+gongmun.attachments(doc, ["시범 운영 결과 1부.", "설문 결과 1부."])  # 붙임  1. …  끝.
+gongmun.end_mark(doc)  # 붙임이 없을 때: 마지막 글 뒤에 "  끝." (규칙: docs/gongmun.md)
 # 개체 배치: 글자처럼 취급하지 않는 표·그림(자리 차지·어울림·글 앞/뒤, 기준·정렬·오프셋)
 from pyhangeul import Placement
 
