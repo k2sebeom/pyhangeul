@@ -93,6 +93,12 @@ for f in doc.fields:  # 누름틀: 이름, 안내문, 값
     print(f.name, f.guide, f.value)
 doc.fields["본문"].value = "…"
 doc.check("개인정보 수집에 동의함")  # □ → ■, ☐ → ☑, [ ] → [√] (checked=False로 되돌림)
+# 용어 자리 바꾸기: 칸 안에서만, 따옴표 안(서식 비고)은 건너뛴다
+form.put("공개 구분", "대국민공개")
+form.put("직위(직급) 서명", "사무관 ○○○", near="검토자")
+gform = doc.form(style="gongmun")  # 기안문 비고 규칙: 용어는 표시하지 않고 내용을 적는다
+gform["기안자"] = "주무관 ○○○"  # "기안자  직위(직급) 서명" → "주무관 ○○○"
+doc.find_cell("기안자", partial=True)  # 칸 글 일부로 찾기
 p.replace("○○기관(과장)", "기록정책과")  # 런 경계를 넘는 글도 바꾼다(첫 런의 서식)
 # 스타일: 읽기·적용·편집·추가(두 포맷)
 p = doc.add_paragraph("관련 문서", style="개요 1")  # p.style = "본문", p.style.name
