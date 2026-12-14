@@ -74,6 +74,7 @@ def check_document(doc: Hwp5Document) -> list[str]:
     _check_pictures(doc, problems)
     for s in doc.sections:
         _check_page(s, problems)
+        _check_fields(s, problems)
     return problems
 
 
@@ -356,3 +357,24 @@ def _check_styles(info, limits, problems: list[str]) -> None:
         if st.name in seen:
             problems.append(f"DocInfo: two styles are named {st.name!r}")
         seen.add(st.name)
+
+
+def _check_fields(section, problems: list[str]) -> None:
+    """Field ends (control 4) never outnumber the field starts (control 3) before them
+    (true for every Hancom-written file in the corpus)."""
+    from .document import _FIELD_END, _FIELD_START
+
+    depth = 0
+    for r in (x for top in section.roots for x in top.walk()):
+        if r.tag != Tag.PARA_TEXT:
+            continue
+        for seg in decode_para_text(r.payload):
+            if seg.kind is Kind.TEXT:
+                continue
+            if seg.code == _FIELD_START:
+                depth += 1
+            elif seg.code == _FIELD_END:
+                depth -= 1
+                if depth < 0:
+                    problems.append(f"{section.stream}: a field end has no field start")
+                    return

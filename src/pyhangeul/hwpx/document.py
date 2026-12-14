@@ -11,6 +11,7 @@ from pathlib import Path
 
 from lxml import etree
 
+from .. import _textedit as te
 from .. import _xml
 from .. import image as img
 from .._ids import IdSource
@@ -24,6 +25,7 @@ from .._tables import (
 from .._xml import Element, child, children, localname
 from ..borders import BorderFill, Borders, Margins
 from ..errors import UnsupportedFileError
+from ..forms import FieldBase, FormDocumentMixin, parse_guide
 from ..lists import (
     KINDS,
     Heading,
@@ -676,7 +678,86 @@ class HwpxStyle(StyleMixin):
         self.doc.header.dirty = True
 
 
-class HwpxDocument(ListDocumentMixin, StyleDocumentMixin):
+class HwpxField(FieldBase):
+    """A click-here field: ``hp:fieldBegin type="CLICK_HERE"`` … ``hp:fieldEnd`` (matched
+    by ``beginIDRef``), each inside an ``hp:ctrl`` of a run."""
+
+    def __init__(self, doc: HwpxDocument, begin: Element):
+        self.doc, self.begin = doc, begin
+
+    @property
+    def name(self) -> str:
+        return self.begin.get("name", "")
+
+    @property
+    def guide(self) -> str:
+        for el in self.begin.iter():
+            if localname(el.tag) == "stringParam" and el.get("name") == "Command":
+                return parse_guide(el.text or "")
+        return ""
+
+    def _end(self) -> Element | None:
+        bid = self.begin.get("id")
+        root = self.begin.getroottree().getroot()
+        started = False
+        for el in root.iter():
+            if el is self.begin:
+                started = True
+            elif started and localname(el.tag) == "fieldEnd" and el.get("beginIDRef") == bid:
+                return el
+        return None
+
+    def _between(self) -> Iterator[Element]:
+        """Elements after the begin mark's ``hp:ctrl``, in document order, up to the end."""
+        start, end = self.begin.getparent(), self._end()
+        stop = end.getparent() if end is not None else None
+        started = False
+        for el in self.begin.getroottree().getroot().iter():
+            if el is start:
+                started = True
+                continue
+            if not started:
+                continue
+            if el is stop:
+                return
+            if start in el.iterancestors():
+                continue
+            yield el
+
+    @property
+    def value(self) -> str:
+        out: list[str] = []
+        seen_p = False
+        for el in self._between():
+            name = localname(el.tag)
+            if name == "p":
+                if seen_p or out:
+                    out.append("\n")
+                seen_p = True
+            elif name == "t":
+                out.append(_t_text(el))
+        return "".join(out)
+
+    @value.setter
+    def value(self, text: str) -> None:
+        ctrl, end = self.begin.getparent(), self._end()
+        if end is None:
+            raise ValueError(f"field {self.name!r} has no end mark")
+        para = next(a for a in ctrl.iterancestors() if localname(a.tag) == "p")
+        end_para = next(a for a in end.iterancestors() if localname(a.tag) == "p")
+        if para is not end_para:
+            raise ValueError(f"field {self.name!r} spans paragraphs; only one-paragraph fields "
+                             "can be filled")  # fmt: skip
+        for el in list(self._between()):
+            if localname(el.tag) == "t" and el.getparent() is not None:
+                el.getparent().remove(el)
+        if text:
+            run = ctrl.getparent()
+            ctrl.addnext(_make_t(run, str(text)))
+        HwpxParagraph(self.doc, para)._touched()
+
+
+class HwpxDocument(ListDocumentMixin, StyleDocumentMixin, FormDocumentMixin):
     format = "hwpx"
 
     def __init__(self, pkg: HwpxPackage):
@@ -748,6 +829,14 @@ class HwpxDocument(ListDocumentMixin, StyleDocumentMixin):
 
     def add_paragraph(self, text: str = "", **fmt) -> HwpxParagraph:
         return self.sections[-1].add_paragraph(text, **fmt)
+
+    def _click_fields(self) -> list[HwpxField]:
+        return [
+            HwpxField(self, el)
+            for s in self.sections
+            for el in s.root.iter()
+            if localname(el.tag) == "fieldBegin" and el.get("type") == "CLICK_HERE"
+        ]
 
     # -- style hooks (see styles.py) ------------------------------------------------
 
@@ -1157,7 +1246,7 @@ def _add_run_props(cls):
 _add_run_props(HwpxRun)
 
 
-class HwpxParagraph(ListParagraphMixin, StyleParagraphMixin):
+class HwpxParagraph(te.TextEditMixin, ListParagraphMixin, StyleParagraphMixin):
     def __init__(self, doc: HwpxDocument, el: Element):
         self.doc, self.element = doc, el
 
@@ -1287,24 +1376,53 @@ class HwpxParagraph(ListParagraphMixin, StyleParagraphMixin):
         for o in self._objects():
             yield from _nested_paragraphs(self.doc, o)
 
-    def replace(self, old: str, new: str) -> int:
-        count = 0
-        own_ts = [t for r in children(self.element, "run") for t in children(r, "t")]
-        for t in own_ts:
-            here = 0
-            for n in [t, *t]:
-                attr = "text" if n is t else "tail"
-                s = getattr(n, attr)
-                if s and old in s:
-                    here += s.count(old)
-                    setattr(n, attr, s.replace(old, new))
-            if here and ("\n" in new or "\t" in new):
+    # -- text pieces (see _textedit.py) ------------------------------------------------
+
+    def _pieces(self):
+        pieces = []
+        for run in children(self.element, "run"):
+            for node in run:
+                if localname(node.tag) != "t":
+                    pieces.append(te.Hard(node))
+                    continue
+                pieces.append(te.Text(node.text or "", (node, "text")))
+                for c in node:
+                    name = localname(c.tag)
+                    if name in ("tab", "lineBreak"):
+                        pieces.append(te.Soft("\t" if name == "tab" else "\n", c))
+                    else:
+                        pieces.append(te.Hard(c))
+                    pieces.append(te.Text(c.tail or "", (c, "tail")))
+        return None, pieces
+
+    def _write_pieces(self, _state, pieces) -> None:
+        touched = []
+        for p in pieces:
+            if isinstance(p, te.Text):
+                node, attr = p.ref
+                if (getattr(node, attr) or "") != p.text:
+                    setattr(node, attr, p.text or None)
+                    t = node if attr == "text" else node.getparent()
+                    if t not in touched:
+                        touched.append(t)
+        for p in reversed(pieces):
+            if isinstance(p, te.Soft) and p.deleted:
+                el, prev, parent = p.ref, p.ref.getprevious(), p.ref.getparent()
+                tail = el.tail or ""
+                if prev is not None:
+                    prev.tail = (prev.tail or "") + tail or None
+                else:
+                    parent.text = (parent.text or "") + tail or None
+                parent.remove(el)
+                if parent not in touched:
+                    touched.append(parent)
+        for t in touched:  # tabs/line breaks in new text become elements
+            raw = (t.text or "") + "".join(c.tail or "" for c in t)
+            if t.getparent() is not None and ("\t" in raw or "\n" in raw):
                 run = t.getparent()
                 run.replace(t, _make_t(run, _t_text(t)))
-            count += here
-        if count:
+        if touched:
             self._touched()
-        return count
 
     # -- structure ------------------------------------------------------------
 

@@ -70,6 +70,7 @@ def check_document(doc: HwpxDocument) -> list[str]:
     for sec in doc.sections:
         _check_section(sec, ids, problems)
         _check_page(sec, problems)
+        _check_fields(sec, problems)
     for el in (e for sec in doc.sections for e in sec.root.iter() if localname(e.tag) == "img"):
         ref = el.get("binaryItemIDRef")
         if ref and ref not in pkg.manifest:
@@ -290,3 +291,15 @@ def _check_styles(header, ids, problems) -> None:
         if name in seen:
             problems.append(f"header: two styles are named {name!r}")
         seen.add(name)
+
+
+def _check_fields(sec, problems) -> None:
+    """Every ``hp:fieldEnd`` closes a ``hp:fieldBegin`` before it in the section (true for
+    every Hancom-written file in the corpus)."""
+    begun: set[str] = set()
+    for el in sec.root.iter():
+        name = localname(el.tag)
+        if name == "fieldBegin":
+            begun.add(el.get("id", ""))
+        elif name == "fieldEnd" and el.get("beginIDRef") not in begun:
+            problems.append(f"{sec.part}: fieldEnd refers to no field begun before it")

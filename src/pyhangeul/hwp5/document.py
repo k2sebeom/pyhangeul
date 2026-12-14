@@ -8,6 +8,7 @@ from dataclasses import replace
 from functools import cached_property
 from pathlib import Path
 
+from .. import _textedit as te
 from .. import image as img
 from .._ids import IdSource
 from .._tables import (
@@ -18,6 +19,7 @@ from .._tables import (
     table_layout,
 )
 from ..borders import BorderFill, Borders, Margins
+from ..forms import FieldBase, FormDocumentMixin, parse_guide
 from ..lists import (
     KINDS,
     Heading,
@@ -581,7 +583,100 @@ class Hwp5Style(StyleMixin):
         self.doc.docinfo.set_style_refs(self.id, para=para, char=char)
 
 
-class Hwp5Document(ListDocumentMixin, StyleDocumentMixin):
+CTRL_CLICK_HERE = make_ctrl_id("%clk")
+_FIELD_START, _FIELD_END = 3, 4  # control codes of a field's start (extended) and end (inline)
+
+
+def _param_string(ctrl_data: Record | None, item_id: int = 0x40000000) -> str:
+    """A string item of a CTRL_DATA parameter set (id 0x40000000 is a field's name):
+    set id UINT16, item count INT16, then items: id UINT32, type UINT16 (1 = string: WORD
+    length + WCHAR). E.g. ``1b02 0100 00000040 0100 0300 …`` is one string of 3 characters."""
+    if ctrl_data is None or len(ctrl_data.payload) < 4:
+        return ""
+    data = ctrl_data.payload
+    (count,) = struct.unpack_from("<h", data, 2)
+    pos = 4
+    for _ in range(max(count, 0)):
+        if pos + 6 > len(data):
+            break
+        iid, kind = struct.unpack_from("<IH", data, pos)
+        pos += 6
+        if kind != 1:
+            break
+        (n,) = struct.unpack_from("<H", data, pos)
+        text = data[pos + 2 : pos + 2 + 2 * n].decode("utf-16-le", "replace")
+        pos += 2 + 2 * n
+        if iid == item_id:
+            return text
+    return ""
+
+
+class Hwp5Field(FieldBase):
+    """A click-here field: an extended control (code 3) with a '%clk' CTRL_HEADER (property
+    UINT32, etc BYTE, command HWPString, instance id …) and a CTRL_DATA holding its name,
+    up to the next field end (code 4)."""
+
+    def __init__(self, para: Hwp5Paragraph, ctrl: Record):
+        self.para, self.ctrl = para, ctrl
+
+    @property
+    def name(self) -> str:
+        return _param_string(self.ctrl.child(Tag.CTRL_DATA))
+
+    @property
+    def guide(self) -> str:
+        data = self.ctrl.payload
+        if len(data) < 11:
+            return ""
+        (n,) = struct.unpack_from("<H", data, 9)
+        return parse_guide(data[11 : 11 + 2 * n].decode("utf-16-le", "replace"))
+
+    def _span(self, tokens: list[Token]) -> tuple[int, int | None]:
+        """Index of the start token and of its own end (fields nest: hwp2hwpx ``field``)."""
+        start = next(i for i, t in enumerate(tokens) if t.ctrl is self.ctrl)
+        depth = 0
+        for i in range(start + 1, len(tokens)):
+            if tokens[i].code == _FIELD_START:
+                depth += 1
+            elif tokens[i].code == _FIELD_END:
+                if depth == 0:
+                    return start, i
+                depth -= 1
+        return start, None
+
+    @property
+    def value(self) -> str:
+        tokens = self.para._tokens()
+        start, end = self._span(tokens)
+        out = [t.visible_text for t in tokens[start + 1 : end] if t.code != PARA_BREAK]
+        if end is None and self.para.container is not None:  # continues in later paragraphs
+            paras = self.para.container.paras()
+            i = next(k for k, r in enumerate(paras) if r is self.para.record)
+            for rec in paras[i + 1 :]:
+                out.append("\n")
+                rest = read_tokens(rec)
+                stop = next((k for k, t in enumerate(rest) if t.code == _FIELD_END), None)
+                out += [t.visible_text for t in rest[:stop] if t.code != PARA_BREAK]
+                if stop is not None:
+                    break
+        return "".join(out)
+
+    @value.setter
+    def value(self, text: str) -> None:
+        tokens = self.para._tokens()
+        start, end = self._span(tokens)
+        if end is None:
+            raise ValueError(f"field {self.name!r} spans paragraphs; only one-paragraph fields "
+                             "can be filled")  # fmt: skip
+        inside = [t for t in tokens[start + 1 : end] if t.is_text]
+        cs = inside[0].cs if inside else tokens[start].cs
+        new = text_tokens(str(text), cs, self.para._tab_data(tokens)) if text else []
+        # the text goes; marks of fields nested inside stay (as in HWPX)
+        kept = [t for t in tokens[start + 1 : end] if not t.is_text and t.code not in _TEXTLIKE]
+        self.para._commit(tokens[: start + 1] + new + kept + tokens[end:])
+
+
+class Hwp5Document(ListDocumentMixin, StyleDocumentMixin, FormDocumentMixin):
     format = "hwp5"
 
     def __init__(self, file: Hwp5File):
@@ -651,6 +746,14 @@ class Hwp5Document(ListDocumentMixin, StyleDocumentMixin):
     def add_paragraph(self, text: str = "", **fmt) -> Hwp5Paragraph:
         """Append a paragraph to the end of the last section."""
         return self.sections[-1].add_paragraph(text, **fmt)
+
+    def _click_fields(self) -> list[Hwp5Field]:
+        return [
+            Hwp5Field(p, c)
+            for p in self.iter_paragraphs()
+            for c in p.controls
+            if _ctrl_id(c) == CTRL_CLICK_HERE
+        ]
 
     # -- style hooks (see styles.py) ------------------------------------------------
 
@@ -1143,7 +1246,7 @@ def _add_run_props(cls):
 _add_run_props(Hwp5Run)
 
 
-class Hwp5Paragraph(ListParagraphMixin, StyleParagraphMixin):
+class Hwp5Paragraph(te.TextEditMixin, ListParagraphMixin, StyleParagraphMixin):
     def __init__(
         self,
         doc: Hwp5Document,
@@ -1415,20 +1518,32 @@ class Hwp5Paragraph(ListParagraphMixin, StyleParagraphMixin):
             if _ctrl_id(c) != CTRL_SECTION:
                 yield from _nested_paragraphs(self.doc, c.children, self.section)
 
-    def replace(self, old: str, new: str) -> int:
+    # -- text pieces (see _textedit.py) ------------------------------------------------
+
+    def _pieces(self):
         tokens = self._tokens()
-        count = 0
-        for t in tokens:
-            if t.is_text and old in t.text:
-                count += t.text.count(old)
-                t.text = t.text.replace(old, new)
-        if count:
-            # Newlines/tabs in ``new`` must become control characters.
-            fixed: list[Token] = []
-            for t in tokens:
-                fixed += text_tokens(t.text, t.cs, self._tab_data(tokens)) if t.is_text else [t]
-            self._commit(fixed)
-        return count
+        pieces = []
+        for i, t in enumerate(tokens):
+            if t.is_text:
+                pieces.append(te.Text(t.text, i))
+            elif t.code in (TAB, LINE_BREAK):
+                pieces.append(te.Soft("\t" if t.code == TAB else "\n", i))
+            elif t.code != PARA_BREAK:
+                pieces.append(te.Hard(i))
+        return tokens, pieces
+
+    def _write_pieces(self, tokens, pieces) -> None:
+        by_index = {p.ref: p for p in pieces}
+        tab = self._tab_data(tokens)
+        out: list[Token] = []
+        for i, t in enumerate(tokens):
+            p = by_index.get(i)
+            if isinstance(p, te.Text):
+                if p.text:  # newlines/tabs in new text become control characters
+                    out += text_tokens(p.text, t.cs, tab)
+            elif not (isinstance(p, te.Soft) and p.deleted):
+                out.append(t)
+        self._commit(out)
 
     # -- structure ------------------------------------------------------------
 
