@@ -20,6 +20,9 @@
 // places: "treatAsChar:WRAP:VERTREL:HORZREL:VALIGN:HALIGN:vertOffset:horzOffset" for each picture
 // and table in the order of pictures and tables above (pictures and tables interleaved in reading
 // order), ";"-separated; HWPX enum names (HWP 5 codes are written as the same names).
+// shapes: "KIND:width:height:lineType:lineWidth:lineRgb:fillRgb:b64(text)" for each rectangle,
+// line, ellipse and group in the top-level body paragraphs, ";"-separated (KIND RECT/LINE/
+// ELLIPSE/GROUP; lineType the HWP 5 code or the HWPX name; -1 where there is none).
 import java.io.FileInputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
@@ -79,6 +82,79 @@ public class Oracle {
         addPlace(p.isLikeWord(), WRAPS[p.getTextFlowMethod().getValue()], VRELS[p.getVertRelTo().getValue()],
             HRELS[p.getHorzRelTo().getValue()], VALIGNS[p.getVertRelativeArrange().getValue()],
             HALIGNS[p.getHorzRelativeArrange().getValue()], h.getyOffset(), h.getxOffset());
+    }
+
+    static final StringBuilder SHAPES = new StringBuilder();
+
+    static void addShape(String kind, long w, long h, String type, long lw, long lc, long fill, String text) {
+        if (SHAPES.length() > 0) SHAPES.append(';');
+        SHAPES.append(kind).append(':').append(w).append(':').append(h).append(':').append(type).append(':')
+            .append(lw).append(':').append(lc).append(':').append(fill).append(':')
+            .append(Base64.getEncoder().encodeToString(text.getBytes(StandardCharsets.UTF_8)));
+    }
+
+    static void hwpShape(kr.dogfoot.hwplib.object.bodytext.control.Control c) throws Exception {
+        String kind;
+        if (c instanceof kr.dogfoot.hwplib.object.bodytext.control.gso.ControlRectangle) kind = "RECT";
+        else if (c instanceof kr.dogfoot.hwplib.object.bodytext.control.gso.ControlLine) kind = "LINE";
+        else if (c instanceof kr.dogfoot.hwplib.object.bodytext.control.gso.ControlEllipse) kind = "ELLIPSE";
+        else if (c instanceof kr.dogfoot.hwplib.object.bodytext.control.gso.ControlContainer) kind = "GROUP";
+        else return;
+        kr.dogfoot.hwplib.object.bodytext.control.gso.GsoControl g = (kr.dogfoot.hwplib.object.bodytext.control.gso.GsoControl) c;
+        String type = "-1";
+        long lw = -1, lc = -1, fill = -1;
+        String text = "";
+        if (g.getShapeComponent() instanceof kr.dogfoot.hwplib.object.bodytext.control.gso.shapecomponent.ShapeComponentNormal) {
+            kr.dogfoot.hwplib.object.bodytext.control.gso.shapecomponent.ShapeComponentNormal n =
+                (kr.dogfoot.hwplib.object.bodytext.control.gso.shapecomponent.ShapeComponentNormal) g.getShapeComponent();
+            if (n.getLineInfo() != null) {
+                type = String.valueOf(n.getLineInfo().getProperty().getLineType().getValue());
+                lw = n.getLineInfo().getThickness();
+                lc = refRgb(n.getLineInfo().getColor().getValue());
+            }
+            if (n.getFillInfo() != null && n.getFillInfo().getType().hasPatternFill()) {
+                fill = refRgb(n.getFillInfo().getPatternFill().getBackColor().getValue());
+            }
+        }
+        if (c instanceof kr.dogfoot.hwplib.object.bodytext.control.gso.ControlRectangle) {
+            kr.dogfoot.hwplib.object.bodytext.control.gso.ControlRectangle r = (kr.dogfoot.hwplib.object.bodytext.control.gso.ControlRectangle) c;
+            if (r.getTextBox() != null) text = paragraphsText(r.getTextBox().getParagraphList());
+        }
+        if (c instanceof kr.dogfoot.hwplib.object.bodytext.control.gso.ControlEllipse) {
+            kr.dogfoot.hwplib.object.bodytext.control.gso.ControlEllipse e = (kr.dogfoot.hwplib.object.bodytext.control.gso.ControlEllipse) c;
+            if (e.getTextBox() != null) text = paragraphsText(e.getTextBox().getParagraphList());
+        }
+        addShape(kind, g.getHeader().getWidth(), g.getHeader().getHeight(), type, lw, lc, fill, text);
+    }
+
+    static void hwpxShape(kr.dogfoot.hwpxlib.object.content.section_xml.paragraph.RunItem item) throws Exception {
+        String kind;
+        if (item instanceof kr.dogfoot.hwpxlib.object.content.section_xml.paragraph.object.Rectangle) kind = "RECT";
+        else if (item instanceof kr.dogfoot.hwpxlib.object.content.section_xml.paragraph.object.Line) kind = "LINE";
+        else if (item instanceof kr.dogfoot.hwpxlib.object.content.section_xml.paragraph.object.Ellipse) kind = "ELLIPSE";
+        else if (item instanceof kr.dogfoot.hwpxlib.object.content.section_xml.paragraph.object.Container) kind = "GROUP";
+        else return;
+        kr.dogfoot.hwpxlib.object.content.section_xml.paragraph.object.shapeobject.ShapeObject<?> o =
+            (kr.dogfoot.hwpxlib.object.content.section_xml.paragraph.object.shapeobject.ShapeObject<?>) item;
+        String type = "-1";
+        long lw = -1, lc = -1, fill = -1;
+        String text = "";
+        if (item instanceof kr.dogfoot.hwpxlib.object.content.section_xml.paragraph.object.drawingobject.DrawingObject) {
+            kr.dogfoot.hwpxlib.object.content.section_xml.paragraph.object.drawingobject.DrawingObject<?> d =
+                (kr.dogfoot.hwpxlib.object.content.section_xml.paragraph.object.drawingobject.DrawingObject<?>) item;
+            if (d.lineShape() != null) {
+                type = d.lineShape().style() == null ? "-1" : d.lineShape().style().str();
+                lw = d.lineShape().width() == null ? -1 : d.lineShape().width();
+                lc = hexRgb(d.lineShape().color());
+            }
+            if (d.fillBrush() != null && d.fillBrush().winBrush() != null) fill = hexRgb(d.fillBrush().winBrush().faceColor());
+            if (d.drawText() != null && d.drawText().subList() != null) {
+                text = kr.dogfoot.hwpxlib.tool.textextractor.TextExtractor.extractFrom(
+                    d.drawText().subList(), kr.dogfoot.hwpxlib.tool.textextractor.TextExtractMethod.InsertControlTextBetweenParagraphText,
+                    new kr.dogfoot.hwpxlib.tool.textextractor.TextMarks(), null, null);
+            }
+        }
+        addShape(kind, o.sz().width(), o.sz().height(), type, lw, lc, fill, text);
     }
 
     static void addPicture(StringBuilder pics, String ref, long w, long h, int bytes) {
@@ -410,6 +486,7 @@ public class Oracle {
                 StringBuilder breaks = new StringBuilder();
                 StringBuilder heads = new StringBuilder();
                 PLACES.setLength(0);
+                SHAPES.setLength(0);
                 if (magic[0] == 'P' && magic[1] == 'K') {
                     kr.dogfoot.hwpxlib.object.HWPXFile f =
                         kr.dogfoot.hwpxlib.reader.HWPXReader.fromFilepath(path);
@@ -434,6 +511,7 @@ public class Oracle {
                             for (kr.dogfoot.hwpxlib.object.content.section_xml.paragraph.Run run : para.runs()) {
                                 if (run.secPr() != null && secPr == null) secPr = run.secPr();
                                 for (kr.dogfoot.hwpxlib.object.content.section_xml.paragraph.RunItem item : run.runItems()) {
+                                    hwpxShape(item);
                                     if (item instanceof kr.dogfoot.hwpxlib.object.content.section_xml.paragraph.Ctrl) {
                                         for (kr.dogfoot.hwpxlib.object.content.section_xml.paragraph.CtrlItem ci :
                                                 ((kr.dogfoot.hwpxlib.object.content.section_xml.paragraph.Ctrl) item).ctrlItems()) {
@@ -492,6 +570,7 @@ public class Oracle {
                             breaks.append(para.getHeader().getDivideSort().isDividePage() ? '1' : '0');
                             if (para.getControlList() == null) continue;
                             for (kr.dogfoot.hwplib.object.bodytext.control.Control c : para.getControlList()) {
+                                hwpShape(c);
                                 if (c instanceof kr.dogfoot.hwplib.object.bodytext.control.ControlSectionDefine && secd == null) {
                                     secd = (kr.dogfoot.hwplib.object.bodytext.control.ControlSectionDefine) c;
                                 } else if (c instanceof kr.dogfoot.hwplib.object.bodytext.control.ControlPageNumberPosition && pgnp == null) {
@@ -531,7 +610,7 @@ public class Oracle {
                 System.out.println("OK\t" + path + "\t"
                     + Base64.getEncoder().encodeToString(text.getBytes(StandardCharsets.UTF_8))
                     + "\t" + pics + "\t" + hfs + "\t" + tables + "\t" + paras + "\t" + chars
-                    + "\t" + pages + "\t" + breaks + "\t" + heads + "\t" + PLACES);
+                    + "\t" + pages + "\t" + breaks + "\t" + heads + "\t" + PLACES + "\t" + SHAPES);
             } catch (Throwable e) {
                 String msg = (e.getClass().getSimpleName() + ": " + e.getMessage()).replace('\n', ' ').replace('\t', ' ');
                 System.out.println("FAIL\t" + path + "\t" + msg);

@@ -114,6 +114,17 @@ class Place(NamedTuple):
     horz_offset: int
 
 
+class Shape(NamedTuple):
+    kind: str  # RECT, LINE, ELLIPSE, GROUP
+    width: int
+    height: int
+    line_type: str  # HWP 5 code or HWPX name, "-1" for none
+    line_width: int
+    line_rgb: int  # 0xRRGGBB, -1 for none
+    fill_rgb: int
+    text: str
+
+
 class Result(NamedTuple):
     ok: bool
     text: str  # extracted text, or the error message
@@ -126,6 +137,7 @@ class Result(NamedTuple):
     breaks: list[list[bool]]  # per section, the page-break flag of each body paragraph
     heads: list[Head]  # paragraph heads of the top-level body paragraphs
     places: list[Place]  # placement of each picture/table, in reading order
+    shapes: list[Shape] = []  # noqa: RUF012  # rectangles, lines, ellipses, groups of the top-level body
 
 
 def java_read_full(paths: list[Path]) -> dict[str, tuple[bool, str, list[Picture]]]:
@@ -145,8 +157,8 @@ def java_read_results(paths: list[Path]) -> dict[str, Result]:
             timeout=900,
         )
         for line in res.stdout.splitlines():
-            fields = [*line.split("\t", 11), "", "", "", "", "", "", "", "", "", ""]
-            status, path, payload, pics, hfs, tbls, prs, chs, pgs, brks, hds, plc = fields[:12]
+            fields = [*line.split("\t", 12), "", "", "", "", "", "", "", "", "", "", ""]
+            status, path, payload, pics, hfs, tbls, prs, chs, pgs, brks, hds, plc, shp = fields[:13]
             if status == "OK":
                 found = []
                 for item in filter(None, pics.split(";")):
@@ -194,10 +206,16 @@ def java_read_results(paths: list[Path]) -> dict[str, Result]:
                 for item in filter(None, plc.split(";")):
                     inline, *names, vo, ho = item.split(":")
                     places.append(Place(inline == "1", *names, int(vo), int(ho)))
+                shapes = []
+                for item in filter(None, shp.split(";")):
+                    kind, w, h, lt, lw, lc, fill, text_ = item.split(":")
+                    shapes.append(
+                        Shape(kind, int(w), int(h), lt, int(lw), int(lc), int(fill), _b64(text_))
+                    )
                 text = base64.b64decode(payload).decode("utf-8", "replace")
                 out[path] = Result(
                     True, text, found, heads, tables, paras, chars, pages, breaks, paras_heads,
-                    places,
+                    places, shapes,
                 )  # fmt: skip
             elif status == "FAIL":
                 out[path] = Result(False, payload, [], [], [], [], [], [], [], [], [])
