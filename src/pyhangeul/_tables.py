@@ -49,6 +49,17 @@ class CellFormatMixin:
         color = None if value is None else parse_color(value)
         self._set_border_fill(replace(self._border_fill(), fill=color))
 
+    def _blank_extent(self, rows: bool) -> int:
+        """Height of an empty row copied from this cell: one line at its first paragraph's
+        font size plus the top/bottom inner margins (Hancom: 1000 + 141 + 141 = 1282 for a
+        10 pt cell stored 282 high). 0 across (column widths are taken as stored)."""
+        if not rows:
+            return 0
+        p = self.paragraphs[0]
+        size = p.runs[0].size if p.runs else self.doc._char_format_of(p.style._char_ref()).size
+        m = self.margin
+        return size + m.top + m.bottom
+
     def split(self, rows: int | None = None, cols: int | None = None) -> list:
         """Split this merged cell along the table grid (default: back into single cells).
         See ``table.split``."""
@@ -217,6 +228,202 @@ class TableFormatMixin:
         self._grid_changed([], [])
         return [self.cell(r, c) for r, c, _, _ in pieces]
 
+    # -- inserting and deleting rows and columns --------------------------------
+
+    def insert_rows(self, at: int, count: int = 1, *, copy_from: int | None = None) -> list:
+        """Insert ``count`` empty rows so that the first one is row ``at`` (``at=rows``
+        appends) and return their new cells.
+
+        As Hancom does (python-hwpx ``hancom_saved/table_insert_row_*``): the new rows copy
+        the cells of row ``copy_from`` (default: the row above, or row 0 when inserting at
+        the top) — their column spans (merged cells), borders, fill, margins, height and
+        paragraph and character shapes, without text. A merged cell that crosses the
+        insertion line gets taller by the new rows instead (its stored height is kept); one
+        that only touches it does not. The table grows by the new rows' height. New rows
+        inside the leading title rows (``cell.header``) are title rows too.
+        """
+        return self._insert(True, at, count, copy_from)
+
+    def insert_cols(self, at: int, count: int = 1, *, copy_from: int | None = None) -> list:
+        """Insert ``count`` empty columns so that the first one is column ``at`` and return
+        their new cells: like ``insert_rows`` across (copies column ``copy_from``, default
+        the one to the left; python-hwpx ``hancom_saved/table_insert_column_*``). The table
+        gets wider by the copied column's width, as in Hancom: it may then be wider than
+        the page; set ``col_widths`` to fit it again."""
+        return self._insert(False, at, count, copy_from)
+
+    def delete_rows(self, first: int, last: int | None = None) -> None:
+        """Delete rows ``first``–``last`` (inclusive; default just ``first``).
+
+        Cells lying in them go with their content. A merged cell reaching outside them
+        stays with its content, spanning fewer rows (moved up to ``first`` when it started
+        in a deleted row) and lower by the deleted rows' height. The table gets lower by
+        their height. Deleting every row raises ValueError (delete the table's paragraph).
+        """
+        self._delete(True, first, last)
+
+    def delete_cols(self, first: int, last: int | None = None) -> None:
+        """Delete columns ``first``–``last`` (inclusive): like ``delete_rows`` across; the
+        table gets narrower by their width."""
+        self._delete(False, first, last)
+
+    def _axis(self, rows: bool):
+        """Accessors along rows (True) or columns (False): count, the cell's position and
+        span on this axis and the other one, the line sizes, and setters."""
+        if rows:
+            return (
+                self.rows, lambda c: c.row, lambda c: c.row_span,
+                lambda c: c.col, lambda c: c.col_span, self.row_heights,
+            )  # fmt: skip
+        return (
+            self.cols, lambda c: c.col, lambda c: c.col_span,
+            lambda c: c.row, lambda c: c.row_span, self.col_widths,
+        )  # fmt: skip
+
+    def _insert(self, rows: bool, at: int, count: int, copy_from: int | None) -> list:
+        n, pos, span, opos, ospan, sizes = self._axis(rows)
+        at, count = int(at), int(count)
+        if not 0 <= at <= n:
+            raise IndexError(f"{'row' if rows else 'column'} {at} is outside 0–{n}")
+        if count < 1:
+            raise ValueError(f"insert at least one {'row' if rows else 'column'}, not {count}")
+        src = (at - 1 if at > 0 else 0) if copy_from is None else int(copy_from)
+        if not 0 <= src < n:
+            raise IndexError(f"no {'row' if rows else 'column'} {src} to copy")
+        other = self.cols if rows else self.rows
+        other_sizes = self.col_widths if rows else self.row_heights
+        cells = self.cells
+        crossing = [c for c in cells if pos(c) < at < pos(c) + span(c)]
+        covered = {k for c in crossing for k in range(opos(c), opos(c) + ospan(c))}
+        slots = []  # (other position, other span, template cell, other length)
+        k = 0
+        while k < other:
+            t = self.cell(src, k) if rows else self.cell(k, src)
+            o, os_ = opos(t), ospan(t)
+            free = [j for j in range(o, o + os_) if j not in covered]
+            if len(free) == os_:
+                slots.append((o, os_, t, t.width if rows else t.height))
+            else:  # part of it is taken by a crossing merged cell: single cells for the rest
+                slots += [(j, 1, t, other_sizes[j]) for j in free]
+            k = o + os_
+        if not slots:
+            raise ValueError(
+                f"every {'column' if rows else 'row'} is covered by a merged cell crossing "
+                f"{'row' if rows else 'column'} {at}: split it first"
+            )
+        line = sizes[src]
+        grow = max(max(line, t._blank_extent(rows)) for _, _, t, _ in slots)
+        header_rows = self._header_rows() if rows else 0
+        for c in cells:
+            if pos(c) >= at:
+                if rows:
+                    c._set_addr(c.row + count, c.col)
+                else:
+                    c._set_addr(c.row, c.col + count)
+        for c in crossing:
+            if rows:
+                c._set_span(c.row_span + count, c.col_span)
+            else:
+                c._set_span(c.row_span, c.col_span + count)
+        made = []
+        for i in range(count):
+            for o, os_, t, length in slots:
+                if rows:
+                    t._clone_blank(at + i, o, 1, os_, length, line)
+                    made.append((at + i, o))
+                else:
+                    t._clone_blank(o, at + i, os_, 1, line, length)
+                    made.append((o, at + i))
+
+        def fix(start: int, end: int) -> tuple[int, int]:
+            if start >= at:
+                return start + count, end + count
+            return start, end + count if end >= at else end
+
+        if rows:
+            self._reshape(self.rows + count, self.cols, fix, _keep)
+        else:
+            self._reshape(self.rows, self.cols + count, _keep, fix)
+        new = [self.cell(r, c) for r, c in made]
+        if rows:  # columns keep the title flag of the cells they copy
+            for c in new:
+                c.header = at < header_rows
+        if rows:
+            self._set_size(self.width, self.height + grow * count)
+        else:
+            self._set_size(self.width + line * count, self.height)
+        return new
+
+    def _delete(self, rows: bool, first: int, last: int | None) -> None:
+        n, pos, span, _, _, sizes = self._axis(rows)
+        first = int(first)
+        last = first if last is None else int(last)
+        if first > last:
+            first, last = last, first
+        if first < 0 or last >= n:
+            raise IndexError(f"{'rows' if rows else 'columns'} {first}–{last} outside 0–{n - 1}")
+        gone = last - first + 1
+        if gone == n:
+            raise ValueError(
+                f"cannot delete every {'row' if rows else 'column'}; delete the table instead"
+            )
+        shrink = sum(self._extent(rows, i) for i in range(first, last + 1))
+        for c in self.cells:
+            p, s = pos(c), span(c)
+            end = p + s - 1
+            overlap = max(0, min(end, last) - max(p, first) + 1)
+            if overlap == s:
+                c._remove()
+                continue
+            new_p = p if p < first else first if p <= last else p - gone
+            if overlap:
+                cut = sum(sizes[max(p, first) : min(end, last) + 1])
+                if rows:
+                    c._set_span(s - overlap, c.col_span)
+                    c._set_size(c.width, max(c.height - cut, 1))
+                else:
+                    c._set_span(c.row_span, s - overlap)
+                    c._set_size(max(c.width - cut, 1), c.height)
+            if new_p != p:
+                if rows:
+                    c._set_addr(new_p, c.col)
+                else:
+                    c._set_addr(c.row, new_p)
+        dropped = list(range(first, last + 1))
+
+        def fix(start: int, end: int) -> tuple[int, int]:
+            return _shrink_range(start, end, dropped)
+
+        if rows:
+            self._reshape(self.rows - gone, self.cols, fix, _keep)
+            self._set_size(self.width, max(self.height - shrink, 1))
+        else:
+            self._reshape(self.rows, self.cols - gone, _keep, fix)
+            self._set_size(max(self.width - shrink, 1), self.height)
+
+    def _extent(self, rows: bool, i: int) -> int:
+        """Drawn size of row/column ``i``: a row is as tall as its tallest single-row cell
+        or that cell's cached lines (Hancom's stored cell heights can be smaller)."""
+        sizes = self.row_heights if rows else self.col_widths
+        if not rows:
+            return sizes[i]
+        tallest = sizes[i]
+        for c in self.cells:
+            if c.row == i and c.row_span == 1:
+                tallest = max(tallest, c.height, c._content_height() or 0)
+        return tallest
+
+    def _header_rows(self) -> int:
+        """How many rows at the top are title rows (every cell starting there a header)."""
+        n = 0
+        cells = self.cells
+        while n < self.rows:
+            row = [c for c in cells if c.row == n]
+            if not row or not all(c.header for c in row):
+                break
+            n += 1
+        return n
+
     def _fold(self, rows: range, cols: range) -> None:
         """Drop the rows in ``rows`` that no cell starts in and the columns in ``cols`` that
         no cell starts at, folding them into the cells spanning them. Hancom does this after
@@ -236,6 +443,17 @@ class TableFormatMixin:
             if up or left:
                 c._set_addr(c.row - up, c.col - left)
         self._grid_changed(rows_out, cols_out)
+
+
+def _keep(start: int, end: int) -> tuple[int, int]:
+    return start, end
+
+
+def _shrink_range(start: int, end: int, dropped: list[int]) -> tuple[int, int]:
+    """Inclusive index range ``start``–``end`` after removing the indices ``dropped``."""
+    start -= sum(1 for i in dropped if i < start)
+    end -= sum(1 for i in dropped if i <= end)
+    return start, max(start, end)
 
 
 def _fit(sizes: list[int], total: int) -> list[int]:

@@ -2173,13 +2173,29 @@ class HwpxCell(_SubList, CellFormatMixin):
         new._set_addr(row, col)
         new._set_span(rows, cols)
         new._set_size(w, h)
-        tr = children(self.element.getparent().getparent(), "tr")[row]
+        trs = children(self.element.getparent().getparent(), "tr")
+        if row >= len(trs):  # a new row: the table puts it in its own hp:tr (_reshape)
+            trs[-1].append(tc)
+            self._changed()
+            return
+        tr = trs[row]
         later = next((t for t in children(tr, "tc") if HwpxCell(self.doc, t).col > col), None)
         if later is not None:
             later.addprevious(tc)
         else:
             tr.append(tc)
         self._changed()
+
+    def _content_height(self) -> int | None:
+        """Height of the cached lines plus the top/bottom inner margins (None: no cache)."""
+        bottoms = []
+        for p in children(self._sub_list(), "p"):
+            segs = [s for a in children(p, "linesegarray") for s in a]
+            if not segs:
+                return None
+            bottoms.append(max(_int(s.get("vertpos")) + _int(s.get("vertsize")) for s in segs))
+        m = self.margin
+        return max(bottoms) + m.top + m.bottom if bottoms else None
 
     def _border_fill(self) -> BorderFill:
         el = self.doc.header.border_fill(self.element.get("borderFillIDRef"))
@@ -2355,6 +2371,33 @@ class HwpxTable(TableFormatMixin, _Placed):
                 end -= sum(1 for i in dropped if i <= end)
                 zone.set(f"start{kind}Addr", str(start))
                 zone.set(f"end{kind}Addr", str(max(start, end)))
+        self._anchor()._touched()
+
+    def _reshape(self, rows: int, cols: int, row_range, col_range) -> None:
+        """After cells were added, removed or moved: one ``hp:tr`` per row holding the cells
+        that start in it in column order, ``rowCnt``/``colCnt``, and the table's cell zones
+        through ``row_range``/``col_range`` ((start, end) → (start, end))."""
+        trs = children(self.element, "tr")
+        tcs = [tc for tr in trs for tc in children(tr, "tc")]
+        at = self.element.index(trs[0])
+        for tr in trs:
+            self.element.remove(tr)
+        new = [etree.Element(trs[0].tag) for _ in range(rows)]
+        for i, tr in enumerate(new):
+            self.element.insert(at + i, tr)
+        cells = sorted((HwpxCell(self.doc, tc) for tc in tcs), key=lambda c: (c.row, c.col))
+        for c in cells:
+            new[c.row].append(c.element)
+        self.element.set("rowCnt", str(rows))
+        self.element.set("colCnt", str(cols))
+        for zl in children(self.element, "cellzoneList"):
+            for zone in children(zl, "cellzone"):
+                for kind, fix in (("Row", row_range), ("Col", col_range)):
+                    start = int(zone.get(f"start{kind}Addr", 0))
+                    end = int(zone.get(f"end{kind}Addr", 0))
+                    start, end = fix(start, end)
+                    zone.set(f"start{kind}Addr", str(start))
+                    zone.set(f"end{kind}Addr", str(end))
         self._anchor()._touched()
 
     def _anchor(self) -> HwpxParagraph:

@@ -2290,6 +2290,17 @@ class Hwp5Cell(_SubList, CellFormatMixin):
         records.pop(_index(records, self.list_header))
         self.table._mark_dirty()
 
+    def _content_height(self) -> int | None:
+        """Height of the cached lines plus the top/bottom inner margins (None: no cache)."""
+        bottoms = []
+        for p in self._list.paras():
+            segs = _segs(p)
+            if not segs:
+                return None
+            bottoms.append(max(sg.vert_pos + sg.vert_size for sg in segs))
+        m = self.margin
+        return max(bottoms) + m.top + m.bottom if bottoms else None
+
     def _refit(self) -> None:
         width = tbl.cell_inner_width(self.table.ctrl.child(Tag.TABLE), self.list_header)
         _refit_lines(self._list.paras(), width, self.doc.docinfo.para_format)
@@ -2467,6 +2478,51 @@ class Hwp5Table(TableFormatMixin, _Placed):
         head = bytearray(data[:18])
         struct.pack_into("<HH", head, 4, new_rows, cols - len(cols_out))
         rec.payload = bytes(head) + struct.pack(f"<{new_rows}H", *counts) + bytes(tail)
+        self.props = TableRecord.parse(rec.payload)
+        self._mark_dirty()
+
+    def _reshape(self, rows: int, cols: int, row_range, col_range) -> None:
+        """After cells were added, removed or moved: put the cell lists back in (row, col)
+        order and rewrite the TABLE record for a ``rows`` × ``cols`` grid (per-row cell
+        counts; cell zones through ``row_range``/``col_range``: (start, end) → (start, end))."""
+        children = self.ctrl.children
+        at = next(i for i, r in enumerate(children) if r.tag == Tag.TABLE) + 1
+        blocks: list[list[Record]] = []
+        for r in children[at:]:
+            if r.tag == Tag.LIST_HEADER or not blocks:
+                blocks.append([r])
+            else:
+                blocks[-1].append(r)
+
+        def key(block):
+            h = block[0]
+            if h.tag != Tag.LIST_HEADER:
+                return (-1, -1)
+            props = CellListHeader.parse(h.payload)
+            return (props.row, props.col)
+
+        blocks.sort(key=key)
+        children[at:] = [r for b in blocks for r in b]
+        rec = self.ctrl.child(Tag.TABLE)
+        data = rec.payload
+        old_rows = struct.unpack_from("<H", data, 4)[0]
+        counts = [0] * rows
+        for c in self.cells:
+            counts[c.row] += 1
+        tail = bytearray(data[18 + 2 * old_rows :])
+        if len(tail) >= 4:
+            (n_zones,) = struct.unpack_from("<H", tail, 2)
+            for z in range(n_zones):
+                pos = 4 + 10 * z
+                if len(tail) < pos + 10:
+                    break
+                sc, sr, ec, er, bf = struct.unpack_from("<5H", tail, pos)
+                sr, er = row_range(sr, er)
+                sc, ec = col_range(sc, ec)
+                struct.pack_into("<5H", tail, pos, sc, sr, ec, er, bf)
+        head = bytearray(data[:18])
+        struct.pack_into("<HH", head, 4, rows, cols)
+        rec.payload = bytes(head) + struct.pack(f"<{rows}H", *counts) + bytes(tail)
         self.props = TableRecord.parse(rec.payload)
         self._mark_dirty()
 
