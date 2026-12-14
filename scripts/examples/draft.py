@@ -130,7 +130,7 @@ def form_like(fmt: str):
 
 def fill_form(d):
     """별지 제1호서식(또는 같은 구조의 서식)을 채운다: 본문은 본문 칸의 빈 자리 문단에,
-    직인·발신명의 위에."""
+    직인·발신명의 위에. 마지막 두 행(규격, 비고)은 지운다."""
     cell = d.tables[0].cell(*BODY_CELL)
     body = gongmun.items(cell, [
         "관련: 디지털정부과-1234(2026. 3. 2.)",
@@ -140,6 +140,8 @@ def fill_form(d):
         ]),
     ], fill_placeholders=True)  # fmt: skip
     gongmun.attachments(cell, ["서식 현황 제출 양식 1부."], fill_placeholders=True)
+    t = d.tables[0]
+    t.delete_rows(t.rows - 2, t.rows - 1)  # 규격·비고 행은 서식에 포함하지 않는다
     return body
 
 

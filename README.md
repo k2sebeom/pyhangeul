@@ -64,6 +64,11 @@ c.fill = None
 t.merge(1, 0, 2, 0).text = "구분"  # (1,0)–(2,0), 왼쪽 위 셀을 돌려준다
 t.cell(2, 0)  # → 병합된 셀(row=1, row_span=2)
 t.cell(1, 0).split()  # 다시 한 칸씩(내용은 첫 칸에). split(rows=, cols=)는 격자를 따라
+# 행·열 넣기/지우기: 새 행은 copy_from 행(기본: 바로 위 행)의 칸 구조·테두리·높이·글자 모양을 본뜬 빈 행
+t.insert_rows(at=2, count=1, copy_from=1)  # 걸친 병합 셀은 길어지고, 표는 새 행만큼 높아진다
+t.delete_rows(9, 10)  # 9–10행(서식의 규격·비고 행). 걸친 병합 셀은 내용을 지닌 채 짧아진다
+t.insert_cols(1)
+t.delete_cols(1)
 # 셀 안 개체: 셀 안 너비에 맞춘다. 빈 셀의 빈 문단은 새 내용으로 바뀐다
 cell = t.cell(0, 0)
 cell.add_paragraph("머리", bold=True)
@@ -100,6 +105,10 @@ gongmun.items(doc, ["관련: 기록정책과-88", ("점검 내용", ["점검 기
 gongmun.items(doc, [("추진 배경", ["현황"])], symbols="report")  # □ ○ - ㆍ
 gongmun.attachments(doc, ["시범 운영 결과 1부.", "설문 결과 1부."])  # 붙임  1. …  끝.
 gongmun.end_mark(doc)  # 붙임이 없을 때: 마지막 글 뒤에 "  끝." (규칙: docs/gongmun.md)
+# 받은 서식(기안문 별지 제1호서식)의 본문 칸: 빈 자리 문단을 채운다(직인·발신명의 위)
+body = gongmun.items(cell, [...], fill_placeholders=True)  # leftover="keep" | "delete" | 개수
+gongmun.attachments(body[-1], ["… 1부."])  # 문단 뒤에 / where="before"면 앞에
+p.insert_paragraph_before("…")  # p.insert_paragraph_after와 짝
 # 개체 배치: 글자처럼 취급하지 않는 표·그림(자리 차지·어울림·글 앞/뒤, 기준·정렬·오프셋)
 from pyhangeul import Placement
 

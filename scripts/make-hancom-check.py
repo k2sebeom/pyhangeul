@@ -336,6 +336,38 @@ def table_merge_doc(fmt):
     )
 
 
+def table_rows_doc(fmt):
+    d = pyhangeul.new(fmt)
+    d.paragraphs[0].text = "행·열 넣기/지우기 확인 문서"
+    t = d.add_table(3, 4)
+    t.set_fill("#DDEBF7", rows=[0])
+    for c, head in enumerate(("부서", "직위", "성명", "전화")):
+        t.cell(0, c).text = head
+    t.merge(1, 0, 2, 0).text = "디지털정부과"
+    for r, (who, name) in enumerate([("과장", "김○○"), ("사무관", "이○○")], start=1):
+        t.cell(r, 1).text, t.cell(r, 2).text = who, name
+        t.cell(r, 3).text = f"044-000-000{r}"
+    t.insert_rows(2)  # 병합된 '디지털정부과'를 가로지른다: 세 줄 높이가 된다
+    t.cell(2, 1).text, t.cell(2, 2).text, t.cell(2, 3).text = "주무관", "박○○", "044-000-0003"
+    t.insert_cols(4)
+    t.cell(0, 4).text = "비고"
+    d.add_paragraph("서식 비고 행 지우기")
+    form = d.add_table(4, 2)
+    rows = ("수신", "제목", "210㎜×297㎜(백상지 80g/㎡)", "비고(이 난은 서식에 …)")
+    for r, text in enumerate(rows):
+        form.cell(r, 0).text = text
+    form.merge(2, 0, 2, 1)
+    form.merge(3, 0, 3, 1)
+    form.delete_rows(2, 3)
+    d.add_paragraph("표 아래 문단")
+    return d, (
+        "담당 부서 표: 머리행(하늘색) 부서·직위·성명·전화·비고, '디지털정부과' 칸이 세 줄을 덮고 "
+        "과장 김○○ / 주무관 박○○ / 사무관 이○○, 셋째 줄도 테두리가 같다. 표가 쪽보다 "
+        "넓어질 수 있다(한컴도 그렇게 넣는다). 둘째 표는 수신·제목 두 줄만, 규격·비고 줄이 없다. "
+        "'표 아래 문단'이 표와 겹치지 않는다"
+    )
+
+
 def lists_doc(fmt):
     from pyhangeul import Numbering
 
@@ -644,7 +676,7 @@ EXAMPLES = {
 DRAFT_FORM = (
     "별지 제1호서식 모양의 서식을 채운 기안문: 본문 칸 맨 위에 1. 2. 가. 나. 항목과 "
     '"붙임  서식 현황 제출 양식 1부.  끝.", 그 아래 빈 줄 15개, 직인(글 앞, 오른쪽)과 '
-    "발신명의가 본문 아래에 그대로. 본문 글이 서로 겹치지 않음"
+    "발신명의가 본문 아래에 그대로. 본문 글이 서로 겹치지 않음. 표 끝에 규격·비고 행이 없다"
 )
 
 
@@ -687,6 +719,7 @@ def main() -> None:
         ("char_format", char_format_doc),
         ("table_format", table_format_doc),
         ("table_merge", table_merge_doc),
+        ("table_rows", table_rows_doc),
         ("lists", lists_doc),
         ("placement", placement_doc),
         ("shapes", shapes_doc),
