@@ -1325,6 +1325,15 @@ class HwpxParagraph(te.TextEditMixin, ListParagraphMixin, StyleParagraphMixin):
             runs = runs[:-1]
         return [HwpxRun(self, r) for r in runs]
 
+    @property
+    def is_blank(self) -> bool:
+        """No text and no controls (tables, pictures, fields, section definitions …): an
+        empty line, such as a form's placeholder paragraph."""
+        plain = ("run", "t", "linesegarray", "lineseg")
+        if any(localname(e.tag) not in plain for e in self.element.iterdescendants()):
+            return False
+        return not self.text
+
     def _break_run(self) -> Element | None:
         """A trailing empty ``hp:run`` after other runs: Hancom writes one when the
         paragraph break's character shape differs from the last text's (761 corpus
@@ -1518,6 +1527,17 @@ class HwpxParagraph(te.TextEditMixin, ListParagraphMixin, StyleParagraphMixin):
         (``bold=True``) and paragraph format (``align="center"``) keywords;
         ``page_break=True`` starts it on a new page; ``bullet="-"`` / ``numbering=0`` (a level or
         a ``Numbering``) give it a head, ``bullet=None`` drops the one it would inherit."""
+        return self._new_paragraph(text, fmt, before=False)
+
+    def insert_paragraph_before(self, text: str = "", **fmt) -> HwpxParagraph:
+        """A new paragraph before this one, in its style (see ``insert_paragraph_after``).
+        A hard page break before this paragraph moves to the new one. Not possible before a
+        section's first paragraph (it holds the section definition)."""
+        return self._new_paragraph(text, fmt, before=True)
+
+    def _new_paragraph(self, text: str, fmt: dict, *, before: bool) -> HwpxParagraph:
+        if before and any(localname(e.tag) == "secPr" for e in self.element.iter()):
+            raise ValueError("cannot insert before the paragraph holding the section definition")
         page_break = fmt.pop("page_break", False)
         style = fmt.pop("style", None)
         if style is not None:
@@ -1535,7 +1555,13 @@ class HwpxParagraph(te.TextEditMixin, ListParagraphMixin, StyleParagraphMixin):
             el.set("styleIDRef", str(style.id))
         for k in ("pageBreak", "columnBreak", "merged"):
             el.set(k, "0")
-        self.element.addnext(el)
+        if before:
+            self.element.addprevious(el)
+            if self.page_break:
+                self.page_break = False
+                page_break = True
+        else:
+            self.element.addnext(el)
         p = HwpxParagraph(self.doc, el)
         # New text uses the style's character shape (as in the HWP 5 backend).
         base = self.doc.header.style_char_pr(el.get("styleIDRef")) or self._base_char_pr()

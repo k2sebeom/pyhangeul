@@ -24,6 +24,12 @@ wrapped lines line up within a few hundredths of a millimetre in proportional fo
         ("점검 내용", ["점검 기간: …", ("점검 대상: …", ["전자기록물"])]),
     ])
     gongmun.attachments(doc, ["시범 운영 세부 결과 1부.", "설문 결과 1부."])  # … 1부.  끝.
+
+In a form (기안문 서식) the body cell already holds blank placeholder lines, the seal and
+발신명의: fill the placeholders, or insert before/after a paragraph:
+
+    body = gongmun.items(cell, [...], fill_placeholders=True)
+    gongmun.attachments(body[-1], ["… 1부."])             # right after the items
 """
 
 from __future__ import annotations
@@ -104,6 +110,78 @@ def _size_of(p) -> int:
 
 
 Entry = str | tuple  # "text" or ("text", [children…])
+WHERE = ("after", "before")
+LEFTOVER = ("keep", "delete")
+
+
+class _Cursor:
+    """Where new paragraphs go: ``add_paragraph`` puts each one after the previous one,
+    starting after (or before) an anchor paragraph."""
+
+    def __init__(self, anchor, where: str):
+        if where not in WHERE:
+            raise ValueError(f"where must be 'after' or 'before', not {where!r}")
+        self.anchor, self.where, self.last = anchor, where, None
+
+    def add_paragraph(self, text: str = "", **fmt):
+        if self.last is not None:
+            self.last = self.last.insert_paragraph_after(text, **fmt)
+        elif self.where == "before":
+            self.last = self.anchor.insert_paragraph_before(text, **fmt)
+        else:
+            self.last = self.anchor.insert_paragraph_after(text, **fmt)
+        return self.last
+
+
+def _is_paragraph(target) -> bool:
+    return hasattr(target, "insert_paragraph_after")
+
+
+def placeholders(target) -> list:
+    """The form's placeholder paragraphs (자리 문단) in ``target`` (a cell, section or
+    document): the first stretch of consecutive blank paragraphs (no text, no table,
+    picture or other control; see ``is_blank``). A blank paragraph anchoring an object
+    such as a seal table (직인) is not one. Empty list when there is none."""
+    out: list = []
+    for p in target.paragraphs:
+        if p.is_blank:
+            out.append(p)
+        elif out:
+            break
+    return out
+
+
+def _writer(target, where, fill_placeholders):
+    """(where add_paragraph goes, function to call once the paragraphs are written)."""
+    if _is_paragraph(target):
+        if fill_placeholders:
+            raise ValueError("fill_placeholders needs a cell, section or document, not a paragraph")
+        return _Cursor(target, where or "after"), None
+    if where is not None:
+        raise ValueError("where= needs a paragraph to insert before or after")
+    if not fill_placeholders:
+        return target, None
+    slots = placeholders(target)
+    if not slots:
+        raise ValueError("no placeholder (blank) paragraph to fill")
+    return _Cursor(slots[0], "before"), slots
+
+
+def _settle(slots, used: int, leftover) -> None:
+    """Drop the placeholders the new paragraphs took the place of, and the unused ones
+    as ``leftover`` says: "keep" them, "delete" them, or keep at most that many."""
+    if leftover not in LEFTOVER and (isinstance(leftover, bool) or not isinstance(leftover, int)):
+        raise ValueError(f"leftover must be 'keep', 'delete' or a count, not {leftover!r}")
+    used = min(used, len(slots))
+    rest = slots[used:]
+    if leftover == "delete":
+        keep = 0
+    elif leftover == "keep":
+        keep = len(rest)
+    else:
+        keep = max(int(leftover), 0)
+    for p in slots[:used] + rest[keep:]:
+        p.delete()
 
 
 def items(
@@ -114,9 +192,20 @@ def items(
     symbols: str | Sequence[str] = "gongmun",
     step: int | None = None,
     mark_single: bool = False,
+    where: str | None = None,
+    fill_placeholders: bool = False,
+    leftover: str | int = "keep",
     **fmt,
 ) -> list:
-    """Add ``entries`` as 공문서 items to ``target`` (a document, section or cell).
+    """Add ``entries`` as 공문서 items to ``target``.
+
+    ``target`` is a document, section or cell (the items go at its end), or a paragraph:
+    the items go after it, or before it with ``where="before"``. With
+    ``fill_placeholders=True`` a form's blank placeholder paragraphs (see ``placeholders``)
+    take the items instead, from the first one on; when there are more items than
+    placeholders, the rest go in at the same place (above a seal table or 발신명의 that
+    follows). The placeholders left over are kept (``leftover="keep"``, the form keeps its
+    height), deleted (``"delete"``) or kept up to a count (``leftover=2``).
 
     An entry is its text or ``(text, children)``. Each item is a paragraph "<symbol> <text>"
     with a left margin of ``level`` × ``step`` (default 2타: one Hangul character at the
@@ -128,7 +217,10 @@ def items(
     base_left = int(fmt.pop("left", 0))
     fmt.pop("indent", None)
     out: list = []
-    _items(target, list(entries), level, symbols, step, mark_single, base_left, fmt, out)
+    writer, slots = _writer(target, where, fill_placeholders)
+    _items(writer, list(entries), level, symbols, step, mark_single, base_left, fmt, out)
+    if slots is not None:
+        _settle(slots, len(out), leftover)
     return out
 
 
@@ -150,12 +242,21 @@ def _items(target, entries, level, symbols, step, mark_single, base_left, fmt, o
 def end_mark(target, *, new_line: bool = False, **fmt):
     """Put "끝." one character (2타) after the last text of ``target``'s body (제4조⑤).
 
-    Trailing empty paragraphs are skipped. When the body ends with a table, the mark goes on
-    the line below it at the left edge (in the empty paragraph kept after the table).
-    Whether the text reaches the right margin depends on Hancom's line breaking and is not
-    checked: ``new_line=True`` puts the mark on its own line then. Returns the paragraph.
+    ``target`` is a document, section or cell, or the paragraph that ends the body (in a
+    form, whose cell goes on below the body with the seal and 발신명의). Trailing empty
+    paragraphs are skipped. When the body ends with a table, the mark goes on the line
+    below it at the left edge (in the empty paragraph kept after the table). Whether the
+    text reaches the right margin depends on Hancom's line breaking and is not checked:
+    ``new_line=True`` puts the mark on its own line then. Returns the paragraph.
     """
     mark = SPACE * 2 + END_MARK
+    if _is_paragraph(target):
+        if target.tables and not target.text.strip():
+            return target.insert_paragraph_after(mark, **fmt)
+        if new_line:
+            return target.insert_paragraph_after(mark, **fmt)
+        target.add_run(mark, **fmt)
+        return target
     paras = target.paragraphs
     last = next(
         (i for i in range(len(paras) - 1, -1, -1) if paras[i].text or paras[i].tables), None
@@ -178,10 +279,21 @@ def end_mark(target, *, new_line: bool = False, **fmt):
     return p
 
 
-def attachments(target, names: Sequence[str], *, end: bool = True, **fmt) -> list:
+def attachments(
+    target,
+    names: Sequence[str],
+    *,
+    end: bool = True,
+    where: str | None = None,
+    fill_placeholders: bool = False,
+    leftover: str | int = "keep",
+    **fmt,
+) -> list:
     """Add the attachment list (붙임) after the body (제4조④) and, with ``end``, the "끝."
     mark after it. One attachment: "붙임  <name>"; several: "붙임  1. <name>" and the next
-    ones "2. …" aligned under the first. Returns the paragraphs."""
+    ones "2. …" aligned under the first. ``target``, ``where``, ``fill_placeholders`` and
+    ``leftover`` as for ``items`` (``attachments(body[-1], …)`` follows the items ``body``).
+    Returns the paragraphs."""
     names = [str(n) for n in names]
     if not names:
         raise ValueError("no attachments")
@@ -189,10 +301,11 @@ def attachments(target, names: Sequence[str], *, end: bool = True, **fmt) -> lis
     base_left = int(fmt.pop("left", 0))
     lead = ATTACHMENT + SPACE * 2
     out = []
+    writer, slots = _writer(target, where, fill_placeholders)
     for i, name in enumerate(names):
         symbol = item_symbol(0, i + 1) + SPACE if len(names) > 1 else ""
         text = (lead if i == 0 else "") + symbol + name
-        p = target.add_paragraph(text, **fmt)
+        p = writer.add_paragraph(text, **fmt)
         size = _size_of(p)
         lead_w = text_width(lead, size)
         if i == 0:
@@ -202,4 +315,6 @@ def attachments(target, names: Sequence[str], *, end: bool = True, **fmt) -> lis
         out.append(p)
     if end:
         out[-1].add_run(SPACE * 2 + END_MARK)
+    if slots is not None:
+        _settle(slots, len(out), leftover)
     return out

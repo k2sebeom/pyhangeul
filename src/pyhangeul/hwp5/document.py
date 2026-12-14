@@ -1004,6 +1004,10 @@ class _ParaList:
         self.records.insert(_index(self.records, anchor) + 1, rec)
         self._fix()
 
+    def insert_before(self, anchor: Record, rec: Record) -> None:
+        self.records.insert(_index(self.records, anchor), rec)
+        self._fix()
+
     def remove(self, rec: Record) -> None:
         if len(self.paras()) <= 1:
             raise ValueError("a paragraph list must keep at least one paragraph")
@@ -1488,6 +1492,13 @@ class Hwp5Paragraph(te.TextEditMixin, ListParagraphMixin, StyleParagraphMixin):
         return self.record.children_of(Tag.CTRL_HEADER)
 
     @property
+    def is_blank(self) -> bool:
+        """No text and no controls (tables, pictures, fields, section definitions …): an
+        empty line, such as a form's placeholder paragraph."""
+        h = ParaHeader.parse(self.record.payload)
+        return (h.nchars_raw & 0x7FFFFFFF) <= 1 and h.ctrl_mask == 0
+
+    @property
     def tables(self) -> list[Hwp5Table]:
         return [
             Hwp5Table(self.doc, c, self.section) for c in self.controls if _ctrl_id(c) == CTRL_TABLE
@@ -1753,8 +1764,19 @@ class Hwp5Paragraph(te.TextEditMixin, ListParagraphMixin, StyleParagraphMixin):
         (``bold=True``) and paragraph format (``align="center"``) keywords;
         ``page_break=True`` starts it on a new page; ``bullet="-"`` / ``numbering=0`` (a level or
         a ``Numbering``) give it a head, ``bullet=None`` drops the one it would inherit."""
+        return self._new_paragraph(text, fmt, before=False)
+
+    def insert_paragraph_before(self, text: str = "", **fmt) -> Hwp5Paragraph:
+        """A new paragraph before this one, in its style (see ``insert_paragraph_after``).
+        A hard page break before this paragraph moves to the new one. Not possible before a
+        section's first paragraph (it holds the section definition)."""
+        return self._new_paragraph(text, fmt, before=True)
+
+    def _new_paragraph(self, text: str, fmt: dict, *, before: bool) -> Hwp5Paragraph:
         if self.container is None:
             raise ValueError("this paragraph is not in an editable list")
+        if before and any(_ctrl_id(c) == CTRL_SECTION for c in self.controls):
+            raise ValueError("cannot insert before the paragraph holding the section definition")
         page_break = fmt.pop("page_break", False)
         style = fmt.pop("style", None)
         if style is not None:
@@ -1774,8 +1796,17 @@ class Hwp5Paragraph(te.TextEditMixin, ListParagraphMixin, StyleParagraphMixin):
         # not whatever direct formatting the reference paragraph happens to carry.
         cs = self.doc.docinfo.style_char_shape(ParaHeader.parse(rec.payload).style_id)
         write_tokens(rec, [char_token(PARA_BREAK, cs)])
-        self.container.insert_after(self.record, rec)
+        moved_break = False
+        if before:
+            _copy_first_line_pos(self.record, rec)
+            self.container.insert_before(self.record, rec)
+            moved_break = self.page_break
+        else:
+            self.container.insert_after(self.record, rec)
         p = Hwp5Paragraph(self.doc, rec, self.section, self.container)
+        if moved_break:
+            self.page_break = False
+            page_break = True
         if text or fmt:
             p.add_run(text, **fmt)
         elif style is not None:
@@ -1786,6 +1817,8 @@ class Hwp5Paragraph(te.TextEditMixin, ListParagraphMixin, StyleParagraphMixin):
         if page_break:
             p.page_break = True
         p._rechain()
+        if before:
+            self._rechain()  # this paragraph now starts below the new one
         self._mark_dirty()
         return p
 
@@ -1903,7 +1936,12 @@ class Hwp5Paragraph(te.TextEditMixin, ListParagraphMixin, StyleParagraphMixin):
             raise ValueError("this paragraph is not in an editable list")
         if any(_ctrl_id(c) == CTRL_SECTION for c in self.controls):
             raise ValueError("cannot delete the paragraph holding the section definition")
+        paras = self.container.paras()
+        idx = next(i for i, r in enumerate(paras) if r is self.record)
+        segs = _segs(self.record)
         self.container.remove(self.record)
+        if segs:
+            _close_gap(self.container.paras(), idx, segs[0].vert_pos, self.doc.docinfo.para_format)
         self._mark_dirty()
 
     # -- internals ------------------------------------------------------------
@@ -2454,6 +2492,32 @@ class Hwp5Table(TableFormatMixin, _Placed):
         rec.payload = props.to_bytes()
         self.props = props
         self._mark_dirty()
+
+
+def _copy_first_line_pos(src: Record, dst: Record) -> None:
+    """Put ``dst``'s cached lines where ``src``'s first line starts (``dst`` takes its place)."""
+    segs, own = _segs(src), _segs(dst)
+    if not segs or not own:
+        return
+    shift = segs[0].vert_pos - own[0].vert_pos
+    dst.child(Tag.PARA_LINE_SEG).payload = serialize_line_segs(
+        [replace(sg, vert_pos=sg.vert_pos + shift) for sg in own]
+    )
+
+
+def _close_gap(paras: list[Record], idx: int, top: int, para_format) -> None:
+    """Re-chain after the paragraph at ``idx`` (first line at ``top``) was removed: the one
+    that took its place moves up to ``top`` (unless it starts a page) and the rest follow."""
+    if idx >= len(paras):
+        return
+    segs = _segs(paras[idx])
+    if segs and segs[0].vert_pos != 0 and segs[0].vert_pos != top:
+        shift = top - segs[0].vert_pos
+        paras[idx].child(Tag.PARA_LINE_SEG).payload = serialize_line_segs(
+            [replace(sg, vert_pos=max(sg.vert_pos + shift, 0)) for sg in segs]
+        )
+    if idx + 1 < len(paras):
+        rechain(paras, paras[idx + 1], para_format, index=idx + 1)
 
 
 def _restart(paras: list[Record], para_format) -> None:
