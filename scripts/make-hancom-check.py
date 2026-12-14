@@ -505,6 +505,78 @@ def corpus_edits():
         yield rel.replace("/", "_"), d, what
 
 
+def press_release_hwp5():
+    """A 보도자료 laid out in HWP 5, to be converted (title, contact table, items, picture)."""
+    from pyhangeul import PageNumber, Placement, gongmun
+
+    d = pyhangeul.new("hwp")
+    d.paragraphs[0].text = "보도자료"
+    d.paragraphs[0].set_para_format(align="center")
+    d.paragraphs[0].runs[0].set_format(size=pt(24), bold=True)
+    t = d.add_table(3, 4)
+    for r, (k1, v1, k2, v2) in enumerate([
+        ("보도일시", "2026. 12. 15.(화) 조간", "배포일시", "2026. 12. 14.(월) 14:00"),
+        ("담당부서", "디지털정부과", "책임자", "과장 김민수 (044-000-0000)"),
+        ("", "", "담당자", "사무관 이영희 (044-000-0001)"),
+    ]):  # fmt: skip
+        for c, v in enumerate((k1, v1, k2, v2)):
+            t.cell(r, c).text = v
+    t.merge(1, 0, 2, 0)
+    t.merge(1, 1, 2, 1)
+    p = d.add_paragraph("HWP 문서를 서식 그대로 HWPX로 바꾼다", style="바탕글", size=pt(18))
+    p.runs[0].bold = True
+    d.add_paragraph("- 표·그림·머리말·쪽 번호가 그대로 옮겨져야 -", style="바탕글", size=pt(14))
+    gongmun.items(d, [("변환 대상", ["본문 문단과 글자 모양", "표(셀 병합 포함)"]), "확인 방법"],
+                  symbols="report", size=pt(15))  # fmt: skip
+    d.add_picture(png(160, 90), placement=Placement(wrap="square"))
+    d.add_paragraph("그림 오른쪽으로 글이 흐르는지 본다. " * 6, style="바탕글")
+    d.add_header("디지털정부과 보도자료")
+    d.add_footer("- 이 자료는 확인용입니다 -")
+    d.sections[0].page_number = PageNumber()
+    return d
+
+
+def conversions():
+    """HWP 5 → HWPX: documents built here, then Hancom-saved corpus documents."""
+    yield (
+        "press_release",
+        press_release_hwp5(),
+        (
+            "HWP에서 만든 보도자료를 HWPX로 변환: 가운데 24 pt '보도자료', 3×4 담당 표(담당부서·"
+            "디지털정부과 칸 세로 병합), 굵은 18 pt 제목, □ ○ 항목, 글이 오른쪽으로 흐르는 그림, "
+            "머리말·꼬리말, 아래 가운데 '- 1 -' 쪽 번호. press_release.hwp와 나란히 열어 비교"
+        ),
+    )
+    yield "form", form_doc("hwp")[0], "서식 채우기 문서(form.hwp)를 변환. form.hwp와 똑같아야 함"
+    picks = [
+        ("hwp.js/website/static/files/noori.hwp", "실제 보도자료(누리호): 원본 .hwp와 같은 모양"),
+        (
+            "hwp.js/packages/parser/src/__tests__/data/basicsReport.hwp",
+            "리포트 양식: 표지 그림·차례·각주",
+        ),
+        ("hwp2hwpx/test/table/from.hwp", "표: 병합 셀·테두리"),
+        ("hwp2hwpx/test/picture/from.hwp", "그림: 그림자·네온·반사 효과"),
+        ("hwp2hwpx/test/header_footer/from.hwp", "머리말/꼬리말"),
+        ("hwp2hwpx/test/footnote_endnote/from.hwp", "각주·미주"),
+        ("hwp2hwpx/test/여러섹션/from.hwp", "구역 다섯 개, 구역마다 바탕쪽"),
+        ("hwp2hwpx/test/page_num/from.hwp", "쪽 번호"),
+        ("hwp2hwpx/test/field/from.hwp", "누름틀(안쪽 누름틀 포함)"),
+        ("hwp2hwpx/test/equation/from.hwp", "수식"),
+        ("hwp2hwpx/test/rectangle/from.hwp", "사각형·글상자"),
+        ("hwp2hwpx/test/textart/from.hwp", "글맵시"),
+        ("hwp2hwpx/test/memo/from.hwp", "메모"),
+        ("hwp2hwpx/test/compose/from.hwp", "글자 겹치기"),
+    ]
+    for rel, what in picks:
+        src = REFERENCES / rel
+        if src.exists():
+            yield (
+                rel.replace("/", "_").removesuffix(".hwp"),
+                pyhangeul.open(src),
+                (f"{what}. 원본 {rel}와 나란히 열어 비교"),
+            )
+
+
 def main() -> None:
     out = Path(sys.argv[1] if len(sys.argv) > 1 else "hancom-check")
     out.mkdir(parents=True, exist_ok=True)
@@ -537,6 +609,14 @@ def main() -> None:
         path = out / f"edited_{name}"
         d.save(path)
         lines.append(f"| {path.name} | {what} |")
+    for name, d, what in conversions():
+        if name == "press_release":
+            d.save(out / "press_release.hwp")
+            lines.append("| press_release.hwp | 변환 전 보도자료(HWP 5): 아래 변환본과 비교 |")
+        path = out / f"converted_{name}.hwpx"
+        warnings = d.save_as(path)
+        note = f" (변환 경고: {'; '.join(warnings)})" if warnings else ""
+        lines.append(f"| {path.name} | {what}{note} |")
     lines += [
         "",
         "모든 파일이 손상 경고 없이 열리고, 저장(Ctrl+S) 후 다시 열어도 같아야 한다.",
