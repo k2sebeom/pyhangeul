@@ -78,6 +78,13 @@ doc.add_picture("로고.png", width=mm(30))
 doc.paragraphs[0].add_picture(png_bytes)
 for pic in doc.pictures:
     print(pic.width, pic.height, pic.ext, len(pic.data))
+# 개체 배치: 글자처럼 취급하지 않는 표·그림(자리 차지·어울림·글 앞/뒤, 기준·정렬·오프셋)
+from pyhangeul import Placement
+
+t = doc.add_table(1, 1, placement=Placement(horz_align="right", vert_offset=mm(2)))  # 자리 차지
+cell.add_picture("직인.png", placement=Placement(wrap="in_front_of_text", allow_overlap=True))
+doc.paragraphs[0].add_picture("사진.png", placement="square")  # 어울림
+t.placement = Placement.inline()  # 다시 글자처럼 취급. t.placement로 읽기(vert_rel, horz_rel …)
 # 쪽 설정: 용지·방향·여백, 쪽 번호, 쪽 나누기
 from pyhangeul import PageMargins, PageNumber
 

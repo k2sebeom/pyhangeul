@@ -368,6 +368,32 @@ def lists_doc(fmt):
     )
 
 
+def placement_doc(fmt):
+    from pyhangeul import Placement
+
+    d = pyhangeul.new(fmt)
+    d.paragraphs[0].text = "개체 배치 확인 문서. 아래 표는 자리 차지, 오른쪽 정렬, 2 mm 아래."
+    t = d.add_table(2, 2, col_widths=[mm(30), mm(30)],
+                    placement=Placement(horz_align="right", vert_offset=mm(2)))  # fmt: skip
+    t.cell(0, 0).text = "자리 차지 표"
+    d.add_paragraph("이 문단은 표 아래에서 시작한다(표와 겹치지 않는다).")
+    p = d.add_paragraph("어울림 그림: 이 글은 왼쪽 그림의 오른쪽으로 흐른다. " * 4)
+    p.add_picture(png(40, 40), width=mm(25), placement=Placement(wrap="square"))
+    front = d.add_paragraph("글 앞 그림: 쪽 오른쪽 위(종이 기준 20 mm, 20 mm 안쪽)에 겹쳐 놓인다.")
+    front.add_picture(
+        png(30, 30), width=mm(20),
+        placement=Placement(wrap="in_front_of_text", vert_rel="paper", horz_rel="paper",
+                            horz_align="right", vert_offset=mm(20), horz_offset=mm(20),
+                            allow_overlap=True, flow_with_text=False),
+    )  # fmt: skip
+    d.add_paragraph("마지막 문단")
+    return d, (
+        "첫 표가 글자처럼 취급되지 않음(표 속성 > 위치: 자리 차지, 단 오른쪽, 문단 기준 2 mm). "
+        "다음 문단이 표 아래에서 시작. 25 mm 그림 오른쪽으로 글이 흐름(어울림). 20 mm 그림이 "
+        "쪽 오른쪽 위에 글 앞으로 겹침. 본문 글이 겹치거나 사라지지 않는지(HWP 줄 캐시) 확인"
+    )
+
+
 def corpus_edits():
     added = "끝에 문단·표·그림 추가"
     headers = "첫 머리말이 바뀌고 짝수 쪽 꼬리말 추가"
@@ -413,6 +439,7 @@ def main() -> None:
         ("table_format", table_format_doc),
         ("table_merge", table_merge_doc),
         ("lists", lists_doc),
+        ("placement", placement_doc),
     )
     for name, build in builds:
         for fmt in ("hwp", "hwpx"):
