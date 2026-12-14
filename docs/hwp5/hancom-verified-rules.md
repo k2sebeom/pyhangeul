@@ -244,6 +244,25 @@ pyhangeul은 본문을 고친 뒤 저장할 때 미리보기 글을 다시 만�
 한컴 저장본 HWPX 1,424개 중 1,056개에 이 파일이 없고, 어디에서도 참조하지 않는다(manifest, container, rdf).
 HWP5 `PrvImage`는 그대로 둔다: 코퍼스의 한컴 저장본은 `PrvText`가 있으면 모두 `PrvImage`도 있다.
 
+## HWP 5 → HWPX 변환
+
+`pyhangeul.convert()` / `doc.save_as("x.hwpx")`. hwp2hwpx 코퍼스 쌍(한컴이 같은 문서를 두 포맷으로 저장한 39쌍)을 기대 출력으로 삼았다:
+구역·바탕쪽마다 글이 한컴 HWPX와 같고, 속성 값은 98.5 %가 같다. 코퍼스 HWP5 142개가 모두 검증기를 통과하고 글자 손실이 없다(hwplib으로 읽은 원본과 hwpxlib으로 읽은 변환본의 표·그림·쪽 설정·머리말도 비교).
+
+| 항목 | 규칙 | 근거 |
+|---|---|---|
+| 형식 | 한컴 2022 이후의 xml 1.5: 길이 값은 `hp:switch`(`HwpUnitChar` case에 절반 값, default에 레코드 값), `secPr`·`colPr`는 따로 run 하나, 문단 번호 수준 10개, `textDir` | 코퍼스 1.5 파일 1,300개 이상 |
+| 문단 모양 | 바이트가 같은 `PARA_SHAPE`는 하나로 합친다 | 한컴 HWPX |
+| 제어문자 | 0·10·13·24-31은 1 코드 단위, 4-9·19·20은 8 코드 단위(`CTRL_HEADER` 없음), 나머지는 다음 `CTRL_HEADER`를 쓴다. 제어 뒤에는 빈 `<hp:t/>`. 하이픈은 한컴 철자 `hp:hypen` | 한컴 HWPX |
+| 선 종류 | 12번부터 `WAVE`, `DOUBLEWAVE`, `THICK3D`, `THICKREV3D`, `3D`, `REV3D` | OWPML XSD(앞 둘), 한컴 HWPX(나머지) |
+| BinData | 스트림 `BinData/BIN%04X.<ext>`를 확장자까지 맞춰 찾는다(번호가 같은 낡은 스트림이 있음). 압축 여부는 속성 bit 4-5. 연결 파일(종류 0)은 href = 절대 경로, `isEmbeded="0"`인 manifest 항목. 이름은 처음 참조된 순서로 image1…, ole1… | 코퍼스(basicsReport, etc) |
+| 그림 효과 | 플래그 bit 0 그림자, 1 네온, 2 부드러운 가장자리, 3 반사. 블록 길이가 바뀌므로 다 읽어야 `imgDim`이 맞는다. 실수는 float32의 가장 짧은 표기 | hwplib, 한컴 HWPX와 바이트 동일 |
+| 글맵시 | `$tat` → `hp:textart`(모양·정렬·글꼴 종류 이름표) | 한컴 HWPX와 바이트 동일 |
+| 글자 겹치기 | 원 모양(circleType≠0)이거나 U+3000으로 시작하면 첫 글자를 뺀다 | 한컴 HWPX, hwp2hwpx |
+| 양식 단추 | `hp:btn`에는 value·backStyle이 없다 | 한컴 HWPX |
+| 테두리 0 | 한컴이 아닌 HWP의 borderFill 0 참조는 빈 채우기를 1에 넣고 번호를 하나씩 민다 | 코퍼스 |
+| 손실 | 옮기지 못한 개체는 `"control 'xxxx': n not converted, m with text that is lost"` 같은 경고로 돌려준다(`Conversion.lossless`) | — |
+
 ## 저장 결과의 재현성
 
 같은 입력과 같은 스크립트는 같은 바이트를 낸다. HWPX의 새 zip 항목은 패키지 안의 가장 이른 시각(한컴은 1980-01-01)을 쓰고,

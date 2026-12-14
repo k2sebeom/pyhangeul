@@ -138,6 +138,10 @@ doc.footers[0].delete()
 doc.replace("초안", "최종")
 # 한글이 의존하는 불변식을 검사하고, 위반하면 ValidationError로 저장하지 않는다
 doc.save("결과.hwp")
+# HWP 5 → HWPX 변환(한컴 2022 이후 형식). 옮기지 못한 개체는 경고로 알린다
+warnings = doc.save_as("결과.hwpx")  # [] 이면 손실 없음
+pyhangeul.convert("보고서.hwp", "보고서.hwpx")  # Conversion(data, warnings, lossless)
+hx = doc.to_hwpx()  # 메모리에서 HwpxDocument로, hx.conversion_warnings
 ```
 
 ### 한글 호환성 검증 (1단계)

@@ -4,6 +4,9 @@ pyhangeul은 두 포맷을 **하나의 문서 모델(IR)** 로 다루는 것을 
 가장 정확한 자료는 `references/hwp2hwpx`(neolord0, Apache-2.0)다. hwplib 객체를 hwpxlib 객체로 필드 단위로 옮기는 코드라서,
 사실상 **실행 가능한 대응표**다. 반대 방향(HWPX→HWP)은 [rhwp](https://github.com/edwardkim/rhwp)(서브모듈 아님)와 kordoc(`src/hwp5/to-hwpx`는 HWP→HWPX 방향)을 참고한다.
 
+HWP→HWPX 변환은 `src/pyhangeul/conversion/`에 있다(kordoc `src/hwp5/to-hwpx`의 Python 이식, 규칙은
+[hancom-verified-rules.md](hwp5/hancom-verified-rules.md#hwp-5--hwpx-변환)). HWPX→HWP는 아직 없다.
+
 | HWP 5.0 | HWPX | hwp2hwpx 변환 코드 |
 |---|---|---|
 | `FileHeader` 버전 | `version.xml` | `Converter.java` |

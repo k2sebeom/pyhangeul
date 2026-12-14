@@ -25,8 +25,9 @@ Notes for coding agents working on pyhangeul.
 
 1. **Adding sections.** `doc.add_section()` with its own page setup (the page setup of existing
    sections, page numbers and page breaks are done).
-2. **HWP5 ↔ HWPX conversion.** Build on the hwp2hwpx mapping (`docs/hwp5-hwpx-mapping.md`);
-   the 41 hwp2hwpx corpus pairs give expected output.
+2. **HWPX → HWP5 conversion.** HWP5 → HWPX is done (`pyhangeul.conversion`, rules in
+   `docs/hwp5/hancom-verified-rules.md`); the reverse direction remains. The hwp2hwpx corpus
+   pairs give expected output.
 3. **Document metadata.** Title, author and dates (HWP5 `\x05HwpSummaryInformation`, HWPX OPF
    metadata), and refreshing PrvText.
 
