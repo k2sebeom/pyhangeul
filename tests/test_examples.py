@@ -78,3 +78,19 @@ def test_java_oracle_reads_the_examples(tmp_path):
         flat = re.sub(r"\s", "", r.text)
         for piece in NAMES[p.stem]:
             assert re.sub(r"\s", "", piece) in flat, (p.name, piece)
+
+
+@pytest.mark.parametrize("fmt", ["hwp", "hwpx"])
+def test_draft_example_fills_a_form(fmt, tmp_path):
+    draft = _load("draft")
+    d = draft.form_like(fmt)
+    body = draft.fill_form(d)
+    cell = d.tables[0].cell(*draft.BODY_CELL)
+    texts = [p.text for p in cell.paragraphs]
+    assert texts[: len(body) + 1][0].startswith("1. 관련:")
+    assert texts[len(body)] == "붙임  서식 현황 제출 양식 1부.  끝."
+    assert [bool(p.tables) for p in cell.paragraphs].index(True) > len(body)  # above the seal
+    assert d.validate() == []
+    path = tmp_path / f"draft_form.{fmt}"
+    d.save(path)
+    independent_open(fmt, path.read_bytes())
