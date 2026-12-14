@@ -60,6 +60,8 @@ from ..page import (
     from_hwpx_format,
     hwpx_position,
 )
+from ..placement import Placement, hwpx_object_attrs, hwpx_pos_attrs
+from ..placement import from_hwpx as placement_from_hwpx
 from . import headerfooter as hwpx_hf
 from . import picture as hwpx_picture
 from . import table as hwpx_table
@@ -1247,6 +1249,7 @@ class HwpxParagraph(ListParagraphMixin):
         col_widths: list[int] | None = None,
         row_heights: list[int] | None = None,
         borders=None,
+        placement: Placement | None = None,
     ) -> HwpxTable:
         """Insert a new paragraph holding a rows × cols table after this one (see HWP 5)."""
         widths, heights = table_layout(
@@ -1285,6 +1288,8 @@ class HwpxParagraph(ListParagraphMixin):
         if borders is not None:
             for c in table.cells:
                 c.borders = borders
+        if placement is not None:
+            table.placement = placement
         return table
 
     @property
@@ -1302,9 +1307,14 @@ class HwpxParagraph(ListParagraphMixin):
         return sec.text_width if sec else 42520
 
     def add_picture(
-        self, image: bytes | str | Path, *, width: int | None = None, height: int | None = None
+        self,
+        image: bytes | str | Path,
+        *,
+        width: int | None = None,
+        height: int | None = None,
+        placement: Placement | None = None,
     ) -> HwpxPicture:
-        """Append an inline picture at the end of this paragraph (see the HWP 5 version)."""
+        """Append a picture at the end of this paragraph (see the HWP 5 version)."""
         ref, info = self.doc._embed(img.load(image))
         w, h = img.fit_size(info, width, height, self.available_width)
         run = self._new_run(self._base_char_pr())
@@ -1320,7 +1330,10 @@ class HwpxParagraph(ListParagraphMixin):
         run.append(el)
         run.append(_make(run, "t"))  # Hancom writes <hp:pic>…</hp:pic><hp:t/>
         self._touched()
-        return HwpxPicture(self.doc, el)
+        picture = HwpxPicture(self.doc, el)
+        if placement is not None:
+            picture.placement = placement
+        return picture
 
     @property
     def headers_footers(self) -> list[HwpxHeaderFooter]:
@@ -1775,7 +1788,56 @@ class HwpxCell(_SubList, CellFormatMixin):
             sec.dirty = True
 
 
-class HwpxTable(TableFormatMixin):
+def object_placement(el: Element) -> Placement:
+    """Placement of a table, picture or shape element (``hp:pos``, ``hp:outMargin``)."""
+    pos, om = child(el, "pos"), child(el, "outMargin")
+    return placement_from_hwpx(
+        dict(el.attrib),
+        dict(pos.attrib) if pos is not None else {},
+        dict(om.attrib) if om is not None else None,
+    )
+
+
+def set_object_placement(el: Element, p: Placement) -> None:
+    p = p.merged(object_placement(el))
+    for k, v in hwpx_object_attrs(p).items():
+        el.set(k, v)
+    pos = child(el, "pos")
+    if pos is None:
+        pos = _make(el, "pos", affectLSpacing="0", holdAnchorAndSO="0")
+        sz = child(el, "sz")
+        if sz is not None:
+            sz.addnext(pos)
+        else:
+            el.insert(0, pos)
+    for k, v in hwpx_pos_attrs(p).items():
+        pos.set(k, v)
+    om = child(el, "outMargin")
+    if om is None:
+        om = etree.Element(f"{{{_ns(el)}}}outMargin")
+        pos.addnext(om)
+    m = p.margins
+    for k in ("left", "right", "top", "bottom"):
+        om.set(k, str(getattr(m, k)))
+
+
+class _Placed:
+    """``placement`` of a table or picture (shared by both object kinds)."""
+
+    @property
+    def placement(self) -> Placement:
+        """Where the object sits and how text flows around it (see ``Placement``)."""
+        return object_placement(self.element)
+
+    @placement.setter
+    def placement(self, value) -> None:
+        set_object_placement(self.element, Placement.coerce(value))
+        p = next((a for a in self.element.iterancestors() if localname(a.tag) == "p"), None)
+        if p is not None:
+            HwpxParagraph(self.doc, p)._touched()
+
+
+class HwpxTable(TableFormatMixin, _Placed):
     def __init__(self, doc: HwpxDocument, el: Element):
         self.doc, self.element = doc, el
 
@@ -1868,7 +1930,7 @@ class HwpxTable(TableFormatMixin):
         self._anchor()._touched()
 
 
-class HwpxPicture:
+class HwpxPicture(_Placed):
     def __init__(self, doc: HwpxDocument, el: Element):
         self.doc, self.element = doc, el
 

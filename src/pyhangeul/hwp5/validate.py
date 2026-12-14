@@ -12,6 +12,7 @@ import struct
 from typing import TYPE_CHECKING
 
 from .._tables import grid_problems
+from ..placement import hwp5_attr_problems
 from . import heads
 from .document import CTRL_PAGE_NUMBER, section_tail_start
 from .headerfooter import CTRL_FOOT, CTRL_HEAD
@@ -26,7 +27,7 @@ from .structs import (
     parse_char_shape_runs,
     parse_line_segs,
 )
-from .tags import Tag
+from .tags import Tag, make_ctrl_id
 from .text import PARA_BREAK, Kind, decode_para_text
 
 if TYPE_CHECKING:
@@ -35,6 +36,10 @@ if TYPE_CHECKING:
 # Hancom files sometimes carry mask bits for controls that are gone; we only require
 # that every control present is announced.
 _MASK_IGNORED = 1 << PARA_BREAK
+
+
+# Controls that start with the common object attributes (tables and drawing objects).
+_PLACED = (make_ctrl_id("tbl "), make_ctrl_id("gso "))
 
 
 def check_document(doc: Hwp5Document) -> list[str]:
@@ -176,6 +181,9 @@ def _check_list(records, header, ctx, limits, problems) -> None:
         for c in p.children_of(Tag.CTRL_HEADER):
             if c.child(Tag.TABLE) is not None:
                 _check_table(c, f"{ctx}/p{i}", limits, problems)
+            if len(c.payload) >= 36 and struct.unpack_from("<I", c.payload)[0] in _PLACED:
+                for bad in hwp5_attr_problems(struct.unpack_from("<I", c.payload, 4)[0]):
+                    problems.append(f"{ctx}/p{i}: object placement {bad} out of range")
             if _is_header_footer(c):
                 _check_header_footer(c, f"{ctx}/p{i}", problems)
             for j, (lh, sub) in enumerate(_lists(c.children)):

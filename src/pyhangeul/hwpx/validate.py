@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 from .._tables import grid_problems
 from .._xml import child, children, localname
 from ..page import PAGE_NUMBER_FORMATS, PAGE_NUMBER_POSITIONS
+from ..placement import HWPX_OBJECT_VALUES, HWPX_POS_VALUES
 from .extract import _t_text
 
 if TYPE_CHECKING:
@@ -181,6 +182,8 @@ def _check_section(sec, ids, problems) -> None:
             _check_linesegs(sec.part, el, problems)
         elif name == "tbl":
             _check_table(sec.part, el, problems)
+        if name in _PLACED:
+            _check_placement(sec.part, el, problems)
         elif name in ("header", "footer") and localname(el.getparent().tag) == "ctrl":
             _check_header_footer(sec.part, el, problems)
 
@@ -235,3 +238,35 @@ def _check_table(part: str, tbl, problems) -> None:
                 return
             spans.append((r, c, rs, cs))
     problems += [f"{part}: {p}" for p in grid_problems(rows, cols, spans)]
+
+
+# Objects with a ``hp:pos`` placement (tables, pictures, shapes, OLE, equations …).
+_PLACED = {
+    "tbl", "pic", "rect", "line", "ellipse", "arc", "polygon", "curve", "connectLine",
+    "container", "ole", "equation", "textart", "video", "chart",
+}  # fmt: skip
+
+
+def _check_placement(part: str, el, problems) -> None:
+    """``textWrap``/``textFlow`` and the ``hp:pos`` bases and alignments use known names,
+    offsets are 32-bit numbers (true for every object in the Hancom-written corpus)."""
+    name = localname(el.tag)
+    for attr, allowed in HWPX_OBJECT_VALUES.items():
+        v = el.get(attr)
+        if v is not None and v not in allowed:
+            problems.append(f"{part}: {name}@{attr}={v!r}")
+    pos = child(el, "pos")
+    if pos is None:
+        return
+    for attr, allowed in HWPX_POS_VALUES.items():
+        v = pos.get(attr)
+        if v is not None and v not in allowed:
+            problems.append(f"{part}: {name} pos@{attr}={v!r}")
+    for attr in ("vertOffset", "horzOffset"):
+        v = pos.get(attr, "0")
+        try:
+            ok = -(2**31) <= int(v) < 2**32
+        except ValueError:
+            ok = False
+        if not ok:
+            problems.append(f"{part}: {name} pos@{attr}={v!r} is not a 32-bit number")

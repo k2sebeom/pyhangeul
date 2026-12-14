@@ -14,6 +14,7 @@ from .errors import InvalidFileError, PyHangeulError, UnsupportedFileError, Vali
 from .lists import ListMarker, Numbering
 from .model import Align, CharFormat, Emphasis, Fonts, LineSpacing, ParaFormat, Underline
 from .page import PageMargins, PageNumber, PageSize
+from .placement import Placement
 
 __version__ = "0.1.0"
 
@@ -34,6 +35,7 @@ __all__ = [
     "PageNumber",
     "PageSize",
     "ParaFormat",
+    "Placement",
     "PyHangeulError",
     "Underline",
     "UnsupportedFileError",

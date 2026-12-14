@@ -55,6 +55,8 @@ from ..page import (
     PageSize,
     check_page,
 )
+from ..placement import Placement, to_hwp5_attr
+from ..placement import from_hwp5 as placement_from_hwp5
 from . import headerfooter as hf
 from . import heads
 from . import picture as pic
@@ -1151,9 +1153,15 @@ class Hwp5Paragraph(ListParagraphMixin):
         ]
 
     def add_picture(
-        self, image: bytes | str | Path, *, width: int | None = None, height: int | None = None
+        self,
+        image: bytes | str | Path,
+        *,
+        width: int | None = None,
+        height: int | None = None,
+        placement: Placement | None = None,
     ) -> Hwp5Picture:
-        """Append an inline picture (treated as a character) at the end of this paragraph.
+        """Append a picture at the end of this paragraph, treated as a character unless
+        ``placement`` says otherwise (see ``Placement``).
 
         Without a size the picture keeps its 96-dpi size, shrunk to fit the line. Giving only
         ``width`` or ``height`` keeps the aspect ratio. Sizes are HWPUNIT (see ``units``).
@@ -1171,7 +1179,10 @@ class Hwp5Paragraph(ListParagraphMixin):
         tokens.append(end or char_token(PARA_BREAK, base))
         self._commit(tokens)
         _fit_last_line(self.record, h)
-        return Hwp5Picture(self.doc, ctrl)
+        picture = Hwp5Picture(self.doc, ctrl)
+        if placement is not None:
+            picture.placement = placement
+        return picture
 
     @property
     def available_width(self) -> int:
@@ -1334,14 +1345,16 @@ class Hwp5Paragraph(ListParagraphMixin):
         col_widths: list[int] | None = None,
         row_heights: list[int] | None = None,
         borders=None,
+        placement: Placement | None = None,
     ) -> Hwp5Table:
         """Insert a new paragraph holding a rows × cols table after this one.
 
         The table is treated as a character and, by default, spans the column with equal
         columns. ``col_widths`` / ``row_heights`` (HWPUNIT) size it; they may not add up to
         more than the room in the column (or cell). ``borders`` (a ``Borders``, one
-        ``Border`` or None) replaces the default 0.12 mm solid lines. An empty paragraph
-        follows the table when it would otherwise be the last one (Hancom expects it).
+        ``Border`` or None) replaces the default 0.12 mm solid lines. ``placement`` places it
+        on its own instead (see ``Placement``). An empty paragraph follows the table when it
+        would otherwise be the last one (Hancom expects it).
         """
         if self.container is None:
             raise ValueError("this paragraph is not in an editable list")
@@ -1401,6 +1414,8 @@ class Hwp5Paragraph(ListParagraphMixin):
         if borders is not None:
             for c in table.cells:
                 c.borders = borders
+        if placement is not None:
+            table.placement = placement
         return table
 
     def delete(self) -> None:
@@ -1816,7 +1831,28 @@ _TITLE_CELL = 1 << 18  # hwplib isTitleCell
 _REPEAT_HEADER = 1 << 2  # TABLE attribute: repeat title rows on each page
 
 
-class Hwp5Table(TableFormatMixin):
+class _Placed:
+    """``placement`` of a table or picture (shared by both object kinds)."""
+
+    @property
+    def placement(self) -> Placement:
+        """Where the object sits and how text flows around it (see ``Placement``)."""
+        return ctrl_placement(self.ctrl)
+
+    @placement.setter
+    def placement(self, value) -> None:
+        set_ctrl_placement(self.ctrl, Placement.coerce(value))
+        anchor = self.doc._paragraph_holding(self.ctrl)
+        if anchor is not None:
+            _refit_object_lines(anchor.record, self.doc.docinfo)
+            anchor._rechain()
+            anchor._mark_dirty()
+        else:
+            for s in self.doc.sections:
+                s.dirty = True
+
+
+class Hwp5Table(TableFormatMixin, _Placed):
     def __init__(self, doc: Hwp5Document, ctrl: Record, section: Hwp5Section | None = None):
         self.doc = doc
         self.ctrl = ctrl
@@ -1869,9 +1905,8 @@ class Hwp5Table(TableFormatMixin):
         struct.pack_into("<II", payload, 16, width, height)
         self.ctrl.payload = bytes(payload)
         anchor = self._anchor()
-        if anchor is not None:  # the anchor line is as tall as the table + outer margins
-            top, bottom = struct.unpack_from("<HH", self.ctrl.payload, 32)
-            _fit_last_line(anchor.record, height + top + bottom)
+        if anchor is not None:  # an inline table's line is as tall as it + outer margins
+            _refit_object_lines(anchor.record, self.doc.docinfo)
             anchor._rechain()
         self._mark_dirty()
 
@@ -2040,14 +2075,91 @@ def rechain(paras: list[Record], start: Record, para_format) -> None:
         p.child(Tag.PARA_LINE_SEG).payload = serialize_line_segs(out)
         if page_start:
             return
-        prev_end = vpos + fmt.space_after
+        prev_end = max(vpos, _object_bottom(p, out[0].vert_pos)) + fmt.space_after
 
 
 def _line_end(p: Record, segs: list, para_format) -> int:
     """Where the next paragraph's first line starts, by ``p``'s cached lines."""
     last = segs[-1]
     after = para_format(ParaHeader.parse(p.payload).para_shape_id).space_after
-    return last.vert_pos + last.vert_size + last.spacing + after
+    end = last.vert_pos + last.vert_size + last.spacing
+    return max(end, _object_bottom(p, segs[0].vert_pos)) + after
+
+
+def ctrl_placement(ctrl: Record) -> Placement:
+    """Placement from the common object attributes of a 'tbl '/'gso ' CTRL_HEADER."""
+    attr, vo, ho = struct.unpack_from("<Iii", ctrl.payload, 4)
+    return placement_from_hwp5(attr, vo, ho, struct.unpack_from("<4H", ctrl.payload, 28))
+
+
+def set_ctrl_placement(ctrl: Record, p: Placement) -> None:
+    p = p.merged(ctrl_placement(ctrl))
+    payload = bytearray(ctrl.payload)
+    attr = struct.unpack_from("<I", payload, 4)[0]
+    struct.pack_into("<Iii", payload, 4, to_hwp5_attr(p, attr), p.vert_offset, p.horz_offset)
+    m = p.margins
+    struct.pack_into("<4H", payload, 28, m.left, m.right, m.top, m.bottom)
+    ctrl.payload = bytes(payload)
+
+
+def _is_object(ctrl: Record) -> bool:
+    return len(ctrl.payload) >= 36 and _ctrl_id(ctrl) in (CTRL_TABLE, pic.CTRL_GSO)
+
+
+def _object_bottom(p: Record, top: int) -> int:
+    """Lowest edge of the objects that take room in the flow (자리 차지 placed by the
+    paragraph), from the paragraph's first line at ``top``. Hancom starts the next
+    paragraph there (18 of 19 such anchors in the corpus: offset + height + outer top and
+    bottom margins), or below the paragraph's own lines when those end lower."""
+    bottom = top
+    for c in p.children_of(Tag.CTRL_HEADER):
+        if not _is_object(c):
+            continue
+        pl = ctrl_placement(c)
+        if pl.pushes_text:
+            h = struct.unpack_from("<I", c.payload, 20)[0]
+            bottom = max(bottom, top + pl.vert_offset + h + pl.margins.top + pl.margins.bottom)
+    return bottom
+
+
+def _refit_object_lines(para: Record, info: DocInfo) -> None:
+    """Line heights of a paragraph from what is on each line: inline objects (height +
+    outer top/bottom margins, baseline 0.85 of that) and text. Objects not treated as
+    characters don't make a line taller; a line left with text only gets a text line."""
+    rec = para.child(Tag.PARA_LINE_SEG)
+    segs = parse_line_segs(rec.payload) if rec else []
+    if not segs:
+        return
+    fmt = info.para_format(ParaHeader.parse(para.payload).para_shape_id)
+    n = len(segs)
+    objects, texts, breaks, has_inline = [0] * n, [0] * n, [0] * n, [False] * n
+    pos = 0
+    for t in read_tokens(para):
+        k = max((i for i, sg in enumerate(segs) if sg.text_pos <= pos), default=0)
+        if t.ctrl is not None and _is_object(t.ctrl):
+            pl = ctrl_placement(t.ctrl)
+            if pl.treat_as_char:
+                h = struct.unpack_from("<I", t.ctrl.payload, 20)[0]
+                objects[k] = max(objects[k], h + pl.margins.top + pl.margins.bottom)
+                has_inline[k] = True
+        elif t.is_text and t.text:
+            texts[k] = max(texts[k], info.char_format(t.cs).size)
+        elif t.code in (PARA_BREAK, LINE_BREAK):
+            breaks[k] = max(breaks[k], info.char_format(t.cs).size)
+        pos += t.width
+    out = []
+    for k, seg in enumerate(segs):
+        if has_inline[k]:
+            total = max(objects[k], texts[k])
+            seg = replace(seg, vert_size=total, text_height=total, baseline=round(total * 0.85))
+        else:
+            size = texts[k] or breaks[k] or seg.text_height
+            seg = replace(
+                seg, vert_size=size, text_height=size, baseline=round(size * 0.85),
+                spacing=fmt.line_spacing.gap(size),
+            )  # fmt: skip
+        out.append(seg)
+    rec.payload = serialize_line_segs(out)
 
 
 def _segs(para: Record) -> list[LineSeg]:
@@ -2076,7 +2188,7 @@ def _line_has_text(para: Record, line: int) -> bool:
     return False
 
 
-class Hwp5Picture:
+class Hwp5Picture(_Placed):
     """An embedded picture ('gso ' control with a picture component)."""
 
     def __init__(self, doc: Hwp5Document, ctrl: Record):
