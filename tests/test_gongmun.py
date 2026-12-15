@@ -1,7 +1,7 @@
 import pytest
 
 import pyhangeul
-from pyhangeul import gongmun
+from pyhangeul import Align, gongmun
 from pyhangeul.gongmun import item_symbol, text_width
 from pyhangeul.units import pt
 
@@ -67,6 +67,21 @@ def test_single_item_and_report_symbols(fmt):
                         left=pt(5))  # fmt: skip
     assert [p.text for p in rep] == ["□ 추진 배경", "○ 현황", "○ 문제", "□ 추진 계획"]
     assert [p.left for p in rep] == [500, 1500, 1500, 500]
+
+
+@pytest.mark.parametrize("fmt", FORMATS)
+def test_items_after_a_centred_title_are_justified(fmt):
+    # a new paragraph keeps the previous one's alignment; items must not stay centred (#38)
+    doc = pyhangeul.new(fmt)
+    doc.add_paragraph("- 부제 -", align="center")
+    ps = gongmun.items(doc, [("추진 배경", ["현황"])], symbols="report")
+    ps += gongmun.attachments(doc, ["서식 1부."], end=False)
+    assert [p.align for p in ps] == [Align.JUSTIFY] * 3
+    (right,) = gongmun.items(doc, ["오른쪽"], align="right")
+    assert right.align == Align.RIGHT
+    back = pyhangeul.open(doc.to_bytes())
+    assert [p.align for p in back.paragraphs[-4:]] == [Align.JUSTIFY] * 3 + [Align.RIGHT]
+    independent_open(fmt, doc.to_bytes())
 
 
 @pytest.mark.parametrize("fmt", FORMATS)

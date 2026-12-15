@@ -233,13 +233,16 @@ def items(
 
     An entry is its text or ``(text, children)``. Each item is a paragraph "<symbol> <text>"
     with a left margin of ``level`` × ``step`` (default 2타: one Hangul character at the
-    paragraph's font size) and a hanging indent so wrapped lines start under the text.
+    paragraph's font size) and a hanging indent so wrapped lines start under the text,
+    justified (양쪽 정렬) unless ``fmt`` gives ``align``: a new paragraph otherwise keeps the
+    alignment of the one before it, such as a centred title.
     ``fmt`` is passed to ``add_paragraph`` (``size=pt(15)``, ``style="본문"`` …; a ``left``
     margin shifts every level). A level with a single item gets no symbol unless
     ``mark_single`` (편람). Returns the paragraphs, in order.
     """
     base_left = int(fmt.pop("left", 0))
     fmt.pop("indent", None)
+    fmt.setdefault("align", "justify")
     out: list = []
     writer, slots = _writer(target, where, fill_placeholders)
     _items(writer, list(entries), level, symbols, step, mark_single, base_left, fmt, out)
@@ -323,6 +326,7 @@ def attachments(
         raise ValueError("no attachments")
     fmt.pop("indent", None)
     base_left = int(fmt.pop("left", 0))
+    fmt.setdefault("align", "justify")
     lead = ATTACHMENT + SPACE * 2
     out = []
     writer, slots = _writer(target, where, fill_placeholders)
