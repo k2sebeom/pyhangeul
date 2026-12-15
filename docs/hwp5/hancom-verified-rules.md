@@ -296,6 +296,8 @@ HWP5 `PrvImage`는 그대로 둔다: 코퍼스의 한컴 저장본은 `PrvText`�
 | 선 종류 | 12번부터 `WAVE`, `DOUBLEWAVE`, `THICK3D`, `THICKREV3D`, `3D`, `REV3D` | OWPML XSD(앞 둘), 한컴 HWPX(나머지) |
 | BinData | 스트림 `BinData/BIN%04X.<ext>`를 확장자까지 맞춰 찾는다(번호가 같은 낡은 스트림이 있음). 압축 여부는 속성 bit 4-5. 연결 파일(종류 0)은 href = 절대 경로, `isEmbeded="0"`인 manifest 항목. 이름은 처음 참조된 순서로 image1…, ole1… | 코퍼스(basicsReport, etc) |
 | 그림 효과 | 플래그 bit 0 그림자, 1 네온, 2 부드러운 가장자리, 3 반사. 블록 길이가 바뀌므로 다 읽어야 `imgDim`이 맞는다. 실수는 float32의 가장 짧은 표기 | hwplib, 한컴 HWPX와 바이트 동일 |
+| 그림 | `hp:pic` 자식 순서: … renderingInfo [lineShape] imgRect imgClip inMargin imgDim img effects. 색 반전 `reverse` = `SHAPE_COMPONENT` 속성 bit 24(그림만; 글상자는 같은 비트를 다른 뜻으로 쓴다). 테두리 `lineShape`는 늘 `outlineStyle="OUTER"`, `alpha` = 그림 정보 뒤 1바이트(테두리 투명도) | 한컴 HWPX(`picture` 쌍), 한컴 뷰어 PDF가 원본과 같다(#41) |
+| 그림자와 바깥 여백 | HWP5 바깥 여백에는 그림자 폭이 들어가고 HWPX에는 없다. 평행 그림자(1-4): 그림자 쪽 여백에서 오프셋 ± 600을 뺀다. 기울인 그림자(5-10): 왼쪽·오른쪽 여백을 0으로(쌍 하나뿐: `rectangle`, HWP 2749/1133 → HWPX 0/0) | 한컴 HWPX, 한컴 뷰어 PDF(#41) |
 | 글맵시 | `$tat` → `hp:textart`(모양·정렬·글꼴 종류 이름표) | 한컴 HWPX와 바이트 동일 |
 | 글자 겹치기 | 원 모양(circleType≠0)이거나 U+3000으로 시작하면 첫 글자를 뺀다 | 한컴 HWPX, hwp2hwpx |
 | 양식 단추 | `hp:btn`에는 value·backStyle이 없다 | 한컴 HWPX |

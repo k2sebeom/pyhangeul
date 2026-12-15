@@ -165,8 +165,12 @@ def _drawing_style(k: _Component, ctx: Context) -> tuple[str, int, tuple[int, in
 
 
 def _shadow_margin(m: list[int], shadow: tuple[int, int, int]) -> list[int]:
-    """A parallel shadow (kinds 1-4) is part of the outer margin in HWP but not in HWPX."""
+    """A shadow is part of the outer margin in HWP but not in HWPX. Parallel shadows (kinds
+    1-4): offset ± 600 on the shadow's side. Shear shadows (5-10): the left and right
+    margins (one Hancom pair, hwp2hwpx ``rectangle``: 2749/1133 in HWP, 0/0 in HWPX)."""
     typ, sx, sy = shadow
+    if 5 <= typ <= 10:
+        return [0, 0, m[2], m[3]]
     if typ < 1 or typ > 4:
         return m
     h = sx + (600 if typ in (2, 4) else -600)
@@ -241,11 +245,6 @@ def _shape_xml(
     if k.kind == "$pic":
         p = sub(Tag.SHAPE_COMPONENT_PICTURE)
         border_color, border_width, border_attr = p.u32(), p.i32(), p.u32()
-        border = (
-            _line_shape_xml(border_color, border_width, border_attr, 0)
-            if bits(border_attr, 0, 6)
-            else ""
-        )
         xs, ys = [], []
         for _ in range(4):
             xs.append(p.i32())
@@ -253,8 +252,14 @@ def _shape_xml(
         cl, ct, cr, cb = p.i32(), p.i32(), p.i32(), p.i32()
         m = [p.i16(), p.i16(), p.i16(), p.i16()]
         contrast, bright, effect, bin_id = p.i8(), p.i8(), p.u8(), p.u16()
-        p.u8()
+        border_alpha = p.u8()
         inst = p.u32()
+        # Hancom writes a picture's border as an outer line (hwp2hwpx pairs)
+        border = (
+            _line_shape_xml(border_color, border_width, border_attr, 1, border_alpha)
+            if bits(border_attr, 0, 6)
+            else ""
+        )
         effects = _picture_effects(p)
         dim_w, dim_h = p.u32(), p.u32()
         alpha = p.d[-1] if p.rest >= 1 else 0
@@ -280,15 +285,15 @@ def _shape_xml(
                 ("href", href),
                 ("groupLevel", k.group_level),
                 ("instid", inst),
-                ("reverse", 0),
+                ("reverse", bit(k.flip, 24)),  # SHAPE_COMPONENT property bit 24: 색 반전
             ],
             common
-            + img
             + border
             + rect
             + el("hp:imgClip", [("left", cl), ("right", cr), ("top", ct), ("bottom", cb)])
             + el("hp:inMargin", [("left", m[0]), ("right", m[1]), ("top", m[2]), ("bottom", m[3])])
             + el("hp:imgDim", [("dimwidth", dim_w), ("dimheight", dim_h)])
+            + img
             + effects
             + tail,
         )

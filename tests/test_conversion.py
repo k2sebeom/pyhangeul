@@ -168,7 +168,9 @@ def test_text_art_and_picture_effects_as_hancom_writes_them():
         root = etree.fromstring(zipfile.ZipFile(io.BytesIO(data)).read("Contents/section0.xml"))
         return [etree.tostring(e) for e in root.iter(HP + tag)]
 
-    for name, tag in (("textart", "textart"), ("picture", "effects")):
+    # whole pictures (colour inversion, border, child order) and the shear-shadowed
+    # rectangle's outer margin (#41)
+    for name, tag in (("textart", "textart"), ("picture", "pic"), ("rectangle", "rect")):
         exp = element((PAIRS / name / "from.hwpx").read_bytes(), tag)
         assert exp and element(convert(PAIRS / name / "from.hwp").data, tag) == exp
 
