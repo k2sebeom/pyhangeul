@@ -37,6 +37,8 @@ from __future__ import annotations
 import unicodedata
 from collections.abc import Sequence
 
+from .model import CHAR_FORMAT_FIELDS
+
 # 별지 제1호서식 비고: these terms are not shown; their content is written in their place.
 DRAFT_TERMS = (
     "행정기관명", "발신명", "기안자", "검토자", "결재권자", "직위(직급) 서명",
@@ -341,8 +343,10 @@ def attachments(
         else:
             p.set_para_format(left=base_left + lead_w, indent=-text_width(symbol, size))
         out.append(p)
-    if end:
-        out[-1].add_run(SPACE * 2 + END_MARK)
+    if end:  # in the attachment's character format, not the paragraph end's
+        out[-1].add_run(
+            SPACE * 2 + END_MARK, **{k: v for k, v in fmt.items() if k in CHAR_FORMAT_FIELDS}
+        )
     if slots is not None:
         _settle(slots, len(out), leftover)
     return out

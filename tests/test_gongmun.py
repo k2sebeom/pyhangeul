@@ -99,6 +99,13 @@ def test_attachments_and_end(fmt):
 
 
 @pytest.mark.parametrize("fmt", FORMATS)
+def test_end_mark_after_attachments_keeps_their_size(fmt):
+    (p,) = gongmun.attachments(pyhangeul.new(fmt), ["서식 1부."], size=pt(15), bold=True)
+    assert p.text == "붙임  서식 1부.  끝."
+    assert {(r.size, r.bold) for r in p.runs} == {(pt(15), True)}  # not the paragraph end's 10 pt
+
+
+@pytest.mark.parametrize("fmt", FORMATS)
 def test_end_mark(fmt):
     doc = pyhangeul.new(fmt)
     doc.paragraphs[0].text = "본문 내용입니다."
