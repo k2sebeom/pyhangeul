@@ -1980,13 +1980,20 @@ add_para_props(Hwp5Paragraph)
 def _nested_paragraphs(
     doc: Hwp5Document, records: list[Record], section: Hwp5Section | None
 ) -> Iterator[Hwp5Paragraph]:
+    # Paragraphs after a LIST_HEADER (cell, header/footer, text box …) belong to that list,
+    # so they can be edited like those from ``cell.paragraphs``.
+    current = None
     for r in records:
-        if r.tag == Tag.PARA_HEADER:
-            p = Hwp5Paragraph(doc, r, section)
+        if r.tag == Tag.LIST_HEADER:
+            current = _ParaList(records, r)
+        elif r.tag == Tag.PARA_HEADER:
+            p = Hwp5Paragraph(doc, r, section, current)
             yield p
             yield from p.iter_nested()
-        elif r.children:
-            yield from _nested_paragraphs(doc, r.children, section)
+        else:
+            current = None
+            if r.children:
+                yield from _nested_paragraphs(doc, r.children, section)
 
 
 def _find_holder(doc, section, records, container, ctrl) -> Hwp5Paragraph | None:
