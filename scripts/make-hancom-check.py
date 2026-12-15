@@ -154,7 +154,7 @@ def cell_objects_doc(fmt):
     form.cell(1, 0).add_paragraph("내용")
     d.add_paragraph("표 뒤 문단")
     return d, (
-        "머리 상자: 왼쪽 칸에 높이 8mm 빨간 그림(로고 자리), "
+        "머리 상자: 왼쪽 칸에 높이 8mm 그라데이션 그림(로고 자리), "
         "오른쪽 칸에 가운데 정렬 '보 도 자 료'(20pt 굵게)와 안내 문장. "
         "상자 바깥선만 0.4mm, 가운데 선 없음. 별지 서식: 첫 칸에 '신청서', "
         "그 아래 오른쪽에 3칸 결재란 표(담당·팀장·국장, 서명 칸 12mm). "
@@ -558,8 +558,9 @@ def section_start_doc(fmt):
     slogan.add_picture(png(160, 24))
     head.insert_paragraph_before("엠바고: 2026. 12. 15.(화) 12:00 이후 보도", bold=True)
     return d, (
-        "맨 위에 빨간 띠 그림(가운데), 그 아래 굵은 '엠바고: …' 줄, 그 아래 24pt '보도자료', "
-        "본문 첫 문단. 쪽 아래 가운데 쪽 번호와 꼬리말. 용지·여백은 새 문서 그대로"
+        "맨 위에 가로로 긴 그라데이션 띠 그림(가운데), 그 아래 굵은 '엠바고: …' 줄, "
+        "그 아래 24pt '보도자료', 본문 첫 문단. 쪽 아래 가운데 쪽 번호와 꼬리말. "
+        "용지·여백은 새 문서 그대로"
     )
 
 
@@ -577,7 +578,10 @@ def section_start_edits():
 
 def corpus_edits():
     added = "끝에 문단·표·그림 추가"
-    headers = "첫 머리말이 바뀌고 짝수 쪽 꼬리말 추가"
+    headers = (
+        "첫 머리말이 바뀌고 짝수 쪽 꼬리말 추가. 쪽 나누기로 3쪽: 2쪽에 바뀐 머리말과 "
+        "'pyhangeul이 추가한 짝수 쪽 꼬리말', 1·3쪽은 홀수 쪽 머리말·꼬리말"
+    )
     picks = [
         ("hwp2hwpx/test/memo/from.hwp", f"메모 문서: 메모가 그대로 있고 {added}"),
         ("hwp2hwpx/test/table/from.hwp", f"표 문서: 첫 셀 글자 변경, {added}"),
@@ -599,6 +603,8 @@ def corpus_edits():
         if d.headers:
             d.headers[0].text = "pyhangeul이 바꾼 머리말"
             d.add_footer("pyhangeul이 추가한 짝수 쪽 꼬리말", page="even")
+            d.add_paragraph("둘째 쪽: 짝수 쪽 머리말·꼬리말 확인", page_break=True)
+            d.add_paragraph("셋째 쪽: 홀수 쪽 머리말·꼬리말 확인", page_break=True)
         yield rel.replace("/", "_"), d, what
     for fmt in ("hwp", "hwpx"):  # text boxes Hancom drew
         rel = f"hwp2hwpx/test/rectangle/from.{fmt}"
