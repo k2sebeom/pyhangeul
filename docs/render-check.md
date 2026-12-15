@@ -20,6 +20,21 @@
 
 ## 쓰는 법
 
+한 번에 (샘플 만들기 → 모두 인쇄 → 쌍마다 비교 → 보고서):
+
+```sh
+uv run --group render python scripts/render-check.py            # hancom-check/
+uv run --group render python scripts/render-check.py --reuse    # 원본보다 새 PDF는 다시 찍지 않는다
+```
+
+`make-hancom-check.py`가 쓰는 `pairs.json`의 쌍(같은 샘플의 HWP·HWPX, 변환본과 원본, 편집본과 원본)을
+비교해 `hancom-check/pdf/REPORT.md`에 인쇄 결과와 쌍마다 가장 나쁜 쪽의 점수를 적고, 다른 쪽의 겹침 그림을
+`hancom-check/pdf/diff/`에 남긴다. 편집본이 아닌 쌍이 0.05를 넘거나 인쇄에 실패하면 끝 상태가 1이다.
+편집본은 원래 달라서 점수로 판정하지 않는다: 겹침 그림에서 편집한 자리만 바뀌었는지 본다.
+파일 95개(원본 포함) 인쇄에 7분쯤 걸린다.
+
+따로 돌리기:
+
 ```sh
 # 한컴 확인 샘플을 만들고 PDF로 찍는다
 uv run python scripts/make-hancom-check.py

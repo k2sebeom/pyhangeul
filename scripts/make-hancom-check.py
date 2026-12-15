@@ -8,10 +8,15 @@ when the reference submodules are present.
 
 Open each file and compare with CHECKLIST.md written next to them. A file that
 opens with "파일이 손상되었습니다" or looks different from the checklist is a bug.
+
+pairs.json lists the renderings to compare (HWP vs HWPX of one sample, converted vs original,
+edited vs original); `scripts/render-check.py` prints everything with the Hancom viewer and
+compares those pairs.
 """
 
 from __future__ import annotations
 
+import json
 import struct
 import sys
 import zlib
@@ -22,6 +27,15 @@ from pyhangeul.units import mm, pt
 
 ROOT = Path(__file__).resolve().parents[1]
 REFERENCES = ROOT / "references"
+# id(document) -> the corpus file it was opened from; main() pops each entry as it saves the
+# document, so an id reused by a later document cannot match
+SOURCES: dict[int, Path] = {}
+
+
+def open_corpus(path: Path):
+    d = pyhangeul.open(path)
+    SOURCES[id(d)] = path.resolve()
+    return d
 
 
 def png(w: int, h: int) -> bytes:
@@ -532,7 +546,7 @@ def field_edits():
         src = REFERENCES / rel
         if not src.exists():
             continue
-        d = pyhangeul.open(src)
+        d = open_corpus(src)
         if "필드1" in d.fields:
             d.fields["필드1"].value = "홍길동"
             d.fields["Table필드1"].value = "셀 안 값"
@@ -570,7 +584,7 @@ def section_start_edits():
             rel = f"hwp2hwpx/test/{name}/from.{fmt}"
             if not (REFERENCES / rel).exists():
                 continue
-            d = pyhangeul.open(REFERENCES / rel)
+            d = open_corpus(REFERENCES / rel)
             d.paragraphs[0].insert_paragraph_before("pyhangeul이 표 위에 넣은 문단", bold=True)
             what = "표 문서: 첫 표 위에 굵은 'pyhangeul이 표 위에 넣은 문단', 표와 쪽 설정은 그대로"
             yield "section_start_" + rel.replace("/", "_"), d, what
@@ -594,7 +608,7 @@ def corpus_edits():
         src = REFERENCES / rel
         if not src.exists():
             continue
-        d = pyhangeul.open(src)
+        d = open_corpus(src)
         if d.tables:
             d.tables[0].cells[0].text = "pyhangeul이 바꾼 셀"
         d.add_paragraph("pyhangeul이 추가한 문단 ").add_run("굵게", bold=True)
@@ -610,7 +624,7 @@ def corpus_edits():
         rel = f"hwp2hwpx/test/rectangle/from.{fmt}"
         if not (REFERENCES / rel).exists():
             continue
-        d = pyhangeul.open(REFERENCES / rel)
+        d = open_corpus(REFERENCES / rel)
         box = next(s for s in d.shapes if s.is_text_box)
         box.text = "pyhangeul이 바꾼\n글상자 글"
         yield (
@@ -690,7 +704,7 @@ def conversions():
         if src.exists():
             yield (
                 rel.replace("/", "_").removesuffix(".hwp"),
-                pyhangeul.open(src),
+                open_corpus(src),
                 (f"{what}. 원본 {rel}와 나란히 열어 비교"),
             )
 
@@ -749,6 +763,8 @@ def main() -> None:
     out = Path(sys.argv[1] if len(sys.argv) > 1 else "hancom-check")
     out.mkdir(parents=True, exist_ok=True)
     lines = ["# 한컴 뷰어 확인표", "", "| 파일 | 확인할 것 |", "|---|---|"]
+    # (kind, a, b): file names in `out`, or absolute paths of corpus originals
+    pairs: list[tuple[str, str, str]] = []
     builds = (
         ("text", text_doc),
         ("table", table_doc),
@@ -776,19 +792,26 @@ def main() -> None:
             path = out / f"{name}.{fmt}"
             d.save(path)
             lines.append(f"| {path.name} | {what} |")
+        pairs.append(("hwp-hwpx", f"{name}.hwp", f"{name}.hwpx"))
     for file_name, d, what in examples():
         path = out / f"example_{file_name}"
         d.save(path)
         lines.append(f"| {path.name} | {what} |")
+        if path.suffix == ".hwpx":
+            pairs.append(("hwp-hwpx", path.with_suffix(".hwp").name, path.name))
     for name, d, what in [*corpus_edits(), *field_edits(), *section_start_edits()]:
         path = out / f"edited_{name}"
         d.save(path)
         lines.append(f"| {path.name} | {what} |")
+        if source := SOURCES.pop(id(d), None):  # only the edited places should differ
+            pairs.append(("edited", str(source), path.name))
     for name, d, what in conversions():
         if name == "press_release":
             d.save(out / "press_release.hwp")
             lines.append("| press_release.hwp | 변환 전 보도자료(HWP 5): 아래 변환본과 비교 |")
         path = out / f"converted_{name}.hwpx"
+        original = SOURCES.pop(id(d), None) or f"{name}.hwp"  # press_release, form
+        pairs.append(("converted", str(original), path.name))
         warnings = d.save_as(path)
         note = f" (변환 경고: {'; '.join(warnings)})" if warnings else ""
         lines.append(f"| {path.name} | {what}{note} |")
@@ -798,6 +821,8 @@ def main() -> None:
         "탐색기 미리보기(또는 파일 > 문서 정보)의 글이 본문 앞부분과 같다(표 셀은 <…>).",
     ]
     (out / "CHECKLIST.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    pairs_json = json.dumps([{"kind": k, "a": a, "b": b} for k, a, b in pairs], ensure_ascii=False)
+    (out / "pairs.json").write_text(pairs_json, encoding="utf-8")
     print(f"wrote {len(lines) - 7} files to {out}/ (see CHECKLIST.md)")
 
 

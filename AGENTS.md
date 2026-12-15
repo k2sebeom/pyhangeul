@@ -15,8 +15,9 @@ Notes for coding agents working on pyhangeul.
   2. tests that re-read the output with independent readers (olefile, python-hwpx, and the
      hwplib/hwpxlib oracle from `scripts/build-oracles.sh`, needs a JDK);
   3. a sample in `scripts/make-hancom-check.py` for the manual check in the Hancom viewer.
-     On a Windows machine with the Hancom viewer (RDP session), print the samples to PDF and
-     compare them (HWP vs HWPX, converted vs original): see `docs/render-check.md`.
+     On a Windows machine with the Hancom viewer (RDP session), `scripts/render-check.py` prints
+     the samples to PDF and compares them (HWP vs HWPX, converted vs original): see
+     `docs/render-check.md`.
 - Build new structures the way Hancom writes them (look the layout up in Hancom-saved corpus files)
   and record anything non-obvious in `docs/hwp5/hancom-verified-rules.md`.
 - Corpus: sample files inside the `references/` submodules (`git submodule update --init --depth 1`).
