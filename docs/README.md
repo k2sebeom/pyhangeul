@@ -9,6 +9,7 @@
 | [hwp5/hancom-verified-rules.md](hwp5/hancom-verified-rules.md) | 명세 밖에서 한글이 실제로 검사하는 규칙(빈 문단, lastInList, 표 구조, 메모 꼬리 등)과 근거 |
 | [hwpx/overview.md](hwpx/overview.md) | HWPX: 패키지 구조, 네임스페이스, header/section 구조, 쓰기 체크리스트 |
 | [hwp5-hwpx-mapping.md](hwp5-hwpx-mapping.md) | 두 포맷의 개념 대응표와 hwp2hwpx 변환 코드 위치 |
+| [render-check.md](render-check.md) | 한컴 뷰어로 PDF를 찍어 정답으로 비교하기: 설정, 샘플·변환 비교, 정부 문서 정답 PDF, 한계 |
 | [references.md](references.md) | `references/` 서브모듈 프로젝트 조사: 라이선스, 기능, 봐야 할 파일 |
 | [bibliography.md](bibliography.md) | 웹 자료 링크 |
 

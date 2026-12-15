@@ -18,6 +18,11 @@ dev = [
     "pytest>=8",
     "ruff>=0.6",
 ]
+# rasterize and compare PDFs printed by the Hancom viewer (scripts/pdf_compare.py)
+render = [
+    "pillow>=11",
+    "pypdfium2>=4.30",
+]
 
 [build-system]
 requires = ["hatchling"]
