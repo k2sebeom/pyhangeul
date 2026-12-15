@@ -192,7 +192,7 @@ def test_draft_form_without_its_notes(fmt, tmp_path):
     t.delete_rows(t.rows - 2, t.rows - 1)
     assert t.rows == before - 2
     assert NOTE not in doc.text and "210㎜×297㎜" not in doc.text
-    assert doc.find_cell("공개 구분") is not None and doc.validate() == []
+    assert doc.find_cell("공개 구분", partial=True) is not None and doc.validate() == []
     path = tmp_path / f"draft.{fmt}"
     doc.save(path)
     independent_open(fmt, path.read_bytes())

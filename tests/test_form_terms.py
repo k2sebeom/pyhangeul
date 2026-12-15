@@ -38,7 +38,8 @@ def test_put(fmt, tmp_path):
     doc = build(fmt)
     form = doc.form()
     cell = form.put("공개 구분", "대국민공개")
-    assert (cell.row, cell.col, cell.text) == (6, 2, "대국민공개")
+    assert (cell.row, cell.col) == (6, 0)
+    assert cell.text == "전화번호(   )  전송(   )  /  공무원의 전자우편주소  /  대국민공개"
     form.put("직위(직급) 서명", "사무관 이○○", near="검토자")
     form.put("직위(직급) 서명", "과장 김○○", near="결재권자")
     assert _texts(doc, SIGNS) == [
@@ -90,9 +91,9 @@ def test_gongmun_form(fmt, tmp_path):
     assert _texts(doc, SIGNS) == ["주무관 박○○", "사무관 이○○", "과장 김○○"]
     assert t.cell(4, 1).text == "디지털정부과-130(2026. 12. 15.)"
     assert t.cell(5, 1).text == "30128 세종특별자치시 도움6로 42"
-    assert [t.cell(6, c).text for c in range(3)] == [
-        "전화번호(044) 000-0002", "전송(   ) 0440000009", "대국민공개",
-    ]  # fmt: skip
+    assert t.cell(6, 0).text == (
+        "전화번호(044) 000-0002  전송(   ) 0440000009  /  공무원의 전자우편주소  /  대국민공개"
+    )
     assert t.cell(8, 0).text == NOTE
     assert doc.validate() == []
     path = tmp_path / f"gongmun.{fmt}"
@@ -105,8 +106,8 @@ def test_gongmun_form(fmt, tmp_path):
 @pytest.mark.parametrize("fmt", FORMATS)
 def test_plain_form_still_appends(fmt):
     doc = build(fmt)
-    doc.form()["공개 구분"] = "대국민공개"  # a label without the gongmun rules
-    assert doc.tables[0].cell(6, 2).text == "공개 구분 대국민공개"
+    doc.form()["도로명주소"] = "세종"  # a label without the gongmun rules
+    assert doc.tables[0].cell(5, 1).text == "도로명주소 세종"
     with pytest.raises(ValueError):
         doc.form(style="report")
 
@@ -162,12 +163,13 @@ def test_put_takes_whole_words_only(fmt):
 @pytest.mark.parametrize("label", ["팩스번호", "전송"])
 def test_gongmun_fax(fmt, label):
     doc = build(fmt)
-    _para(doc, "전송(").text = "팩스번호(   )"  # the current form's name for 전송
+    row = _para(doc, "전송(")
+    row.text = row.text.replace("전송", "팩스번호")  # the current form's name for 전송
     doc.form(style="gongmun")[label] = "044-000-0003"
-    assert doc.tables[0].cell(6, 1).text == "팩스번호(044) 000-0003"
+    assert doc.tables[0].cell(6, 0).text.startswith("전화번호(   )  팩스번호(044) 000-0003  /")
     doc = build(fmt)  # the older name, by either label
     doc.form(style="gongmun")["팩스번호"] = "044-000-0003"
-    assert doc.tables[0].cell(6, 1).text == "전송(044) 000-0003"
+    assert doc.tables[0].cell(6, 0).text.startswith("전화번호(   )  전송(044) 000-0003  /")
 
 
 @pytest.mark.parametrize("fmt", FORMATS)

@@ -46,7 +46,9 @@ Notes for coding agents working on pyhangeul.
   be cut off; check the `shapes` sample from `scripts/make-hancom-check.py`.
 - Forms: `delete_rows`/`delete_cols` follow pyhangeul's own merged-cell rule (no Hancom-saved
   delete pair exists); the 기안문 phone/fax format `전화번호(044) 000-0002` / `팩스번호(044) 000-0003` and keeping unused
-  placeholder lines (`leftover="keep"`) are unconfirmed. Check `table_rows` and
+  placeholder lines (`leftover="keep"`) are unconfirmed. The Hancom-saved 기안문 template
+  (kordoc `일반기안문_서식.hwpx`) puts phone, fax, e-mail and 공개 구분 on one full-width line;
+  a filled number does not fit a narrow term cell (#40). Check `table_rows` and
   `example_draft_form` from `scripts/make-hancom-check.py`.
 - No output has been opened in real Hancom yet. Results of the manual check should feed back into
   validator rules and `docs/hwp5/hancom-verified-rules.md`.

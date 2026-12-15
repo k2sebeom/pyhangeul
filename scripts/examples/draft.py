@@ -94,7 +94,8 @@ FORM_ROWS = [
     ["기안자  직위(직급) 서명", "검토자  직위(직급) 서명", "결재권자  직위(직급) 서명"],
     ["시행", " 처리과명-연도별 일련번호(시행일)", None],
     ["우", "도로명주소", None],
-    ["전화번호(   )", "전송(   )", "공개 구분"],
+    # one line across the form, as in the Hancom-saved 기안문 template (kordoc 일반기안문_서식)
+    ["전화번호(   )  전송(   )  /  공무원의 전자우편주소  /  공개 구분", None, None],
     ["210㎜×297㎜(백상지 80g/㎡)", None, None],
     [FORM_NOTE, None, None],
 ]
@@ -106,7 +107,7 @@ def form_like(fmt: str):
     않는 규격·비고 행."""
     d = pyhangeul.new(fmt)
     t = d.add_table(len(FORM_ROWS), 3, col_widths=[mm(40), mm(55), mm(53)])
-    for r in (0, 2, 7, 8):
+    for r in (0, 2, 6, 7, 8):
         t.merge(r, 0, r, 2)
     for r in (1, 4, 5):
         t.merge(r, 1, r, 2)
@@ -152,6 +153,7 @@ def fill_form(d):
     form["도로명주소"] = "30128 세종특별자치시 도움6로 42"
     form["전화번호"] = "044-000-0001"
     form["전송"] = "044-000-0009"
+    form["공무원의 전자우편주소"] = "○○○@korea.kr"
     form["공개 구분"] = "대국민공개"
     t = d.tables[0]
     t.delete_rows(t.rows - 2, t.rows - 1)  # 규격·비고 행은 서식에 포함하지 않는다
