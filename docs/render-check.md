@@ -31,6 +31,8 @@ uv run --group render python scripts/render-check.py --reuse    # 원본보다 �
 비교해 `hancom-check/pdf/REPORT.md`에 인쇄 결과와 쌍마다 가장 나쁜 쪽의 점수를 적고, 다른 쪽의 겹침 그림을
 `hancom-check/pdf/diff/`에 남긴다. 편집본이 아닌 쌍이 0.05를 넘거나 인쇄에 실패하면 끝 상태가 1이다.
 편집본은 원래 달라서 점수로 판정하지 않는다: 겹침 그림에서 편집한 자리만 바뀌었는지 본다.
+`make-hancom-check.py`는 파일마다 pyhangeul이 다시 읽은 모습(`doc.to_html()`, `<파일>.html`)도 쓴다. 한컴 PDF와
+나란히 보면 pyhangeul이 쓴 것과 한컴이 그린 것의 차이를 가를 수 있다(HTML은 줄·쪽을 나누지 않는다).
 파일 95개(원본 포함) 인쇄에 7분쯤 걸린다.
 
 따로 돌리기:

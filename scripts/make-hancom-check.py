@@ -9,9 +9,10 @@ when the reference submodules are present.
 Open each file and compare with CHECKLIST.md written next to them. A file that
 opens with "파일이 손상되었습니다" or looks different from the checklist is a bug.
 
-pairs.json lists the renderings to compare (HWP vs HWPX of one sample, converted vs original,
-edited vs original); `scripts/render-check.py` prints everything with the Hancom viewer and
-compares those pairs.
+Each file also gets <name>.html, pyhangeul's own reading of it (`doc.to_html()`), to put next
+to Hancom's rendering. pairs.json lists the renderings to compare (HWP vs HWPX of one sample,
+converted vs original, edited vs original); `scripts/render-check.py` prints everything with
+the Hancom viewer and compares those pairs.
 """
 
 from __future__ import annotations
@@ -842,6 +843,11 @@ def main() -> None:
         "탐색기 미리보기(또는 파일 > 문서 정보)의 글이 본문 앞부분과 같다(표 셀은 <…>).",
     ]
     (out / "CHECKLIST.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    # What pyhangeul reads back from each file, to look at next to the Hancom rendering
+    for path in sorted(out.iterdir()):
+        if path.suffix in (".hwp", ".hwpx"):
+            html = pyhangeul.open(path).to_html(title=path.name)
+            path.with_name(path.name + ".html").write_text(html, encoding="utf-8")
     pairs_json = json.dumps([{"kind": k, "a": a, "b": b} for k, a, b in pairs], ensure_ascii=False)
     (out / "pairs.json").write_text(pairs_json, encoding="utf-8")
     print(f"wrote {len(lines) - 7} files to {out}/ (see CHECKLIST.md)")

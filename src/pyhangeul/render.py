@@ -1,0 +1,469 @@
+"""Markdown and HTML views of a document, for both formats.
+
+    pyhangeul.open("보도자료.hwpx").to_markdown()   # content: LLM input, diffs, search
+    pyhangeul.open("보도자료.hwp").to_html()        # preview: one self-contained file
+
+Both are built once on the read API the HWP 5 and HWPX documents share (sections,
+paragraphs, runs, formats, tables, pictures, shapes, headers/footers, list markers), so both
+formats render the same.
+
+What you see is **what pyhangeul read**, not what Hancom draws: if pyhangeul writes
+something wrong and reads it back the same way, the rendering looks fine. It comes before
+the Hancom check (``scripts/make-hancom-check.py``), it does not replace it. Pages are not
+laid out: no line breaking like Hancom's, no page breaks other than hard ones (쪽 나누기),
+objects that float on the page are drawn where their paragraph is.
+"""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import html
+import os
+import re
+from pathlib import Path
+
+from .model import Align, Underline
+
+_HEADING = re.compile(r"^(?:개요|Outline)\s*(\d+)$")
+_ORDERED = re.compile(r"^\d+[.)]$")
+_MD_SPECIAL = re.compile(r"([\\`*_\[\]<>|])")
+_IMAGE_TYPES = {"png": "png", "jpg": "jpeg", "jpeg": "jpeg", "gif": "gif", "bmp": "bmp"}
+
+
+def _objects(p) -> list:
+    return p.objects
+
+
+class RenderMixin:
+    """``to_markdown`` / ``to_html`` on a document (see the module docstring)."""
+
+    def to_markdown(self, *, images: str | os.PathLike[str] = "omit") -> str:
+        return to_markdown(self, images=images)
+
+    def to_html(self, *, title: str = "") -> str:
+        return to_html(self, title=title)
+
+
+def _heading_level(p) -> int | None:
+    style = p.style
+    m = _HEADING.match(style.name) if style is not None and style.name else None
+    return min(int(m.group(1)), 6) if m else None
+
+
+# -- Markdown ------------------------------------------------------------------------------
+
+
+def to_markdown(doc, *, images: str | os.PathLike[str] = "omit") -> str:
+    """The document as Markdown (GitHub flavour), content first and lossy.
+
+    Styles "개요 1" … become headings, bullets ``-`` items, numbers ``1.`` items (Hangul and
+    other numbers are written as Hancom shows them: "가. …"), bold, italic and strike out
+    are kept. A table becomes a GFM table, or an HTML ``<table>`` when it merges cells or
+    holds tables. Text boxes become block quotes; other shapes, headers and footers are
+    left out. ``images``: ``"omit"`` writes ``![그림 N]()``, ``"inline"`` embeds data URIs,
+    a directory writes the image files there and links them.
+    """
+    r = _Markdown(doc, images)
+    blocks = []
+    for section in doc.sections:
+        blocks += r.paragraphs(section.paragraphs)
+    return "\n\n".join(b for b in blocks if b) + "\n"
+
+
+def _md_escape(text: str) -> str:
+    text = _MD_SPECIAL.sub(r"\\\1", text)
+    # what would start a heading or a list item at the start of a line (> is escaped above)
+    text = re.sub(r"^(\s*)(#|[-+*](?=\s))", r"\1\\\2", text, flags=re.M)
+    return re.sub(r"^(\s*\d+)([.)])(?=\s)", r"\1\\\2", text, flags=re.M)
+
+
+class _Markdown:
+    def __init__(self, doc, images):
+        self.doc = doc
+        self.markers = doc.list_markers()
+        self.images = images
+        self.n_images = 0
+        self.list_level = -1  # level of the list item just written, -1: not in a list
+
+    def paragraphs(self, paras) -> list[str]:
+        out = []
+        for p in paras:
+            out += self.paragraph(p)
+        return out
+
+    def paragraph(self, p) -> list[str]:
+        text = self.runs(p)
+        marker = self.markers.get(p._list_key) if p._heading() is not None else None
+        level = _heading_level(p)
+        blocks = []
+        if text.strip() or marker is not None:
+            if level is not None:
+                prefix = "#" * level + " " + (_md_escape(marker.text) + " " if marker else "")
+                blocks.append(prefix + text.strip())
+                self.list_level = -1
+            elif marker is not None and (marker.kind == "bullet" or _ORDERED.match(marker.text)):
+                depth = min(marker.level, self.list_level + 1)
+                bullet = "-" if marker.kind == "bullet" else marker.text[:-1] + "."
+                blocks.append("  " * depth + bullet + " " + text.strip())
+                self.list_level = depth
+            else:
+                lead = _md_escape(marker.text) + " " if marker is not None else ""
+                blocks.append(lead + text.strip())
+                self.list_level = -1
+        for o in _objects(p):
+            block = self.object(o)
+            if block:
+                blocks.append(block)
+                self.list_level = -1
+        if len(blocks) > 1 and self.list_level >= 0:
+            return ["\n".join(blocks)]
+        return blocks
+
+    def runs(self, p) -> str:
+        parts = []
+        for run in p.runs:
+            t = run.text
+            if not t:
+                continue
+            f = run.char_format
+            t = _md_escape(t).replace("\t", " ")
+            core = t.strip()
+            if core and (f.bold or f.italic or f.strike):
+                mark = ("**" if f.bold else "") + ("*" if f.italic else "")
+                core = f"{mark}{core}{mark[::-1]}"
+                if f.strike:
+                    core = f"~~{core}~~"
+                lead, trail = t[: len(t) - len(t.lstrip())], t[len(t.rstrip()) :]
+                t = lead + core + trail
+            parts.append(t)
+        return "".join(parts).replace("\n", "  \n")
+
+    def object(self, o) -> str:
+        kind = type(o).__name__
+        if kind.endswith("Table"):
+            return self.table(o)
+        if kind.endswith("Picture"):
+            return self.picture(o)
+        return self.shape(o)
+
+    def picture(self, pic) -> str:
+        self.n_images += 1
+        alt = f"그림 {self.n_images}"
+        if self.images == "omit" or pic.data is None:  # None: the image is not in the file
+            return f"![{alt}]()"
+        ext = (pic.ext or "bin").lower()
+        if self.images == "inline":
+            mime = _IMAGE_TYPES.get(ext)
+            if mime is None:
+                return f"![{alt} ({ext})]()"
+            data = base64.b64encode(pic.data).decode()
+            return f"![{alt}](data:image/{mime};base64,{data})"
+        folder = Path(self.images)
+        folder.mkdir(parents=True, exist_ok=True)
+        name = f"image{self.n_images}.{ext}"
+        (folder / name).write_bytes(pic.data)
+        return f"![{alt}]({(folder / name).as_posix()})"
+
+    def shape(self, shape) -> str:
+        blocks = []
+        for s in shape.walk():
+            if s.is_text_box:
+                inner = "\n\n".join(b for b in self.paragraphs(s.paragraphs) if b)
+                if inner.strip():
+                    blocks.append(
+                        "\n".join("> " + line if line else ">" for line in inner.split("\n"))
+                    )
+        return "\n\n".join(blocks)
+
+    def table(self, t) -> str:
+        cells = t.cells
+        simple = all(c.row_span == 1 and c.col_span == 1 and not c.tables for c in cells)
+        if not simple or not cells:
+            return self.html_table(t)
+        grid = [[""] * t.cols for _ in range(t.rows)]
+        for c in cells:
+            grid[c.row][c.col] = self.cell_text(c)  # | is escaped with the text
+        lines = ["| " + " | ".join(grid[0]) + " |", "|" + "---|" * t.cols]
+        lines += ["| " + " | ".join(row) + " |" for row in grid[1:]]
+        return "\n".join(lines)
+
+    def cell_text(self, c) -> str:
+        saved, self.list_level = self.list_level, -1
+        parts = [b.replace("\n", "<br>") for b in self.paragraphs(c.paragraphs) if b.strip()]
+        self.list_level = saved
+        return "<br>".join(parts)
+
+    def html_table(self, t) -> str:
+        rows: dict[int, list] = {}
+        for c in t.cells:
+            rows.setdefault(c.row, []).append(c)
+        out = ["<table>"]
+        for r in sorted(rows):
+            out.append("<tr>")
+            for c in sorted(rows[r], key=lambda c: c.col):
+                span = (f' rowspan="{c.row_span}"' if c.row_span > 1 else "") + (
+                    f' colspan="{c.col_span}"' if c.col_span > 1 else ""
+                )
+                inner = "<br>".join(
+                    html.escape(q.text).replace("\n", "<br>") for q in c.paragraphs if q.text
+                )
+                nested = "".join(self.html_table(x) for x in c.tables)
+                out.append(f"<td{span}>{inner}{nested}</td>")
+            out.append("</tr>")
+        out.append("</table>")
+        return "".join(out)
+
+
+# -- HTML ----------------------------------------------------------------------------------
+
+_CSS = """
+body { background: #e8e8e8; margin: 0; padding: 16px; font-family: "함초롬바탕", serif; }
+.page { background: #fff; margin: 0 auto 16px; box-shadow: 0 0 4px #888;
+  box-sizing: border-box; position: relative; overflow: hidden; }
+.p { margin: 0; white-space: pre-wrap; overflow-wrap: break-word; }
+.hf { position: absolute; overflow: hidden; }
+table.t { border-collapse: collapse; display: inline-table; vertical-align: top; }
+table.t td { box-sizing: border-box; overflow: hidden; }
+.obj { display: inline-block; vertical-align: bottom; box-sizing: border-box; }
+.missing { border: 1px dashed #999; color: #666; font-size: 8pt; }
+"""
+_LINE_CSS = {
+    "solid": "solid", "dot": "dotted", "dash": "dashed", "dash_dot": "dashed",
+    "dash_dot_dot": "dashed", "long_dash": "dashed", "circle": "dotted", "double": "double",
+    "thin_thick": "double", "thick_thin": "double", "thin_thick_thin": "double",
+}  # fmt: skip
+_ALIGN_CSS = {
+    Align.JUSTIFY: "justify", Align.LEFT: "left", Align.RIGHT: "right",
+    Align.CENTER: "center", Align.DISTRIBUTE: "justify", Align.DISTRIBUTE_SPACE: "justify",
+}  # fmt: skip
+_VALIGN_CSS = {"top": "top", "center": "middle", "bottom": "bottom"}
+
+
+def _pt(v: int | float) -> str:
+    return f"{v / 100:g}pt"
+
+
+def _border_css(side: str, b) -> str:
+    if b is None or b.type == "none":
+        return f"border-{side}:none"
+    return f"border-{side}:{max(b.width / 100, 0.5):g}pt {_LINE_CSS.get(b.type, 'solid')} {b.color}"
+
+
+def to_html(doc, *, title: str = "") -> str:
+    """The document as one self-contained HTML page for previewing.
+
+    Each section is a sheet of its paper size and margins (a new sheet at each hard page
+    break), with its header at the top and footer at the bottom; paragraph and character
+    formats become CSS; tables keep merged cells, column widths, borders, fills and cell
+    margins; pictures are embedded; text boxes and rectangles are simple boxes.
+    """
+    r = _Html(doc)
+    body = [r.section(s) for s in doc.sections]
+    head = f"<title>{html.escape(title)}</title>" if title else ""
+    return (
+        '<!DOCTYPE html>\n<html lang="ko">\n<head><meta charset="utf-8">'
+        f"{head}<style>{_CSS}\n{chr(10).join(r.image_css)}</style></head>\n<body>\n"
+        + "\n".join(body)
+        + "\n</body>\n</html>\n"
+    )
+
+
+class _Html:
+    def __init__(self, doc):
+        self.doc = doc
+        self.markers = doc.list_markers()
+        self.images: dict = {}  # binary item → CSS class, for one copy per image
+        self.image_css: list[str] = []
+
+    def image_class(self, pic) -> tuple[str | None, str]:
+        """The CSS class that draws ``pic``'s image (each image is embedded once, however
+        often it is used: a logo on every page; None when it cannot be shown) and its
+        file type. The binary item is read once."""
+        key = (getattr(pic, "bin_id", None), getattr(pic, "bin_ref", None))
+        if key == (None, None):
+            key = id(pic)
+        if key not in self.images:
+            ext = (pic.ext or "").lower()
+            data, mime = pic.data, _IMAGE_TYPES.get(ext)
+            cls = None
+            if data is not None and mime is not None:
+                same = (ext, hashlib.sha1(data).digest())  # the same image stored twice
+                if same not in self.images:
+                    cls = f"img{len(self.image_css)}"
+                    url = f"data:image/{mime};base64,{base64.b64encode(data).decode()}"
+                    self.image_css.append(f".{cls}{{background:url({url}) center/100% 100%}}")
+                    self.images[same] = (cls, ext)
+                cls = self.images[same][0]
+            self.images[key] = (cls, ext)
+        return self.images[key]
+
+    def section(self, s) -> str:
+        w, h = s.page_size.width, s.page_size.height
+        if s.landscape:
+            w, h = h, w
+        m = s.margins
+        style = (
+            f"width:{_pt(w)};min-height:{_pt(h)};padding:{_pt(m.top + m.header)} {_pt(m.right)} "
+            f"{_pt(m.bottom + m.footer)} {_pt(m.left + m.gutter)}"
+        )
+        header = self.header_footer(s.headers, f"top:{_pt(m.top)}", m)
+        footer = self.header_footer(s.footers, f"bottom:{_pt(m.bottom)}", m)
+        pages, current = [], []
+        for p in s.paragraphs:
+            if p.page_break and current:
+                pages.append(current)
+                current = []
+            current.append(self.paragraph(p))
+        pages.append(current)
+        return "\n".join(
+            f'<div class="page" style="{style}">{header}{footer}\n' + "\n".join(page) + "\n</div>"
+            for page in pages
+        )
+
+    def header_footer(self, items, where: str, m) -> str:
+        # the first page is odd: a both-pages or odd-page header shows there
+        pick = next((x for x in items if x.page.value in ("BOTH", "ODD")), None)
+        if pick is None:
+            return ""
+        style = f"{where};left:{_pt(m.left + m.gutter)};right:{_pt(m.right)}"
+        return f'<div class="hf" style="{style}">' + self.paragraphs(pick.paragraphs) + "</div>"
+
+    def paragraphs(self, paras) -> str:
+        return "".join(self.paragraph(p) for p in paras)
+
+    def paragraph(self, p) -> str:
+        f = p.para_format
+        css = [f"text-align:{_ALIGN_CSS.get(f.align, 'justify')}"]
+        if f.align in (Align.DISTRIBUTE, Align.DISTRIBUTE_SPACE):
+            css.append("text-align-last:justify")
+        left = f.left + max(-f.indent, 0)
+        if left:
+            css.append(f"margin-left:{_pt(left)}")
+        if f.right:
+            css.append(f"margin-right:{_pt(f.right)}")
+        if f.indent:
+            css.append(f"text-indent:{_pt(f.indent)}")
+        if f.space_before:
+            css.append(f"margin-top:{_pt(f.space_before)}")
+        if f.space_after:
+            css.append(f"margin-bottom:{_pt(f.space_after)}")
+        ls = f.line_spacing
+        if ls.kind == "percent":
+            css.append(f"line-height:{ls.value / 100:g}")
+        elif ls.kind == "fixed":
+            css.append(f"line-height:{_pt(ls.value)}")
+        elif ls.kind == "between_lines":
+            css.append(f"line-height:calc(1.2em + {_pt(ls.value)})")
+        else:
+            css.append(f"line-height:max(1.2em, {_pt(ls.value)})")
+        marker = self.markers.get(p._list_key) if p._heading() is not None else None
+        lead = f'<span class="marker">{html.escape(marker.text)} </span>' if marker else ""
+        inner = lead + self.runs(p) + "".join(self.object(o) for o in _objects(p))
+        return f'<div class="p" style="{";".join(css)}">{inner or "<br>"}</div>'
+
+    def runs(self, p) -> str:
+        out = []
+        for run in p.runs:
+            if not run.text:
+                continue
+            f = run.char_format
+            size = f.size * f.relative_size / 100
+            css = [f"font-size:{_pt(size)}"]
+            if f.font:
+                css.append(f"font-family:'{f.font}'")
+            if f.bold:
+                css.append("font-weight:bold")
+            if f.italic:
+                css.append("font-style:italic")
+            lines = []
+            if f.underline is Underline.BOTTOM:
+                lines.append("underline")
+            elif f.underline is Underline.TOP:
+                lines.append("overline")
+            if f.strike or f.underline is Underline.CENTER:
+                lines.append("line-through")
+            if lines:
+                css.append("text-decoration:" + " ".join(lines))
+            if f.color and f.color != "#000000":
+                css.append(f"color:{f.color}")
+            if f.shade_color:
+                css.append(f"background:{f.shade_color}")
+            if f.spacing:
+                css.append(f"letter-spacing:{f.spacing / 100:g}em")
+            if f.superscript or f.subscript:
+                css.append(f"vertical-align:{'super' if f.superscript else 'sub'};font-size:70%")
+            out.append(f'<span style="{";".join(css)}">{html.escape(run.text)}</span>')
+        return "".join(out).replace("\n", "<br>")
+
+    def object(self, o) -> str:
+        kind = type(o).__name__
+        if kind.endswith("Table"):
+            return self.table(o)
+        if kind.endswith("Picture"):
+            return self.picture(o)
+        return self.shape(o)
+
+    def picture(self, pic) -> str:
+        size = f"width:{_pt(pic.width)};height:{_pt(pic.height)}"
+        cls, ext = self.image_class(pic)
+        if cls is None:
+            return f'<span class="obj missing" style="{size}">그림 ({html.escape(ext)})</span>'
+        return f'<span class="obj {cls}" role="img" style="{size}"></span>'
+
+    def shape(self, s) -> str:
+        size = f"width:{_pt(s.width)};height:{_pt(s.height)}"
+        if s.kind == "group":
+            inner = "".join(self.shape(c) for c in s.children)
+            return f'<span class="obj" style="{size};position:relative">{inner}</span>'
+        if s.kind == "line":
+            border = _border_css("top", s.line)
+            return f'<span class="obj" style="width:{_pt(s.width)};{border}"></span>'
+        css = [size]
+        if s.kind in ("rect", "ellipse"):
+            css.append(_border_css("left", s.line).replace("border-left", "border"))
+            if s.fill:
+                css.append(f"background:{s.fill}")
+            if s.kind == "ellipse":
+                css.append("border-radius:50%")
+        else:
+            css.append("border:1px dashed #999")
+        inner = ""
+        if s.is_text_box:
+            inner = self.paragraphs(s.paragraphs)
+            css.append("padding:2pt;text-indent:0")
+        elif s.kind not in ("rect", "ellipse"):
+            inner = f'<span class="missing">{html.escape(s.kind)}</span>'
+        return f'<span class="obj" style="{";".join(css)}">{inner}</span>'
+
+    def table(self, t) -> str:
+        widths = t.col_widths
+        cols = "".join(f'<col style="width:{_pt(w)}">' for w in widths)
+        rows: dict[int, list] = {}
+        for c in t.cells:
+            rows.setdefault(c.row, []).append(c)
+        out = [f'<table class="t" style="width:{_pt(sum(widths))}"><colgroup>{cols}</colgroup>']
+        for r in range(t.rows):
+            out.append("<tr>")
+            for c in sorted(rows.get(r, []), key=lambda c: c.col):
+                span = (f' rowspan="{c.row_span}"' if c.row_span > 1 else "") + (
+                    f' colspan="{c.col_span}"' if c.col_span > 1 else ""
+                )
+                m, b = c.margin, c.borders
+                css = [
+                    f"height:{_pt(c.height)}",
+                    f"padding:{_pt(m.top)} {_pt(m.right)} {_pt(m.bottom)} {_pt(m.left)}",
+                    f"vertical-align:{_VALIGN_CSS.get(c.vertical_align, 'middle')}",
+                    *(
+                        _border_css(side, getattr(b, side))
+                        for side in ("left", "right", "top", "bottom")
+                    ),
+                ]
+                if c.fill:
+                    css.append(f"background:{c.fill}")
+                out.append(
+                    f'<td{span} style="{";".join(css)}">{self.paragraphs(c.paragraphs)}</td>'
+                )
+            out.append("</tr>")
+        out.append("</table>")
+        return "".join(out)

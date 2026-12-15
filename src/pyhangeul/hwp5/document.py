@@ -60,6 +60,7 @@ from ..page import (
 )
 from ..placement import Placement, to_hwp5_attr
 from ..placement import from_hwp5 as placement_from_hwp5
+from ..render import RenderMixin
 from ..shapes import (
     DEFAULT_OUTLINE,
     DEFAULT_TEXT_MARGIN,
@@ -694,7 +695,7 @@ class Hwp5Field(FieldBase):
         self.para._commit(tokens[: start + 1] + new + kept + tokens[end:])
 
 
-class Hwp5Document(ListDocumentMixin, StyleDocumentMixin, FormDocumentMixin):
+class Hwp5Document(ListDocumentMixin, StyleDocumentMixin, FormDocumentMixin, RenderMixin):
     format = "hwp5"
 
     def __init__(self, file: Hwp5File):
@@ -1571,6 +1572,20 @@ class Hwp5Paragraph(te.TextEditMixin, ListParagraphMixin, StyleParagraphMixin):
             sc = c.child(Tag.SHAPE_COMPONENT) if _ctrl_id(c) == pic.CTRL_GSO else None
             if sc is not None:
                 out.append(Hwp5Shape(self.doc, sc, self.section, c))
+        return out
+
+    @property
+    def objects(self) -> list:
+        """Tables, pictures and other drawing objects anchored in this paragraph, in text
+        order (a picture comes as a picture, not as a shape)."""
+        out = []
+        for c in self.controls:
+            if _ctrl_id(c) == CTRL_TABLE:
+                out.append(Hwp5Table(self.doc, c, self.section))
+            elif _ctrl_id(c) == pic.CTRL_GSO and pic.picture_bin_id(c) is not None:
+                out.append(Hwp5Picture(self.doc, c))
+            elif _ctrl_id(c) == pic.CTRL_GSO and c.child(Tag.SHAPE_COMPONENT) is not None:
+                out.append(Hwp5Shape(self.doc, c.child(Tag.SHAPE_COMPONENT), self.section, c))
         return out
 
     def add_textbox(

@@ -174,6 +174,24 @@ pyhangeul.convert("보고서.hwp", "보고서.hwpx")  # Conversion(data, warning
 hx = doc.to_hwpx()  # 메모리에서 HwpxDocument로, hx.conversion_warnings
 ```
 
+### Markdown·HTML로 내보내기
+
+```python
+doc = pyhangeul.open("보도자료.hwp")
+md = doc.to_markdown()  # 내용 중심: 개요 → #, 글머리표 → -, 1. 번호, 굵게·기울임, 표 → GFM
+md = doc.to_markdown(images="out/img")  # 그림을 파일로 빼고 링크("inline": data URI)
+# 단일 파일: 구역마다 용지, 문단·글자 서식 CSS, 병합 셀·테두리, 그림 내장
+html = doc.to_html(title="미리보기")
+```
+
+병합 셀이나 중첩 표가 있는 표는 Markdown에서도 HTML `<table>`로 쓴다. 글상자는 인용(`>`)이 되고 다른 도형과
+머리말·꼬리말은 Markdown에서 빠진다(HTML에는 첫 쪽 머리말·꼬리말이 나온다). 두 포맷이 같은 결과를 내고,
+HWP 5 → HWPX로 바꿔도 Markdown이 같다(코퍼스 테스트).
+
+**보이는 것은 pyhangeul이 읽은 내용이지 한컴이 그리는 모습이 아니다.** pyhangeul이 잘못 쓰고 똑같이 잘못 읽으면
+멀쩡해 보인다. 한컴 확인(아래)의 앞 단계다. 쪽 나눔(쪽 나누기 말고)과 한컴과 같은 줄 나눔은 계산하지 않고, 쪽에
+떠 있는 개체는 그 문단 자리에 그린다. 장평·글자 위치는 반영하지 않는다.
+
 ### 예제: 보도자료·개조식 보고서·기안문
 
 `scripts/examples/`에 공무원 문서 세 가지를 공개 API만으로 만드는 예제가 있다(XML·레코드를 직접 고치지 않는다).
@@ -192,9 +210,9 @@ uv run python scripts/examples/draft.py out/          # 기안문(별지 제1호
 - 저장할 때마다 `doc.validate()`를 실행한다. 규칙은 한컴이 저장한 코퍼스로 보정했다(원본은 모두 통과).
 - 테스트에서는 코퍼스 전체에 무작위 편집을 적용하고 저장한 뒤, 독립 구현(olefile, python-hwpx)으로 다시 읽어 확인한다.
 - `scripts/build-oracles.sh`로 hwplib·hwpxlib(Java)을 빌드해 두면, 원본을 읽을 수 있었던 파일은 편집 후에도 읽히는지와 편집한 글이 보이는지까지 확인한다(JDK 필요, 없으면 건너뜀).
-- 마지막 확인은 사람이 한다: `uv run python scripts/make-hancom-check.py`가 기능별 샘플(두 포맷)과 코퍼스 편집본을 `hancom-check/`에 만들고, 파일마다 볼 것을 `CHECKLIST.md`에 적는다. 한컴 뷰어로 열어 확인한다.
+- 마지막 확인은 사람이 한다: `uv run python scripts/make-hancom-check.py`가 기능별 샘플(두 포맷)과 코퍼스 편집본을 `hancom-check/`에 만들고, 파일마다 볼 것을 `CHECKLIST.md`에 적는다. 파일마다 pyhangeul이 읽은 모습(`<파일>.html`)도 쓴다. 한컴 뷰어로 열어 확인한다. 뷰어가 있는 Windows에서는 `scripts/render-check.py`가 PDF로 찍어 비교한다([docs/render-check.md](docs/render-check.md)).
 - 한글이 실제로 검사하는 규칙과 근거는 [docs/hwp5/hancom-verified-rules.md](docs/hwp5/hancom-verified-rules.md)에 정리했다.
-- 줄 배치 캐시: HWPX는 편집한 문단의 `linesegarray`를 지운다(한글이 다시 배치함). HWP5는 강제 줄마다 `PARA_LINE_SEG`를 하나씩 만든다(한글이 다시 계산하지 않음, kordoc 실측).
+- 줄 배치 캐시: HWPX는 편집한 문단의 `linesegarray`를 지운다(한글이 다시 배치함). HWP5는 한컴이 캐시를 그대로 그리는 파일이 있어서, 글자 폭을 어림해 줄을 나눠 `PARA_LINE_SEG`에 쓴다(#43).
 
 - 지원 포맷: HWP 5.0, HWPX. HWP 3.x, HWPML(.hml), 배포용·암호 문서는 아직 지원하지 않는다(`UnsupportedFileError`).
 - 의존성: lxml (Python ≥ 3.13).

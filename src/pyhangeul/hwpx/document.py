@@ -64,6 +64,7 @@ from ..page import (
 )
 from ..placement import Placement, hwpx_object_attrs, hwpx_pos_attrs
 from ..placement import from_hwpx as placement_from_hwpx
+from ..render import RenderMixin
 from ..shapes import (
     DEFAULT_OUTLINE,
     DEFAULT_TEXT_MARGIN,
@@ -766,7 +767,7 @@ class HwpxField(FieldBase):
         HwpxParagraph(self.doc, para)._touched()
 
 
-class HwpxDocument(ListDocumentMixin, StyleDocumentMixin, FormDocumentMixin):
+class HwpxDocument(ListDocumentMixin, StyleDocumentMixin, FormDocumentMixin, RenderMixin):
     format = "hwpx"
 
     def __init__(self, pkg: HwpxPackage):
@@ -1744,6 +1745,24 @@ class HwpxParagraph(te.TextEditMixin, ListParagraphMixin, StyleParagraphMixin):
                     continue
             if localname(o.tag) in HWPX_KINDS:
                 out.append(HwpxShape(self.doc, o))
+        return out
+
+    @property
+    def objects(self) -> list:
+        """Tables, pictures and other drawing objects anchored in this paragraph, in text
+        order (a picture comes as a picture, not as a shape)."""
+        shapes = {id(s.element): s for s in self.shapes}
+        out = []
+        for o in self._objects():
+            name = localname(o.tag)
+            if name == "tbl":
+                out.append(HwpxTable(self.doc, o))
+            elif name == "pic":
+                out.append(HwpxPicture(self.doc, o))
+            elif name == "switch":
+                out += [s for e in o.iter() if (s := shapes.get(id(e))) is not None]
+            elif id(o) in shapes:
+                out.append(shapes[id(o)])
         return out
 
     def _append_shape(self, el: Element) -> HwpxShape:
