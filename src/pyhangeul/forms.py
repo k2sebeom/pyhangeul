@@ -21,6 +21,7 @@ content is written instead. ``form.put`` replaces such a term inside its cell;
     form.put("직위(직급) 서명", "주무관 ○○○", near="검토자")   # the one by 검토자
     gform = doc.form(style="gongmun")
     gform["기안자"] = "주무관 ○○○"        # "기안자  직위(직급) 서명" → "주무관 ○○○"
+    gform["발신명"] = "○○부장관"            # the 발신명의 cell (the 비고 says 발신명)
 
 A term only quoted ("공개 구분"의 …, as the form's own 비고 row lists them) is never taken.
 
@@ -184,13 +185,16 @@ def _quoted(text: str, start: int, end: int) -> bool:
     return QUOTES.get(before[-1]) == after[0]
 
 
-def _term_spans(cell, term: str, tail: str | None = None) -> list[tuple]:
+def _term_spans(cell, term: str, tail: str | None = None, *, whole: bool = False) -> list[tuple]:
     """(paragraph, start, end) of each unquoted ``term`` in the cell's own paragraphs
     (white space between its characters may vary). With ``tail``, a following ``tail``
-    (after white space) is taken in too."""
+    (after white space) is taken in too. ``whole``: not where a letter goes on right after
+    it ("발신명" is not taken out of "발신명의")."""
     rx = _label_pattern(term)
     if tail:
         rx += r"(?:[ \t]*" + _label_pattern(tail) + ")?"
+    if whole:
+        rx += _NO_LETTER_AFTER
     pattern = re.compile(rx)
     out = []
     for p in cell.paragraphs:
@@ -199,6 +203,23 @@ def _term_spans(cell, term: str, tail: str | None = None) -> list[tuple]:
             if not _quoted(text, m.start(), m.end()):
                 out.append((p, m.start(), m.end()))
     return out
+
+
+_NO_LETTER_AFTER = r"(?![0-9A-Za-z\u3131-\u318e\uac00-\ud7a3])"
+
+
+def _blank_edges(text: str, start: int, end: int, value: str) -> tuple[int, int]:
+    """Widen ``text[start:end]`` over the white space a form put before it at the start of
+    the paragraph (" 처리과명-…" → the content alone) and after it at the end; with an empty
+    value, also over the white space before it at the end ("접수  " + term → "접수")."""
+    head = text[:start]
+    if not head.strip(" \t"):
+        start = 0
+    if not text[end:].strip(" \t"):
+        end = len(text)
+        if not value:
+            start = len(head.rstrip(" \t"))
+    return start, end
 
 
 def _distance(a, b) -> float:
@@ -222,14 +243,19 @@ class Form:
 
     def put(self, term: str, value: str, *, near: str | None = None, tail: str | None = None):
         """Write ``value`` in place of ``term`` inside the cell holding it (white space in
-        the term may differ; the term's run format is kept) and return the cell.
+        the term may differ; the term's run format is kept) and return the cell. White
+        space before the term at the start of its paragraph and after it at the end goes
+        too, so an empty ``value`` leaves the paragraph empty. A term is not taken out of a
+        longer word ("발신명" out of "발신명의").
 
         Occurrences in quotes are skipped (a form's note listing its terms). When several
         cells hold the term, ``near`` picks the one holding (or else closest to a cell
         holding) that text, e.g. ``near="검토자"``. ``tail`` also replaces a text following
         the term (``tail="직위(직급) 서명"``). KeyError when no cell holds it."""
         value = str(value)
-        found = [(c, spans) for c in self._cells() if (spans := _term_spans(c, term, tail))]
+        found = [
+            (c, spans) for c in self._cells() if (spans := _term_spans(c, term, tail, whole=True))
+        ]
         if not found:
             raise KeyError(f"no cell holds {term!r}")
         if near is not None:
@@ -239,7 +265,9 @@ class Form:
             found.sort(key=lambda f: min(_distance(a, f[0]) for a in anchors))
         cell, spans = found[0]
         p, a, b = spans[0]
-        p.edit_text([(a, b, value)])
+        a, b = _blank_edges(p.flat_text, a, b, value)
+        if a < b or value:
+            p.edit_text([(a, b, value)])
         return cell
 
     def _cells(self) -> list:
@@ -325,19 +353,22 @@ class Form:
     def _put_gongmun(self, label: str, value: str) -> bool:
         """The 기안문 rules (see ``gongmun.DRAFT_TERMS``); False when ``label`` is not one
         of its terms or no cell holds it."""
-        from .gongmun import DRAFT_ROLES, DRAFT_TERMS, SIGN, phone_in_form
+        from .gongmun import DRAFT_LABELS, DRAFT_ROLES, DRAFT_TERMS, PHONES, SIGN, phone_in_form
 
         key = normalize(label)
-        if key in {normalize(t) for t in DRAFT_ROLES}:
-            tail = SIGN
+        if key in PHONES:
+            return any(phone_in_form(self, name, value) for name in PHONES[key])
+        tail = SIGN if key in {normalize(t) for t in DRAFT_ROLES} else None
+        if key in DRAFT_LABELS:
+            terms = DRAFT_LABELS[key]
         elif key in {normalize(t) for t in DRAFT_TERMS}:
-            tail = None
-        elif key in ("전화번호", "전송"):
-            return phone_in_form(self, label, value)
+            terms = (label,)
         else:
             return False
-        try:
-            self.put(label, value, tail=tail)
-        except KeyError:
-            return False
-        return True
+        for term in terms:
+            try:
+                self.put(term, value, tail=tail)
+            except KeyError:
+                continue
+            return True
+        return False

@@ -143,6 +143,7 @@ def fill_form(d):
     gongmun.attachments(cell, ["서식 현황 제출 양식 1부."], fill_placeholders=True)
     form = d.form(style="gongmun")  # 비고: 용어는 표시하지 않고 그 자리에 내용을 적는다
     form["행정기관명"] = "행정안전부"
+    form["발신명의"] = "행정안전부장관"
     form["수신"] = "수신자 참조"
     form["기안자"] = "주무관 박○○"
     form["검토자"] = "사무관 이○○"

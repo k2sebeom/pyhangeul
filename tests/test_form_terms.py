@@ -133,3 +133,71 @@ def test_java_oracle_reads_the_filled_terms(tmp_path):
         r = res[str(path)]
         assert r.ok, (path.name, r.text)
         assert "주무관 박○○" in r.text and "대국민공개" in r.text
+
+
+def _para(doc, text):
+    return doc.find_paragraphs(text)[0]
+
+
+@pytest.mark.parametrize("fmt", FORMATS)
+@pytest.mark.parametrize("label", ["발신명의", "발신명"])
+def test_gongmun_sender(fmt, label):
+    """#33: the 비고 says "발신명", the form's cell says "발신명의": both take the cell."""
+    doc = build(fmt)
+    doc.form(style="gongmun")[label] = "디지털행정혁신처장"
+    assert doc.find_paragraphs("발신명의") == []  # the 비고 row still quotes "발신명"
+    assert _para(doc, "디지털행정혁신처장").text == "디지털행정혁신처장"
+    assert doc.validate() == []
+
+
+@pytest.mark.parametrize("fmt", FORMATS)
+def test_put_takes_whole_words_only(fmt):
+    doc = build(fmt)
+    with pytest.raises(KeyError):  # no "…의" left behind
+        doc.form().put("발신명", "x")
+    assert doc.find_paragraphs("발신명의")
+
+
+@pytest.mark.parametrize("fmt", FORMATS)
+@pytest.mark.parametrize("label", ["팩스번호", "전송"])
+def test_gongmun_fax(fmt, label):
+    doc = build(fmt)
+    _para(doc, "전송(").text = "팩스번호(   )"  # the current form's name for 전송
+    doc.form(style="gongmun")[label] = "044-000-0003"
+    assert doc.tables[0].cell(6, 1).text == "팩스번호(044) 000-0003"
+    doc = build(fmt)  # the older name, by either label
+    doc.form(style="gongmun")["팩스번호"] = "044-000-0003"
+    assert doc.tables[0].cell(6, 1).text == "전송(044) 000-0003"
+
+
+@pytest.mark.parametrize("fmt", FORMATS)
+def test_gongmun_drops_the_blanks_around_terms(fmt, tmp_path):
+    doc = build(fmt)
+    t = doc.tables[0]
+    t.cell(3, 1).text = " 검토자  직위(직급) 서명 "
+    form = doc.form(style="gongmun")
+    form["검토자"] = "사무관 ○○○"
+    form["시행"] = "디지털정부과-130(2026. 12. 15.)"  # cell " 처리과명-…(시행일)"
+    assert t.cell(3, 1).text == "사무관 ○○○"
+    assert t.cell(4, 1).text == "디지털정부과-130(2026. 12. 15.)"
+    form["결재권자"] = ""
+    assert t.cell(3, 2).text == ""
+    assert doc.validate() == []
+    path = tmp_path / f"blanks.{fmt}"
+    doc.save(path)
+    independent_open(fmt, path.read_bytes())
+
+
+@pytest.mark.parametrize("fmt", FORMATS)
+def test_gongmun_receipt_in_one_cell(fmt):
+    """시행 and 접수 sharing a cell, as the official form lays them out: each takes its own
+    number term, the other is kept; an empty 접수 leaves the label alone."""
+    doc = build(fmt)
+    p = doc.tables[0].cell(4, 1).paragraphs[0]
+    p.text = "시행  처리과명-연도별 일련번호(시행일)  접수  처리과명-연도별 일련번호(접수일)"
+    form = doc.form(style="gongmun")
+    form["시행"] = "디지털정부과-130(2026. 12. 15.)"
+    assert p.text == "시행  디지털정부과-130(2026. 12. 15.)  접수  처리과명-연도별 일련번호(접수일)"
+    form["접수"] = ""
+    assert p.text == "시행  디지털정부과-130(2026. 12. 15.)  접수"
+    assert doc.validate() == []

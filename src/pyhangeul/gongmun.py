@@ -44,6 +44,21 @@ DRAFT_TERMS = (
     "공개 구분",
 )  # fmt: skip
 DRAFT_ROLES = ("기안자", "검토자", "결재권자")  # each followed by its 직위(직급) 서명
+# Labels whose content goes in place of the form's text for them (first one found):
+# the 비고 says "발신명", the form's cell says "발신명의"; 시행 and 접수 are followed by their
+# number terms in the same cell or the next one. Keys are normalized (no white space).
+DRAFT_LABELS = {
+    "발신명": ("발신명의", "발신명"),
+    "발신명의": ("발신명의", "발신명"),
+    "시행": ("처리과명-연도별 일련번호(시행일)",),
+    "접수": ("처리과명-연도별 일련번호(접수일)",),
+}
+# 전화번호(   ) and 팩스번호(   ) (older forms: 전송(   )) take the area code in the parentheses.
+PHONES = {
+    "전화번호": ("전화번호",),
+    "팩스번호": ("팩스번호", "전송"),
+    "전송": ("전송", "팩스번호"),
+}
 SIGN = "직위(직급) 서명"
 
 HANGUL_ORDER = "가나다라마바사아자차카타파하"
