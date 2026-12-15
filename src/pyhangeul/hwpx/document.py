@@ -1531,13 +1531,16 @@ class HwpxParagraph(te.TextEditMixin, ListParagraphMixin, StyleParagraphMixin):
 
     def insert_paragraph_before(self, text: str = "", **fmt) -> HwpxParagraph:
         """A new paragraph before this one, in its style (see ``insert_paragraph_after``).
-        A hard page break before this paragraph moves to the new one. Not possible before a
-        section's first paragraph (it holds the section definition)."""
+        A hard page break before this paragraph moves to the new one. Before a section's
+        first paragraph, the new one becomes the first: it takes ``hp:secPr``, ``colPr`` and
+        the page number and header/footer controls that lead this one (as Enter at the start
+        of a section in Hancom); tables and text stay here."""
         return self._new_paragraph(text, fmt, before=True)
 
     def _new_paragraph(self, text: str, fmt: dict, *, before: bool) -> HwpxParagraph:
-        if before and any(localname(e.tag) == "secPr" for e in self.element.iter()):
-            raise ValueError("cannot insert before the paragraph holding the section definition")
+        takes_definition = before and any(
+            localname(e.tag) == "secPr" for r in children(self.element, "run") for e in r
+        )
         page_break = fmt.pop("page_break", False)
         style = fmt.pop("style", None)
         if style is not None:
@@ -1576,8 +1579,39 @@ class HwpxParagraph(te.TextEditMixin, ListParagraphMixin, StyleParagraphMixin):
             p._apply_list(bullet, numbering)
         if page_break:
             p.page_break = True
+        if takes_definition:
+            self._give_definition(el)
+            self._touched()
         p._touched()
         return p
+
+    def _give_definition(self, el: Element) -> None:
+        """Move the leading section/column definitions and page controls of this (first)
+        paragraph into a run at the start of ``el``, the new first paragraph."""
+        moved, ref = [], None
+        for run in children(self.element, "run"):
+            items = list(run)
+            k = 0
+            while k < len(items) and _is_definition(items[k]):
+                k += 1
+            if k:
+                ref = ref or run.get("charPrIDRef")
+                moved += items[:k]
+                for item in items[:k]:
+                    run.remove(item)
+                if not len(run) and len(children(self.element, "run")) > 1:
+                    self.element.remove(run)
+            if k < len(items):
+                break
+        if not moved:
+            return
+        head = _make(el, "run", charPrIDRef=ref or self._base_char_pr())
+        head.extend(moved)
+        first = next(iter(children(el, "run")), None)
+        if first is not None:
+            first.addprevious(head)
+        else:
+            el.insert(0, head)
 
     @property
     def page_break(self) -> bool:
@@ -1880,8 +1914,12 @@ def _is_definition(el: Element) -> bool:
     if name == "secPr":
         return True
     return name == "ctrl" and all(
-        localname(c.tag) in ("colPr", "pageNum", "header", "footer") for c in el if localname(c.tag)
+        localname(c.tag) in _DEFINITION_CTRLS for c in el if localname(c.tag)
     )
+
+
+# What Enter at the start of a section leaves in the upper paragraph (see HWP 5 backend).
+_DEFINITION_CTRLS = ("colPr", "pageNum", "header", "footer", "newNum", "pageHiding", "pageNumCtrl")
 
 
 _PAGE_MARGIN_KEYS = ("left", "right", "top", "bottom", "header", "footer", "gutter")

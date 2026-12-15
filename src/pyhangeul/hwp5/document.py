@@ -116,6 +116,11 @@ _PAGE_CTRL_CODE = 21  # extended control char of pgnp / pghd / nwno …
 # PARA_HEADER break type bits: 1 section, 2 multi-column, 4 page, 8 column
 _PAGE_BREAK, _COLUMN_BREAK = 0x04, 0x08
 _PAGE_OR_COLUMN_BREAK = _PAGE_BREAK | _COLUMN_BREAK
+# Controls Hancom keeps at the start of a section's first paragraph (secd cold, then page
+# number, header/footer, 새 번호, 감추기, 홀수쪽 시작): Enter there leaves them in the upper part.
+_DEFINITION_CTRLS = frozenset(
+    make_ctrl_id(n) for n in ("secd", "cold", "pgnp", "head", "foot", "nwno", "pghd", "pgct")
+)
 _UNDERLINE = {0: Underline.NONE, 1: Underline.BOTTOM, 2: Underline.CENTER, 3: Underline.TOP}
 
 
@@ -1768,15 +1773,16 @@ class Hwp5Paragraph(te.TextEditMixin, ListParagraphMixin, StyleParagraphMixin):
 
     def insert_paragraph_before(self, text: str = "", **fmt) -> Hwp5Paragraph:
         """A new paragraph before this one, in its style (see ``insert_paragraph_after``).
-        A hard page break before this paragraph moves to the new one. Not possible before a
-        section's first paragraph (it holds the section definition)."""
+        A hard page break before this paragraph moves to the new one. Before a section's
+        first paragraph, the new one becomes the first: it takes the section and column
+        definitions and the page number and header/footer controls that lead this one (as
+        Enter at the start of a section in Hancom); tables and text stay here."""
         return self._new_paragraph(text, fmt, before=True)
 
     def _new_paragraph(self, text: str, fmt: dict, *, before: bool) -> Hwp5Paragraph:
         if self.container is None:
             raise ValueError("this paragraph is not in an editable list")
-        if before and any(_ctrl_id(c) == CTRL_SECTION for c in self.controls):
-            raise ValueError("cannot insert before the paragraph holding the section definition")
+        takes_definition = before and any(_ctrl_id(c) == CTRL_SECTION for c in self.controls)
         page_break = fmt.pop("page_break", False)
         style = fmt.pop("style", None)
         if style is not None:
@@ -1796,6 +1802,8 @@ class Hwp5Paragraph(te.TextEditMixin, ListParagraphMixin, StyleParagraphMixin):
         # not whatever direct formatting the reference paragraph happens to carry.
         cs = self.doc.docinfo.style_char_shape(ParaHeader.parse(rec.payload).style_id)
         write_tokens(rec, [char_token(PARA_BREAK, cs)])
+        if takes_definition:
+            self._give_definition(rec, cs)
         moved_break = False
         if before:
             _copy_first_line_pos(self.record, rec)
@@ -1821,6 +1829,21 @@ class Hwp5Paragraph(te.TextEditMixin, ListParagraphMixin, StyleParagraphMixin):
             self._rechain()  # this paragraph now starts below the new one
         self._mark_dirty()
         return p
+
+    def _give_definition(self, rec: Record, cs: int) -> None:
+        """Move the leading section-definition controls and the section's break bits of this
+        (first) paragraph to ``rec``, the new first paragraph."""
+        tokens = self._tokens()
+        n = 0
+        while n < len(tokens) and tokens[n].ctrl is not None:
+            if _ctrl_id(tokens[n].ctrl) not in _DEFINITION_CTRLS:
+                break
+            n += 1
+        write_tokens(rec, [*tokens[:n], char_token(PARA_BREAK, cs)])
+        self._commit(tokens[n:], rechain=False)
+        mine, new = ParaHeader.parse(self.record.payload), ParaHeader.parse(rec.payload)
+        new.break_type, mine.break_type = mine.break_type, 0  # 3: section + column definition
+        rec.payload, self.record.payload = new.to_bytes(), mine.to_bytes()
 
     @property
     def page_break(self) -> bool:

@@ -48,8 +48,6 @@ def test_insert_paragraph_before(fmt):
     c = doc.add_paragraph("다", page_break=True)
     z = c.insert_paragraph_before("새 쪽")
     assert z.page_break and not c.page_break  # the page starts with the new paragraph
-    with pytest.raises(ValueError, match="section definition"):
-        doc.paragraphs[0].insert_paragraph_before("x")
     assert doc.validate() == []
     back = pyhangeul.open(doc.to_bytes())
     assert [p.text for p in back.paragraphs[1:]] == ["맨 앞", "가", "사이", "나", "새 쪽", "다"]

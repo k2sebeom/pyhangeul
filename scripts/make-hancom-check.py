@@ -540,6 +540,40 @@ def field_edits():
         yield "fields_" + rel.replace("/", "_"), d, what
 
 
+def section_start_doc(fmt):
+    """Paragraphs before a section's first paragraph (#34): a slogan picture and an embargo
+    line above the head line, the page number and footer kept."""
+    from pyhangeul import PageNumber
+
+    d = pyhangeul.new(fmt)
+    head = d.paragraphs[0]
+    head.text = "보도자료"
+    head.set_para_format(align="center")
+    head.runs[0].set_format(size=pt(24), bold=True)
+    d.add_footer("- 꼬리말: 모든 쪽에 -")
+    d.sections[0].page_number = PageNumber()
+    d.add_paragraph("본문 첫 문단")
+    slogan = head.insert_paragraph_before(align="center")
+    slogan.add_picture(png(160, 24))
+    head.insert_paragraph_before("엠바고: 2026. 12. 15.(화) 12:00 이후 보도", bold=True)
+    return d, (
+        "맨 위에 빨간 띠 그림(가운데), 그 아래 굵은 '엠바고: …' 줄, 그 아래 24pt '보도자료', "
+        "본문 첫 문단. 쪽 아래 가운데 쪽 번호와 꼬리말. 용지·여백은 새 문서 그대로"
+    )
+
+
+def section_start_edits():
+    for fmt in ("hwp",):  # Hancom files whose first paragraph holds a table
+        for name in ("table", "table_line"):
+            rel = f"hwp2hwpx/test/{name}/from.{fmt}"
+            if not (REFERENCES / rel).exists():
+                continue
+            d = pyhangeul.open(REFERENCES / rel)
+            d.paragraphs[0].insert_paragraph_before("pyhangeul이 표 위에 넣은 문단", bold=True)
+            what = "표 문서: 첫 표 위에 굵은 'pyhangeul이 표 위에 넣은 문단', 표와 쪽 설정은 그대로"
+            yield "section_start_" + rel.replace("/", "_"), d, what
+
+
 def corpus_edits():
     added = "끝에 문단·표·그림 추가"
     headers = "첫 머리말이 바뀌고 짝수 쪽 꼬리말 추가"
@@ -727,6 +761,7 @@ def main() -> None:
         ("shapes", shapes_doc),
         ("styles", styles_doc),
         ("form", form_doc),
+        ("section_start", section_start_doc),
     )
     for name, build in builds:
         for fmt in ("hwp", "hwpx"):
@@ -738,7 +773,7 @@ def main() -> None:
         path = out / f"example_{file_name}"
         d.save(path)
         lines.append(f"| {path.name} | {what} |")
-    for name, d, what in [*corpus_edits(), *field_edits()]:
+    for name, d, what in [*corpus_edits(), *field_edits(), *section_start_edits()]:
         path = out / f"edited_{name}"
         d.save(path)
         lines.append(f"| {path.name} | {what} |")

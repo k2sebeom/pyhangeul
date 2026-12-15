@@ -115,6 +115,9 @@ gongmun.end_mark(doc)  # 붙임이 없을 때: 마지막 글 뒤에 "  끝." (�
 body = gongmun.items(cell, [...], fill_placeholders=True)  # leftover="keep" | "delete" | 개수
 gongmun.attachments(body[-1], ["… 1부."])  # 문단 뒤에 / where="before"면 앞에
 p.insert_paragraph_before("…")  # p.insert_paragraph_after와 짝
+doc.paragraphs[0].insert_paragraph_before(
+    "엠바고: …"
+)  # 문서 맨 앞(머리 상자 위)에도: 구역 정의는 새 첫 문단으로
 # 개체 배치: 글자처럼 취급하지 않는 표·그림(자리 차지·어울림·글 앞/뒤, 기준·정렬·오프셋)
 from pyhangeul import Placement
 
