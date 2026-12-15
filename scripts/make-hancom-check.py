@@ -590,6 +590,13 @@ def section_start_edits():
             yield "section_start_" + rel.replace("/", "_"), d, what
 
 
+LONG_PARAGRAPH = (
+    "pyhangeul이 넣은 긴 문단입니다. 한컴 뷰어가 줄 캐시를 그대로 그리는 파일에서도 이 문단은 "
+    "여러 줄로 나뉘어 읽을 수 있어야 합니다. 줄 나눔은 글꼴 없이 글자 폭을 어림해 정하므로 "
+    "한컴이 직접 나눈 자리와 한두 어절 다를 수 있지만 글자가 겹치거나 뭉개지면 안 됩니다. "
+) * 2
+
+
 def corpus_edits():
     added = "끝에 문단·표·그림 추가"
     headers = (
@@ -620,6 +627,20 @@ def corpus_edits():
             d.add_paragraph("둘째 쪽: 짝수 쪽 머리말·꼬리말 확인", page_break=True)
             d.add_paragraph("셋째 쪽: 홀수 쪽 머리말·꼬리말 확인", page_break=True)
         yield rel.replace("/", "_"), d, what
+    # A Hancom 5.0.2.4 file whose cached lines the viewer draws as they are (#43)
+    rel = "hwp.js/packages/parser/src/__tests__/data/basicsReport.hwp"
+    if (REFERENCES / rel).exists():
+        d = open_corpus(REFERENCES / rel)
+        d.paragraphs[0].insert_paragraph_after(LONG_PARAGRAPH)
+        yield (
+            "line_cache_" + rel.replace("/", "_"),
+            d,
+            (
+                "한컴이 줄 캐시를 그대로 그리는 옛 파일(5.0.2.4): 첫 문단('리포트의 제목') 아래 "
+                "넣은 긴 문단이 한 줄에 뭉개지지 않고 여러 줄로 읽힌다(줄 나눔 자리는 한컴과 "
+                "한두 어절 다를 수 있다). 그 아래 문단과 겹치지 않는다"
+            ),
+        )
     for fmt in ("hwp", "hwpx"):  # text boxes Hancom drew
         rel = f"hwp2hwpx/test/rectangle/from.{fmt}"
         if not (REFERENCES / rel).exists():

@@ -6,9 +6,11 @@ back. Writing recomputes everything Hancom checks or relies on:
 
 * ``PARA_TEXT`` (omitted for an empty paragraph, as Hancom does)
 * ``PARA_CHAR_SHAPE`` positions, merged where neighbours share a shape
-* ``PARA_LINE_SEG``: one segment per hard line, cloned from the first original
-  segment. Hancom renders this cache as-is (kordoc measured that a single
-  segment collapses line breaks), so it must have the right number of lines.
+* ``PARA_LINE_SEG``: one segment per line, cloned from the first original
+  segment. Hancom renders this cache as-is in some files (kordoc measured that a
+  single segment collapses line breaks, #43), so with a ``Wrap`` the lines are
+  broken where Hancom probably would (``pyhangeul._linebreak``, an estimate);
+  without one, one segment per hard line.
 * ``PARA_RANGE_TAG`` is dropped when the text changes (positions would be stale)
 * ``PARA_HEADER``: nchars, control mask, child counts; lastInList is preserved
 * ``CTRL_HEADER`` children follow the extended controls that remain
@@ -21,6 +23,7 @@ import struct
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 
+from .._linebreak import Metrics, Unit, soft_breaks
 from .records import Record
 from .structs import (
     LineSeg,
@@ -149,6 +152,44 @@ def _encode(tok: Token) -> bytes:
     return struct.pack("<H", s.code) + data + struct.pack("<H", s.code)
 
 
+@dataclass(frozen=True)
+class Wrap:
+    """How to break a paragraph's lines: the metrics of each CharShape id and the paragraph
+    format's indent (> 0 first line, < 0 hanging) and line-break rules."""
+
+    metrics_of: Callable[[int], Metrics]
+    indent: int = 0
+    word_break: str = "word"
+    latin_break: str = "word"
+
+
+def _wrapped_starts(tokens: list[Token], hard_starts: list[int], width: int, wrap: Wrap):
+    """``hard_starts`` plus the estimated soft line starts, in order."""
+    lines: list[list[Unit]] = [[]]
+    metrics: dict[int, Metrics] = {}
+    pos = 0
+    for t in tokens:
+        m = metrics.get(t.cs) or metrics.setdefault(t.cs, wrap.metrics_of(t.cs))
+        if t.is_text:
+            for ch in t.text:
+                lines[-1].append(Unit(pos, ch, m))
+                pos += 2 if ord(ch) > 0xFFFF else 1
+            continue
+        if t.code == LINE_BREAK:
+            lines.append([])
+        elif t.code != PARA_BREAK:
+            lines[-1].append(Unit(pos, "\t" if t.code == TAB else "", m))
+        pos += t.width
+    starts = []
+    for hard, units in zip(hard_starts, lines, strict=True):
+        starts.append(hard)
+        starts += soft_breaks(
+            units, width, indent=wrap.indent,
+            word_break=wrap.word_break, latin_break=wrap.latin_break,
+        )  # fmt: skip
+    return starts
+
+
 def _default_line_seg(size: int, width: int) -> LineSeg:
     # Proportions Hancom uses for a 10pt line at 160% spacing.
     return LineSeg(0, 0, size, size, round(size * 0.85), round(size * 0.6), 0, width, 0x60000)
@@ -162,11 +203,13 @@ def write_tokens(
     line_width: int = 42520,
     size_of: Callable[[int], int] | None = None,
     gap: Callable[[int], int] | None = None,
+    wrap: Wrap | None = None,
 ) -> None:
     """Rewrite ``para``'s records from ``tokens`` and fix every derived field.
 
     ``gap(line_height)`` gives the space below a line (the paragraph's line spacing); without
-    it the gap keeps the original line's proportion.
+    it the gap keeps the original line's proportion. ``wrap`` breaks long lines in the cache
+    (needs ``size_of``; not for paragraphs holding objects).
     """
     tokens = [t for t in tokens if t.width > 0]
     if not tokens or tokens[-1].code != PARA_BREAK:
@@ -197,6 +240,8 @@ def write_tokens(
         # Line metrics follow the largest font on each line, in Hancom's proportions.
         ratio_base = seg0.baseline / seg0.text_height
         ratio_space = seg0.spacing / seg0.text_height
+        if wrap is not None:
+            line_starts = _wrapped_starts(tokens, line_starts, seg0.horz_size, wrap)
         sizes = _line_sizes(tokens, line_starts, size_of) or [seg0.text_height]
         segs, vpos = [], seg0.vert_pos
         for k, (start, size) in enumerate(zip(line_starts, sizes, strict=True)):

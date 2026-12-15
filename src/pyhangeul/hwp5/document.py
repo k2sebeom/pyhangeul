@@ -11,6 +11,7 @@ from pathlib import Path
 from .. import _textedit as te
 from .. import image as img
 from .._ids import IdSource
+from .._linebreak import Metrics
 from .._tables import (
     CellFormatMixin,
     TableFormatMixin,
@@ -78,6 +79,7 @@ from .edit import (
     FIRST_LINE_FLAGS,
     OBJECT,
     Token,
+    Wrap,
     char_token,
     new_paragraph_record,
     read_tokens,
@@ -116,6 +118,8 @@ _PAGE_CTRL_CODE = 21  # extended control char of pgnp / pghd / nwno …
 # PARA_HEADER break type bits: 1 section, 2 multi-column, 4 page, 8 column
 _PAGE_BREAK, _COLUMN_BREAK = 0x04, 0x08
 _PAGE_OR_COLUMN_BREAK = _PAGE_BREAK | _COLUMN_BREAK
+# Paragraph format fields that move line breaks: changing one re-wraps the cached lines
+_WRAP_FIELDS = ("left", "right", "indent", "word_break", "latin_break")
 # Controls Hancom keeps at the start of a section's first paragraph (secd cold, then page
 # number, header/footer, 새 번호, 감추기, 홀수쪽 시작): Enter there leaves them in the upper part.
 _DEFINITION_CTRLS = frozenset(
@@ -1427,7 +1431,12 @@ class Hwp5Paragraph(te.TextEditMixin, ListParagraphMixin, StyleParagraphMixin):
         payload = bytearray(self.record.payload)
         struct.pack_into("<H", payload, 8, new)
         self.record.payload = bytes(payload)
-        _relayout(self.record, old, info.para_format(new))
+        fmt = info.para_format(new)
+        _relayout(self.record, old, fmt)
+        if any(getattr(old, k) != getattr(fmt, k) for k in _WRAP_FIELDS):
+            tokens = self._tokens()
+            if not any(t.code == OBJECT for t in tokens):  # the lines break elsewhere now
+                self._commit(tokens, rechain=False)
         if rechain:
             self._rechain()
         self._mark_dirty()
@@ -1985,12 +1994,14 @@ class Hwp5Paragraph(te.TextEditMixin, ListParagraphMixin, StyleParagraphMixin):
     def _commit(self, tokens: list[Token], *, rechain: bool = True) -> None:
         first = next((t.cs for t in tokens if t.is_text), tokens[0].cs if tokens else 0)
         info = self.doc.docinfo
+        fmt = self.para_format
         write_tokens(
             self.record,
             tokens,
             base_size=info.char_format(first).size,
             size_of=lambda cs: info.char_format(cs).size,
-            gap=self.para_format.line_spacing.gap,
+            gap=fmt.line_spacing.gap,
+            wrap=Wrap(_metrics(info), fmt.indent, fmt.word_break, fmt.latin_break),
         )
         if rechain:
             self._rechain()
@@ -2823,6 +2834,16 @@ def _refit_object_lines(para: Record, info: DocInfo) -> None:
             )  # fmt: skip
         out.append(seg)
     rec.payload = serialize_line_segs(out)
+
+
+def _metrics(info: DocInfo):
+    """CharShape id → the character metrics line breaking needs."""
+
+    def of(cs: int) -> Metrics:
+        f = info.char_format(cs)
+        return Metrics(f.size * f.relative_size // 100, f.ratio, f.spacing)
+
+    return of
 
 
 def _segs(para: Record) -> list[LineSeg]:

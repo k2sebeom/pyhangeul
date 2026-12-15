@@ -38,11 +38,11 @@ Notes for coding agents working on pyhangeul.
 
 - HWP5 line cache (`PARA_LINE_SEG`): edits rebuild the edited paragraph's lines from the rules
   in `docs/hwp5/hancom-verified-rules.md` and re-chain the vertical positions of the paragraphs
-  below until a page/column start. Line *wrapping* is not computed (one cached line per hard line
-  break). Hancom lays most files out again, but in some Hancom-saved files (5.0.0.6 and 5.0.2.4
-  seen) the viewer draws the cached line breaks as they are, so a long edited paragraph is
-  squeezed onto one unreadable line (#43; what decides it is not found yet). HWPX is not affected
-  (Hancom lays it out again on open).
+  below until a page/column start. In some Hancom-saved files (5.0.0.6 and 5.0.2.4 seen) the
+  viewer draws the cached lines as they are (what decides it is not found yet, #43), so line
+  breaks are estimated from guessed character widths (`pyhangeul._linebreak`, 80% of lines
+  break where Hancom did): an edited paragraph is readable there, but its breaks may differ from
+  Hancom's by a word or two. HWPX is not affected (Hancom lays it out again on open).
 - Text boxes: Hancom does not grow a text box with its text. `add_textbox` estimates the
   height from the text (character widths guessed, no real line breaking), so a long text may
   be cut off; check the `shapes` sample from `scripts/make-hancom-check.py`.
