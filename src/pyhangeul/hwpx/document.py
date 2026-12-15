@@ -1654,7 +1654,9 @@ class HwpxParagraph(te.TextEditMixin, ListParagraphMixin, StyleParagraphMixin):
             widths=widths,
             row_height=rh,
             border_fill=bf,
-            para_pr=anchor.element.get("paraPrIDRef", "0"),
+            # cell paragraphs do not take the outer paragraph's margins (Hancom-saved
+            # tables in indented paragraphs: 1 cell paragraph in 24 600 shares its shape)
+            para_pr=header.derive_para_pr(anchor._para_ref, left=0, right=0, indent=0),
             style=anchor.element.get("styleIDRef", "0"),
             char_pr=run.get("charPrIDRef", "0"),
             inst=self.doc.ids.next(),
@@ -1683,18 +1685,22 @@ class HwpxParagraph(te.TextEditMixin, ListParagraphMixin, StyleParagraphMixin):
     @property
     def available_width(self) -> int:
         """Width a line of this paragraph can use: the inner width of the table cell or
-        text box it is in, otherwise the section's body width."""
+        text box it is in, otherwise the section's body width, less the paragraph's left
+        and right margins (Hancom sizes a new table to it)."""
         holder = next(
             (a for a in self.element.iterancestors() if localname(a.tag) in ("tc", "drawText")),
             None,
         )
         if holder is not None and localname(holder.tag) == "tc":
-            return cell_inner_width(holder)
-        if holder is not None:
+            room = cell_inner_width(holder)
+        elif holder is not None:
             m = hwpx_shape.text_margins(holder.getparent())
-            return max(hwpx_shape.size(holder.getparent())[0] - m[0] - m[1], 0)
-        sec = self.doc._section_of(self.element)
-        return sec.text_width if sec else 42520
+            room = hwpx_shape.size(holder.getparent())[0] - m[0] - m[1]
+        else:
+            sec = self.doc._section_of(self.element)
+            room = sec.text_width if sec else 42520
+        f = self.para_format
+        return max(room - max(f.left, 0) - max(f.right, 0), 0)
 
     def add_picture(
         self,

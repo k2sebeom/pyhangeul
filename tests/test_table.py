@@ -45,6 +45,28 @@ def test_both_formats_build_the_same_table():
 
 
 @pytest.mark.parametrize("fmt", FORMATS)
+def test_table_after_an_indented_paragraph(fmt):
+    # Hancom sizes the table to the body width less the paragraph's margins, and the
+    # cell paragraphs do not take those margins (#39)
+    from pyhangeul.units import mm
+
+    d = pyhangeul.new(fmt)
+    p = d.add_paragraph("들여 쓴 문단")
+    p.set_para_format(left=mm(20), right=mm(10), indent=mm(5), align="center")
+    t = p.insert_table_after(1, 2)
+    room = d.sections[0].text_width - mm(30)
+    assert abs(t.width - room) <= 2 * 283  # outer margins of the table
+    back = pyhangeul.open(d.to_bytes())
+    bt = back.tables[0]
+    assert bt.width == t.width
+    for cell in bt.cells:
+        q = cell.paragraphs[0]
+        assert (q.left, q.right, q.indent) == (0, 0, 0)
+    assert back.validate() == []
+    independent_open(fmt, d.to_bytes())
+
+
+@pytest.mark.parametrize("fmt", FORMATS)
 def test_table_as_last_paragraph_gets_trailing_paragraph(fmt):
     d = pyhangeul.new(fmt)
     n = len(d.paragraphs)
