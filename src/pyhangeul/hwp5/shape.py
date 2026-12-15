@@ -116,7 +116,9 @@ def build_rect(
 
 
 def build_line(level: int, width: int, height: int, *, line: Border, inst: int) -> Record:
-    ctrl = ctrl_header(level, width, height, inst)
+    # A 0-high (or 0-wide) object box is not drawn by Hancom: give the box at least 1 unit
+    # (docs/hwp5/hancom-verified-rules.md, "선(가로·세로)").
+    ctrl = ctrl_header(level, max(width, 1), max(height, 1), inst)
     sc = shape_component(level + 1, CTRL_LIN, width, height, SHAPE_ATTR, _style(line, None, inst))
     sc.children = [line_record(level + 2, width, height)]
     ctrl.children = [sc]

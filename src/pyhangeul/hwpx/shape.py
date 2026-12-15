@@ -114,7 +114,9 @@ def build_line(
     _style(el, hp, line, None)
     _el(el, HC, "startPt", x=0, y=0)
     _el(el, HC, "endPt", x=width, y=height)
-    _tail(el, hp, width, height)
+    # Hancom does not draw a shape whose box is 0 high (or wide); it writes a horizontal
+    # line with hp:sz height 1 (docs/hwp5/hancom-verified-rules.md, "선(가로·세로)").
+    _tail(el, hp, max(width, 1), max(height, 1))
     return el
 
 

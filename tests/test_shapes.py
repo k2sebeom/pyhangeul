@@ -46,7 +46,8 @@ def test_shapes_survive_save_and_reopen(fmt, tmp_path):
     d = _build(fmt)
     assert d.validate() == []
     line, box, rect, front = d.shapes
-    assert (line.kind, line.width, line.height) == ("line", d.sections[0].text_width, 0)
+    # A 0-high box is not drawn by Hancom, so a horizontal line gets a 1-unit box (#37).
+    assert (line.kind, line.width, line.height) == ("line", d.sections[0].text_width, 1)
     assert line.line == Border("solid", mm(0.4), "#1F4E79")
     assert box.kind == "rect" and box.is_text_box and box.text == SUMMARY
     assert box.fill == "#F2F2F2" and box.line == Border()

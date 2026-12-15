@@ -114,6 +114,7 @@ pyhangeul은 새 런(`add_run`)을 두 포맷 모두 이 문단 나눔 모양에
 |---|---|
 | 선 종류 | HWP5 `BORDER_FILL` 종류 코드 0~11은 HWPX `LineType2`(NONE, SOLID, DOT, DASH, DASH_DOT, DASH_DOT_DOT, LONG_DASH, CIRCLE, DOUBLE_SLIM, SLIM_THICK, THICK_SLIM, SLIM_THICK_SLIM)와 순서가 같다. hwplib은 2/3의 이름을 반대로 붙였다(2가 점선) |
 | 선 굵기 | 16단계 0.1, 0.12, 0.15, 0.2, 0.25, 0.3, 0.4, 0.5, 0.6, 0.7, 1.0, 1.5, 2.0, 3.0, 4.0, 5.0 mm. HWP5는 0~15 코드, HWPX는 `"0.12 mm"` 같은 문자열. 그 사이 값은 가장 가까운 단계로 맞춘다 |
+| 선(가로·세로) | 높이(또는 너비) 0인 개체 상자는 한컴이 그리지 않는다. HWPX: 한컴은 가로선의 `hp:sz` 높이를 1로 쓴다(curSz 높이 0, orgSz 100 × 100). HWP5: 정부 문서의 가로선은 CTRL_HEADER 높이 0, 원래 크기 100 × 100, 현재 크기 (w, 0)이지만, pyhangeul처럼 CTRL_HEADER·원래·현재 높이가 모두 0이면 그리지 않는다. CTRL_HEADER 높이 1 또는 원래·현재 높이 1 중 하나면 그린다. `add_line`은 HWPX `hp:sz`, HWP5 CTRL_HEADER의 크기를 최소 1로 쓴다 | 정부 코퍼스, 한컴 뷰어 PDF(#37) |
 | 선 없음 | HWP5 (종류 0, 굵기 0, 색 0). HWPX `type="NONE" width="0.1 mm" color="#000000"` (한컴이 쓰는 그대로) |
 | 단색 채우기 (HWP5) | 채우기 종류 1(bit 0) + 배경색 colorref + 무늬색 0 + 무늬 종류 −1 + 추가 크기 0 + 1바이트. 전체 53바이트 |
 | 단색 채우기 (HWPX) | `hc:fillBrush/hc:winBrush faceColor=… hatchColor="#000000" alpha="0"`, `hh:diagonal` 뒤 |
