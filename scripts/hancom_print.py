@@ -127,6 +127,8 @@ def _one_page_per_sheet(source: Path, copy: Path) -> None:
 
 def print_pdf(source: Path, target: Path, timeout: int = 180) -> str:
     """Print `source` to `target`; returns "ok…" or the reason it failed."""
+    # the viewer runs in its own directory: a relative path makes it say "file not found"
+    source, target = Path(source).resolve(), Path(target).resolve()
     if not VIEWER.exists():
         raise FileNotFoundError(f"Hancom viewer not found at {VIEWER}")
     method = print_method(source)
