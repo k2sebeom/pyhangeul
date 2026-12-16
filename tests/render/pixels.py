@@ -78,7 +78,10 @@ class Chromium:
 
         self._pw = sync_playwright().start()
         # the page and its fonts are local files
-        self.browser = self._pw.chromium.launch(args=["--allow-file-access-from-files"])
+        self.browser = self._pw.chromium.launch(
+            # unhinted: FreeType (Linux) would round every advance to whole pixels
+            args=["--allow-file-access-from-files", "--font-render-hinting=none"]
+        )
 
     def pdf(self, html: str, out: Path) -> Path:
         out.parent.mkdir(parents=True, exist_ok=True)
