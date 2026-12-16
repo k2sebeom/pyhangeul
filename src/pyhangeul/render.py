@@ -35,6 +35,45 @@ def _objects(p) -> list:
     return p.objects
 
 
+def _pieces(p):
+    """``p``'s runs as ``(run, text)``, split where a footnote/endnote reference sits, with
+    ``(None, note)`` at each reference (a note in a paragraph without text comes last)."""
+    notes = p.notes
+    i = pos = 0
+    for run in p.runs:
+        t = run.text
+        if not t:
+            continue
+        start = 0
+        while i < len(notes) and notes[i].offset <= pos + len(t):
+            cut = max(notes[i].offset - pos, start)
+            if cut > start:
+                yield run, t[start:cut]
+            yield None, notes[i]
+            i += 1
+            start = cut
+        if start < len(t):
+            yield run, t[start:]
+        pos += len(t)
+    for n in notes[i:]:
+        yield None, n
+
+
+class _Notes:
+    """Labels of the footnotes and endnotes met while rendering, in order."""
+
+    def __init__(self):
+        self.found: list[tuple[str, object]] = []
+        self.count = {"footnote": 0, "endnote": 0}
+
+    def label(self, note) -> str:
+        self.count[note.kind] += 1
+        n = self.count[note.kind]
+        label = str(n) if note.kind == "footnote" else f"e{n}"
+        self.found.append((label, note))
+        return label
+
+
 class RenderMixin:
     """``to_markdown`` / ``to_html`` on a document (see the module docstring)."""
 
@@ -61,13 +100,16 @@ def to_markdown(doc, *, images: str | os.PathLike[str] = "omit") -> str:
     other numbers are written as Hancom shows them: "가. …"), bold, italic and strike out
     are kept. A table becomes a GFM table, or an HTML ``<table>`` when it merges cells or
     holds tables. Text boxes become block quotes; other shapes, headers and footers are
-    left out. ``images``: ``"omit"`` writes ``![그림 N]()``, ``"inline"`` embeds data URIs,
+    left out. A table caption is a paragraph above or below the table (as it sits);
+    footnotes and endnotes are Markdown footnotes (``[^1]``, endnotes ``[^e1]``), defined at
+    the end. ``images``: ``"omit"`` writes ``![그림 N]()``, ``"inline"`` embeds data URIs,
     a directory writes the image files there and links them.
     """
     r = _Markdown(doc, images)
     blocks = []
     for section in doc.sections:
         blocks += r.paragraphs(section.paragraphs)
+    blocks += r.note_definitions()
     return "\n\n".join(b for b in blocks if b) + "\n"
 
 
@@ -85,6 +127,19 @@ class _Markdown:
         self.images = images
         self.n_images = 0
         self.list_level = -1  # level of the list item just written, -1: not in a list
+        self.notes = _Notes()
+
+    def note_definitions(self) -> list[str]:
+        out, done = [], 0
+        while done < len(self.notes.found):  # a note may hold notes (a table in a note …)
+            label, note = self.notes.found[done]
+            done += 1
+            saved, self.list_level = self.list_level, -1
+            blocks = [b for b in self.paragraphs(note.paragraphs) if b.strip()]
+            self.list_level = saved
+            body = "\n\n".join(blocks).strip() or " "
+            out.append(f"[^{label}]: " + body.replace("\n", "\n    "))
+        return out
 
     def paragraphs(self, paras) -> list[str]:
         out = []
@@ -122,9 +177,9 @@ class _Markdown:
 
     def runs(self, p) -> str:
         parts = []
-        for run in p.runs:
-            t = run.text
-            if not t:
+        for run, t in _pieces(p):
+            if run is None:
+                parts.append(f"[^{self.notes.label(t)}]")
                 continue
             f = run.char_format
             t = _md_escape(t).replace("\t", " ")
@@ -142,10 +197,21 @@ class _Markdown:
     def object(self, o) -> str:
         kind = type(o).__name__
         if kind.endswith("Table"):
-            return self.table(o)
-        if kind.endswith("Picture"):
-            return self.picture(o)
-        return self.shape(o)
+            body = self.table(o)
+        elif kind.endswith("Picture"):
+            body = self.picture(o)
+        else:
+            body = self.shape(o)
+        cap = o.caption
+        if cap is None:
+            return body
+        saved, self.list_level = self.list_level, -1
+        text = "\n\n".join(b for b in self.paragraphs(cap.paragraphs) if b.strip())
+        self.list_level = saved
+        if not text:
+            return body
+        parts = [text, body] if cap.side in ("top", "left") else [body, text]
+        return "\n\n".join(x for x in parts if x)
 
     def picture(self, pic) -> str:
         self.n_images += 1
@@ -194,25 +260,56 @@ class _Markdown:
         self.list_level = saved
         return "<br>".join(parts)
 
+    def html_paragraphs(self, paras) -> str:
+        """Paragraphs as HTML for a cell of an HTML table: text with note references, and
+        what is anchored in them (tables, pictures, text boxes)."""
+        parts = []
+        for q in paras:
+            text = self.plain(q).replace("\n", "<br>")
+            if text:
+                parts.append(text)
+            for o in _objects(q):
+                kind = type(o).__name__
+                if kind.endswith("Table"):
+                    parts.append(self.html_table(o))  # with its caption
+                    continue
+                if kind.endswith("Picture"):
+                    parts.append(html.escape(self.picture(o)))
+                else:
+                    parts += [
+                        inner
+                        for s in o.walk()
+                        if s.is_text_box and (inner := self.html_paragraphs(s.paragraphs))
+                    ]
+                cap = o.caption
+                if cap is not None and (inner := self.html_paragraphs(cap.paragraphs)):
+                    parts.append(inner)
+        return "<br>".join(parts)
+
     def html_table(self, t) -> str:
         rows: dict[int, list] = {}
         for c in t.cells:
             rows.setdefault(c.row, []).append(c)
         out = ["<table>"]
+        cap = t.caption
+        if cap is not None and (text := self.html_paragraphs(cap.paragraphs)):
+            out.append(f"<caption>{text}</caption>")
         for r in sorted(rows):
             out.append("<tr>")
             for c in sorted(rows[r], key=lambda c: c.col):
                 span = (f' rowspan="{c.row_span}"' if c.row_span > 1 else "") + (
                     f' colspan="{c.col_span}"' if c.col_span > 1 else ""
                 )
-                inner = "<br>".join(
-                    html.escape(q.text).replace("\n", "<br>") for q in c.paragraphs if q.text
-                )
-                nested = "".join(self.html_table(x) for x in c.tables)
-                out.append(f"<td{span}>{inner}{nested}</td>")
+                out.append(f"<td{span}>{self.html_paragraphs(c.paragraphs)}</td>")
             out.append("</tr>")
         out.append("</table>")
         return "".join(out)
+
+    def plain(self, p) -> str:
+        """``p``'s text, HTML-escaped, with its note references (for an HTML table cell)."""
+        return "".join(
+            f"[^{self.notes.label(t)}]" if run is None else html.escape(t) for run, t in _pieces(p)
+        )
 
 
 # -- HTML ----------------------------------------------------------------------------------
@@ -227,6 +324,10 @@ table.t { border-collapse: collapse; display: inline-table; vertical-align: top;
 table.t td { box-sizing: border-box; overflow: hidden; }
 .obj { display: inline-block; vertical-align: bottom; box-sizing: border-box; }
 .missing { border: 1px dashed #999; color: #666; font-size: 8pt; }
+.notes { border-top: 0.5pt solid #000; width: 33%; margin-top: 8pt; padding-top: 2pt; }
+.notes .note { width: 300%; }
+.note .num { float: left; margin-right: 2pt; }
+sup.ref { font-size: 70%; }
 """
 _LINE_CSS = {
     "solid": "solid", "dot": "dotted", "dash": "dashed", "dash_dot": "dashed",
@@ -256,10 +357,15 @@ def to_html(doc, *, title: str = "") -> str:
     Each section is a sheet of its paper size and margins (a new sheet at each hard page
     break), with its header at the top and footer at the bottom; paragraph and character
     formats become CSS; tables keep merged cells, column widths, borders, fills and cell
-    margins; pictures are embedded; text boxes and rectangles are simple boxes.
+    margins; pictures are embedded; text boxes and rectangles are simple boxes. A table's
+    caption is drawn on its side; footnotes are listed at the bottom of their sheet,
+    endnotes after the last one.
     """
     r = _Html(doc)
     body = [r.section(s) for s in doc.sections]
+    endnotes = r.note_list("endnote")
+    if endnotes:
+        body.append(f'<div class="page endnotes">{endnotes}</div>')
     head = f"<title>{html.escape(title)}</title>" if title else ""
     return (
         '<!DOCTYPE html>\n<html lang="ko">\n<head><meta charset="utf-8">'
@@ -275,6 +381,16 @@ class _Html:
         self.markers = doc.list_markers()
         self.images: dict = {}  # binary item → CSS class, for one copy per image
         self.image_css: list[str] = []
+        self.pending: dict[str, list] = {"footnote": [], "endnote": []}  # notes to list
+
+    def note_list(self, kind: str) -> str:
+        """The notes of ``kind`` met since the last list (and the notes inside them)."""
+        out = []
+        while self.pending[kind]:
+            note = self.pending[kind].pop(0)
+            body = self.paragraphs(note.paragraphs)
+            out.append(f'<div class="note"><span class="num">{note.number})</span>{body}</div>')
+        return f'<div class="notes">{"".join(out)}</div>' if out else ""
 
     def image_class(self, pic) -> tuple[str | None, str]:
         """The CSS class that draws ``pic``'s image (each image is embedded once, however
@@ -312,9 +428,11 @@ class _Html:
         pages, current = [], []
         for p in s.paragraphs:
             if p.page_break and current:
+                current.append(self.note_list("footnote"))
                 pages.append(current)
                 current = []
             current.append(self.paragraph(p))
+        current.append(self.note_list("footnote"))
         pages.append(current)
         return "\n".join(
             f'<div class="page" style="{style}">{header}{footer}\n' + "\n".join(page) + "\n</div>"
@@ -364,8 +482,10 @@ class _Html:
 
     def runs(self, p) -> str:
         out = []
-        for run in p.runs:
-            if not run.text:
+        for run, text in _pieces(p):
+            if run is None:
+                self.pending[text.kind].append(text)
+                out.append(f'<sup class="ref">{text.number})</sup>')
                 continue
             f = run.char_format
             size = f.size * f.relative_size / 100
@@ -393,16 +513,23 @@ class _Html:
                 css.append(f"letter-spacing:{f.spacing / 100:g}em")
             if f.superscript or f.subscript:
                 css.append(f"vertical-align:{'super' if f.superscript else 'sub'};font-size:70%")
-            out.append(f'<span style="{";".join(css)}">{html.escape(run.text)}</span>')
+            out.append(f'<span style="{";".join(css)}">{html.escape(text)}</span>')
         return "".join(out).replace("\n", "<br>")
 
     def object(self, o) -> str:
         kind = type(o).__name__
         if kind.endswith("Table"):
-            return self.table(o)
-        if kind.endswith("Picture"):
-            return self.picture(o)
-        return self.shape(o)
+            return self.table(o)  # draws its caption
+        body = self.picture(o) if kind.endswith("Picture") else self.shape(o)
+        cap = o.caption
+        if cap is None or not cap.text.strip():
+            return body
+        flow = "column-reverse" if cap.side in ("top", "left") else "column"
+        inner = self.paragraphs(cap.paragraphs)
+        return (
+            f'<span class="obj" style="display:inline-flex;flex-direction:{flow}">'
+            f'{body}<span class="caption">{inner}</span></span>'
+        )
 
     def picture(self, pic) -> str:
         size = f"width:{_pt(pic.width)};height:{_pt(pic.height)}"
@@ -442,7 +569,14 @@ class _Html:
         rows: dict[int, list] = {}
         for c in t.cells:
             rows.setdefault(c.row, []).append(c)
-        out = [f'<table class="t" style="width:{_pt(sum(widths))}"><colgroup>{cols}</colgroup>']
+        out = [f'<table class="t" style="width:{_pt(sum(widths))}">']
+        cap = t.caption
+        if cap is not None and cap.text.strip():
+            side = "top" if cap.side in ("top", "left") else "bottom"
+            out.append(
+                f'<caption style="caption-side:{side}">{self.paragraphs(cap.paragraphs)}</caption>'
+            )
+        out.append(f"<colgroup>{cols}</colgroup>")
         for r in range(t.rows):
             out.append("<tr>")
             for c in sorted(rows.get(r, []), key=lambda c: c.col):

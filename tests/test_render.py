@@ -12,7 +12,8 @@ import pyhangeul
 from pyhangeul.render import to_html, to_markdown
 from pyhangeul.units import mm, pt
 
-from .corpus import hwp_files, hwpx_files, params
+from .corpus import REFERENCES, hwp_files, hwpx_files, needs, params
+from .parts import replace_in
 
 FORMATS = ("hwp", "hwpx")
 
@@ -150,3 +151,93 @@ def test_conversion_keeps_the_markdown(path):
     except pyhangeul.UnsupportedFileError:
         pytest.skip("unsupported")
     assert converted.to_markdown() == md
+
+
+# -- captions and notes (#46) -----------------------------------------------------------------
+
+PAIRS = REFERENCES / "hwp2hwpx" / "test"
+_FOOTNOTE = (
+    '<hp:ctrl><hp:footNote number="1" suffixChar="41" instId="7"><hp:subList id="" '
+    'textDirection="HORIZONTAL" lineWrap="BREAK" vertAlign="TOP" linkListIDRef="0" '
+    'linkListNextIDRef="0" textWidth="0" textHeight="0" hasTextRef="0" hasNumRef="0">'
+    '<hp:p id="0" paraPrIDRef="0" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0">'
+    '<hp:run charPrIDRef="0"><hp:t> 각주 글</hp:t></hp:run></hp:p></hp:subList></hp:footNote>'
+    "</hp:ctrl>"
+)
+
+
+def _with_footnote():
+    """A footnote reference between "앞" and "뒤", the way Hancom writes it."""
+    d = pyhangeul.new("hwpx")
+    d.add_paragraph("앞뒤")
+    data = replace_in(
+        d.to_bytes(), "Contents/section0.xml", b"<hp:t>\xec\x95\x9e\xeb\x92\xa4</hp:t>",
+        f"<hp:t>앞</hp:t>{_FOOTNOTE}<hp:t>뒤</hp:t>".encode(),
+    )  # fmt: skip
+    return pyhangeul.open(data)
+
+
+def test_footnote_reference_sits_in_the_text():
+    d = _with_footnote()
+    p = d.paragraphs[-1]
+    (note,) = p.notes
+    assert (note.kind, note.number, note.offset, note.text) == ("footnote", 1, 1, " 각주 글")
+    assert p.text == "앞뒤"
+    md = d.to_markdown()
+    assert "앞[^1]뒤" in md and md.rstrip().endswith("[^1]: 각주 글")
+    tree = lxml.html.fromstring(d.to_html())
+    assert tree.xpath("//sup[@class='ref']")[0].text == "1)"
+    assert "각주 글" in tree.find_class("notes")[0].text_content()
+
+
+def _pairs():
+    if not PAIRS.is_dir():
+        return []
+    return [
+        p
+        for p in sorted(PAIRS.iterdir())
+        if (p / "from.hwp").exists() and (p / "from.hwpx").exists()
+    ]
+
+
+@needs(PAIRS)
+def test_notes_and_captions_read_alike_in_both_formats():
+    def view(d):
+        notes = [(n.kind, n.number, n.offset, n.text) for p in d.iter_paragraphs() for n in p.notes]
+        caps = [(t.caption.side, t.caption.text) for t in d.iter_tables() if t.caption]
+        return notes, caps
+
+    seen = 0
+    for pair in _pairs():
+        try:
+            a = view(pyhangeul.open(pair / "from.hwp"))
+            b = view(pyhangeul.open(pair / "from.hwpx"))
+        except pyhangeul.UnsupportedFileError:
+            continue
+        assert a == b, pair.name
+        seen += bool(a[0] or a[1])
+    assert seen >= 3
+
+
+@needs(PAIRS / "footnote_endnote", PAIRS / "table_numbering_bits")
+@pytest.mark.parametrize("fmt", FORMATS)
+def test_hancom_notes_and_captions_render(fmt):
+    md = pyhangeul.open(PAIRS / "footnote_endnote" / f"from.{fmt}").to_markdown()
+    assert "[^1]: 12345" in md and "[^e1]: 7890-" in md
+    d = pyhangeul.open(PAIRS / "table_numbering_bits" / f"from.{fmt}")
+    md = d.to_markdown()
+    assert md.index("| 칸 글 |") < md.index("표 캡션")  # a bottom caption follows its table
+    assert "표 캡션" in lxml.html.fromstring(d.to_html()).xpath("//caption")[0].text_content()
+
+
+@pytest.mark.parametrize("fmt", FORMATS)
+def test_objects_in_merged_table_cells_are_kept(fmt):
+    """A merged table is HTML in Markdown; text boxes and pictures in its cells stay (#46)."""
+    d = pyhangeul.new(fmt)
+    t = d.add_table(2, 2)
+    t.merge(0, 0, 1, 0)
+    t.cell(0, 1).paragraphs[0].add_textbox("상자 안 글", width=mm(30))
+    t.cell(1, 1).paragraphs[0].add_picture(png())
+    md = d.to_markdown()
+    table = md[md.index("<table>") : md.index("</table>")]
+    assert "상자 안 글" in table and "![그림 1]()" in table

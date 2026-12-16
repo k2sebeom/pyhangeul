@@ -115,6 +115,9 @@ CTRL_TABLE = make_ctrl_id("tbl ")
 CTRL_SECTION = make_ctrl_id("secd")
 CTRL_COLUMN = make_ctrl_id("cold")
 CTRL_PAGE_NUMBER = make_ctrl_id("pgnp")  # 쪽 번호 위치
+CTRL_FOOTNOTE = make_ctrl_id("fn  ")
+CTRL_ENDNOTE = make_ctrl_id("en  ")
+CAPTION_SIDES = ("left", "right", "top", "bottom")  # caption LIST_HEADER attr bits 0-1
 _PAGE_CTRL_CODE = 21  # extended control char of pgnp / pghd / nwno …
 # PARA_HEADER break type bits: 1 section, 2 multi-column, 4 page, 8 column
 _PAGE_BREAK, _COLUMN_BREAK = 0x04, 0x08
@@ -1712,6 +1715,17 @@ class Hwp5Paragraph(te.TextEditMixin, ListParagraphMixin, StyleParagraphMixin):
             if _ctrl_id(c) in (hf.CTRL_HEAD, hf.CTRL_FOOT)
         ]
 
+    @property
+    def notes(self) -> list[Hwp5Note]:
+        """Footnotes and endnotes whose reference is in this paragraph, in text order; each
+        note's ``offset`` is where the reference sits in ``text``."""
+        out, pos = [], 0
+        for t in self._tokens():
+            if t.ctrl is not None and _ctrl_id(t.ctrl) in (CTRL_FOOTNOTE, CTRL_ENDNOTE):
+                out.append(Hwp5Note(self.doc, t.ctrl, self, pos))
+            pos += len(t.visible_text)
+        return out
+
     def add_header_footer(self, text: str = "", *, footer: bool, page="both") -> Hwp5HeaderFooter:
         """Define a header (or footer) here, after the section/column definitions."""
         page = PageType.coerce(page)
@@ -2243,6 +2257,54 @@ class Hwp5HeaderFooter(_SubList):
         return f"<{self.kind.title()} {self.page.name} {self.text[:30]!r}>"
 
 
+class Hwp5Note(_SubList):
+    """A footnote (각주) or endnote (미주): an 'fn  '/'en  ' control with its paragraphs.
+    ``offset`` is where its reference sits in the owning paragraph's ``text``."""
+
+    def __init__(self, doc: Hwp5Document, ctrl: Record, owner: Hwp5Paragraph, offset: int):
+        self.doc, self.ctrl, self.owner, self.offset = doc, ctrl, owner, offset
+        self.section = owner.section
+        self._list = _ParaList(ctrl.children, ctrl.child(Tag.LIST_HEADER))
+
+    def __eq__(self, other) -> bool:
+        return isinstance(other, Hwp5Note) and other.ctrl is self.ctrl
+
+    def __hash__(self) -> int:
+        return id(self.ctrl)
+
+    @property
+    def kind(self) -> str:
+        return "endnote" if _ctrl_id(self.ctrl) == CTRL_ENDNOTE else "footnote"
+
+    @property
+    def number(self) -> int:
+        """The number Hancom shows for it (counted per kind)."""
+        p = self.ctrl.payload
+        return struct.unpack_from("<I", p, 4)[0] & 0xFFFF if len(p) >= 8 else 0
+
+    def __repr__(self) -> str:
+        return f"<{self.kind.title()} {self.number} {self.text.strip()[:30]!r}>"
+
+
+class Hwp5Caption(_SubList):
+    """The caption (캡션) of a table, picture or drawing object: a LIST_HEADER right under
+    the object's control and the paragraphs after it."""
+
+    def __init__(self, owner, head: Record):
+        self.doc, self.owner, self.head = owner.doc, owner, head
+        self.section = getattr(owner, "section", None)
+        self._list = _ParaList(owner.ctrl.children, head)
+
+    @property
+    def side(self) -> str:
+        """Where it sits: ``"top"``, ``"bottom"``, ``"left"`` or ``"right"``."""
+        p = self.head.payload
+        return CAPTION_SIDES[struct.unpack_from("<I", p, 8)[0] & 3] if len(p) >= 12 else "bottom"
+
+    def __repr__(self) -> str:
+        return f"<Caption {self.side} {self.text[:30]!r}>"
+
+
 class Hwp5Cell(_SubList, CellFormatMixin):
     def __init__(self, table: Hwp5Table, list_header: Record):
         self.table = table
@@ -2431,7 +2493,19 @@ _REPEAT_HEADER = 1 << 2  # TABLE attribute: repeat title rows on each page
 
 
 class _Placed:
-    """``placement`` of a table or picture (shared by both object kinds)."""
+    """``placement`` and ``caption`` of a table, picture or drawing object."""
+
+    @property
+    def caption(self) -> Hwp5Caption | None:
+        """The object's caption (캡션), or None: the LIST_HEADER right under its control
+        (a table's comes before its TABLE record, the cells after it)."""
+        ctrl = getattr(self, "ctrl", None)
+        for r in ctrl.children if ctrl is not None else ():
+            if r.tag == Tag.TABLE:
+                return None
+            if r.tag == Tag.LIST_HEADER:
+                return Hwp5Caption(self, r)
+        return None
 
     @property
     def placement(self) -> Placement:

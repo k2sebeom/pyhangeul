@@ -1854,6 +1854,24 @@ class HwpxParagraph(te.TextEditMixin, ListParagraphMixin, StyleParagraphMixin):
         return shape
 
     @property
+    def notes(self) -> list[HwpxNote]:
+        """Footnotes and endnotes whose reference is in this paragraph, in text order; each
+        note's ``offset`` is where the reference sits in ``text``."""
+        out, pos = [], 0
+        for run in children(self.element, "run"):
+            for e in run:
+                name = localname(e.tag)
+                if name == "t":
+                    pos += len(_t_text(e))
+                elif name == "ctrl":
+                    out += [
+                        HwpxNote(self.doc, n, self, pos)
+                        for n in e
+                        if localname(n.tag) in ("footNote", "endNote")
+                    ]
+        return out
+
+    @property
     def headers_footers(self) -> list[HwpxHeaderFooter]:
         """Headers and footers defined in this paragraph (they apply from its page on)."""
         return [
@@ -2148,6 +2166,51 @@ class HwpxHeaderFooter(_SubList):
         return f"<{self.kind.title()} {self.page.name} {self.text[:30]!r}>"
 
 
+class HwpxNote(_SubList):
+    """A footnote (``hp:footNote``) or endnote (``hp:endNote``) with its paragraphs.
+    ``offset`` is where its reference sits in the owning paragraph's ``text``."""
+
+    def __init__(self, doc: HwpxDocument, el: Element, owner: HwpxParagraph, offset: int):
+        self.doc, self.element, self.owner, self.offset = doc, el, owner, offset
+
+    def __eq__(self, other) -> bool:
+        return isinstance(other, HwpxNote) and other.element is self.element
+
+    def __hash__(self) -> int:
+        return hash(self.element)
+
+    @property
+    def kind(self) -> str:
+        return "endnote" if localname(self.element.tag) == "endNote" else "footnote"
+
+    @property
+    def number(self) -> int:
+        """The number Hancom shows for it (counted per kind)."""
+        try:
+            return int(self.element.get("number", "0"))
+        except ValueError:
+            return 0
+
+    def __repr__(self) -> str:
+        return f"<{self.kind.title()} {self.number} {self.text.strip()[:30]!r}>"
+
+
+class HwpxCaption(_SubList):
+    """The caption (``hp:caption``) of a table, picture or drawing object."""
+
+    def __init__(self, owner, el: Element):
+        self.doc, self.owner, self.element = owner.doc, owner, el
+
+    @property
+    def side(self) -> str:
+        """Where it sits: ``"top"``, ``"bottom"``, ``"left"`` or ``"right"``."""
+        side = self.element.get("side", "BOTTOM").lower()
+        return side if side in ("top", "bottom", "left", "right") else "bottom"
+
+    def __repr__(self) -> str:
+        return f"<Caption {self.side} {self.text[:30]!r}>"
+
+
 class HwpxCell(_SubList, CellFormatMixin):
     def __init__(self, doc: HwpxDocument, el: Element):
         self.doc, self.element = doc, el
@@ -2360,7 +2423,13 @@ def set_object_placement(el: Element, p: Placement) -> None:
 
 
 class _Placed:
-    """``placement`` of a table or picture (shared by both object kinds)."""
+    """``placement`` and ``caption`` of a table, picture or drawing object."""
+
+    @property
+    def caption(self) -> HwpxCaption | None:
+        """The object's caption (``hp:caption``), or None."""
+        el = child(self.element, "caption")
+        return HwpxCaption(self, el) if el is not None else None
 
     @property
     def placement(self) -> Placement:
