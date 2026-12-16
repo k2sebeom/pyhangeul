@@ -275,6 +275,24 @@ def test_inline_equation_sits_in_the_text():
     assert box.text == "{a`b} over c" and "width:24pt" in box.get("style")
 
 
+def test_many_inline_equations_keep_their_places():
+    """Offsets were keyed by the id of lxml proxies that were freed and reused (#60)."""
+    d = pyhangeul.new("hwpx")
+    d.add_paragraph("XQ")
+    eq = lambda s: _EQUATION.replace("{a`b} over c", s)  # noqa: E731
+    body = "<hp:t>A </hp:t>" + "".join(
+        eq(s) + f"<hp:t>{t}</hp:t>"
+        for s, t in zip("hmxt", (" : 상태 ", ", 연령 ", ", 연도 ", "의 비율"), strict=True)
+    )
+    d = pyhangeul.open(
+        replace_in(d.to_bytes(), "Contents/section0.xml", b"<hp:t>XQ</hp:t>", body.encode())
+    )
+    assert [(o.script, o.offset) for o in d.paragraphs[-1].objects] == [
+        ("h", 2), ("m", 8), ("x", 13), ("t", 18),
+    ]  # fmt: skip
+    assert "A `h` : 상태 `m`, 연령 `x`, 연도 `t`의 비율" in d.to_markdown()
+
+
 @needs(REFERENCES / "hwplib/sample_hwp/basic/수식.hwp")
 def test_hancom_equation_with_its_caption():
     path = REFERENCES / "hwplib/sample_hwp/basic/수식.hwp"

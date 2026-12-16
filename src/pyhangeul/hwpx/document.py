@@ -1766,7 +1766,7 @@ class HwpxParagraph(te.TextEditMixin, ListParagraphMixin, StyleParagraphMixin):
     def objects(self) -> list:
         """Tables, pictures and other drawing objects anchored in this paragraph, in text
         order (a picture comes as a picture, not as a shape)."""
-        shapes = {id(s.element): s for s in self.shapes}
+        shapes = {s.element: s for s in self.shapes}
         out, offsets = [], None
         for o in self._objects():
             name = localname(o.tag)
@@ -1777,19 +1777,20 @@ class HwpxParagraph(te.TextEditMixin, ListParagraphMixin, StyleParagraphMixin):
             elif name == "equation":
                 if offsets is None:
                     offsets = self._item_offsets()
-                out.append(HwpxEquation(self.doc, o, offsets.get(id(o))))
+                out.append(HwpxEquation(self.doc, o, offsets.get(o)))
             elif name == "switch":
-                out += [s for e in o.iter() if (s := shapes.get(id(e))) is not None]
-            elif id(o) in shapes:
-                out.append(shapes[id(o)])
+                out += [s for e in o.iter() if (s := shapes.get(e)) is not None]
+            elif o in shapes:
+                out.append(shapes[o])
         return out
 
-    def _item_offsets(self) -> dict[int, int]:
-        """Where each run item sits in ``text`` (by ``id`` of its element)."""
+    def _item_offsets(self) -> dict:
+        """Where each run item sits in ``text``, by element. Keyed by the element itself,
+        not its ``id``: that keeps lxml's proxy alive (a freed proxy's id is reused, #60)."""
         out, pos = {}, 0
         for run in children(self.element, "run"):
             for e in run:
-                out[id(e)] = pos
+                out[e] = pos
                 if localname(e.tag) == "t":
                     pos += len(_t_text(e))
         return out

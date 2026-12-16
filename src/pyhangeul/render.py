@@ -522,7 +522,7 @@ class _Html:
         file type. The binary item is read once."""
         key = (getattr(pic, "bin_id", None), getattr(pic, "bin_ref", None))
         if key == (None, None):
-            key = id(pic)
+            key = pic  # held, so its id is not reused by another picture
         if key not in self.images:
             ext = (pic.ext or "").lower()
             data, mime = pic.data, _IMAGE_TYPES.get(ext)
