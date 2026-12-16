@@ -133,6 +133,9 @@ class IdMappings:
         self.counts[i] = value
 
 
+FACE_TTF = 0x01  # FACE_NAME attribute bits 0-1: font type (0 representative, 1 TTF, 2 HFT)
+
+
 class FaceName:
     """FACE_NAME: we decode the attribute byte and the name; the rest is kept raw."""
 

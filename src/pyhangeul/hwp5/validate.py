@@ -70,6 +70,7 @@ def check_document(doc: Hwp5Document) -> list[str]:
         if any(section_tail_start(p) is not None for p in body[:-1]):
             problems.append(f"{ctx}: memo list is not under the section's last paragraph")
     _check_heads(info, counts, problems)
+    _check_faces(info, problems)
     _check_styles(info, limits, problems)
     _check_pictures(doc, problems)
     for s in doc.sections:
@@ -382,6 +383,16 @@ def _check_paragraph(p: Record, h: ParaHeader, ctx: str, limits, problems) -> No
 
 
 __all__ = ["CellListHeader", "CharShape", "check_document"]
+
+
+def _check_faces(info, problems: list[str]) -> None:
+    """Every FACE_NAME says its font type, TrueType (1) or HFT (2), in the low bits of its
+    attribute (true for every Hancom-written file in the corpus). With 0 the Hancom viewer
+    does not look the face up and draws 함초롬바탕 instead (#58)."""
+    for lang, faces in info.face_names.items():
+        for i, face in enumerate(faces):
+            if face.attr & 0x03 not in (1, 2):
+                problems.append(f"DocInfo: FACE_NAME {lang} {i} ({face.name!r}) has no font type")
 
 
 def _check_styles(info, limits, problems: list[str]) -> None:

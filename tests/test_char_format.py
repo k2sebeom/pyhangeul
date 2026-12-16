@@ -235,3 +235,21 @@ def test_hwpx_3d_strike_shape_is_no_strikeout():
     assert not run.char_format.strike
     run.strike = True
     assert _run(pyhangeul.open(back.to_bytes())).char_format.strike
+
+
+def test_hwp5_new_face_is_a_truetype_face():
+    """Hancom ignores a FACE_NAME without a font type and draws 함초롬바탕 (#58)."""
+    from pyhangeul.hwp5.tags import Tag
+
+    d = pyhangeul.new("hwp")
+    d.add_paragraph("").add_run("나눔", font="나눔명조")
+    d = pyhangeul.open(d.to_bytes())
+    faces = [f for fs in d.docinfo.face_names.values() for f in fs if f.name == "나눔명조"]
+    assert len(faces) == 7 and all(f.attr & 0x03 == 1 for f in faces)
+    rec = next(
+        r for root in d.docinfo.roots for r in root.walk()
+        if r.tag == Tag.FACE_NAME and r.payload[3:15].decode("utf-16-le") == "나눔명조"
+    )  # fmt: skip
+    rec.payload = bytes([0]) + rec.payload[1:]
+    d.docinfo.face_names = type(d.docinfo)(d.docinfo.roots).face_names
+    assert any("has no font type" in p for p in d.validate())

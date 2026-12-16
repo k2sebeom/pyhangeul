@@ -92,6 +92,7 @@ from .edit import (
 from .file import Hwp5File
 from .records import Record
 from .structs import (
+    FACE_TTF,
     LANGS,
     CellListHeader,
     CharShape,
@@ -188,7 +189,7 @@ class DocInfo:
         before = sum(len(self.face_names[x]) for x in LANGS[: idx + 1])
         bins = [r for root in self.roots for r in root.walk() if r.tag == Tag.BIN_DATA]
         anchor = flat[before - 1] if before else (bins[-1] if bins else None)
-        face = FaceName(0, name)
+        face = FaceName(FACE_TTF, name)  # font type TrueType, as Hancom writes (#58)
         rec = Record(Tag.FACE_NAME, self._id_rec.level + 1, face.to_bytes())
         if anchor is None:
             self._id_rec.children.insert(0, rec)
