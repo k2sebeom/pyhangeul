@@ -317,3 +317,21 @@ HWP5 `PrvImage`는 그대로 둔다: 코퍼스의 한컴 저장본은 `PrvText`�
 
 같은 입력과 같은 스크립트는 같은 바이트를 낸다. HWPX의 새 zip 항목은 패키지 안의 가장 이른 시각(한컴은 1980-01-01)을 쓰고,
 새 표·그림의 instance id는 문서마다 입력 바이트로 시드한 난수로 만든다(0x10000000 이상, 0이 아님).
+
+## 글꼴 대체 (한컴 오피스 2024 뷰어)
+
+뷰어 설치 폴더 `HOffice130/Bin/FontDB/`의 UTF-16 INI 파일에서 읽었다(읽기만 하고 재배포하지 않는다).
+`pyhangeul.fonts.SUBSTITUTES`는 이 결과와 같은 쪽(명조 → 함초롬바탕, 고딕 → 함초롬돋움)으로 간다.
+
+- `fontinfo.dat` `[Subst Fonts - Hangul]`(언어 칸마다 섹션이 따로 있다): `이름,종류=대체,종류` 한 단계씩 이어진다.
+  종류 `T`는 TrueType, `H`는 한컴 HFT. 예: 맑은 고딕 → 함초롬돋움; 바탕 → 새바탕 → 한컴바탕 → 함초롬바탕;
+  한양중고딕·한양견고딕 → 휴먼고딕 → 고딕(HFT) → 돋움 → 새돋움 → 한컴돋움 → 함초롬돋움; 한양신명조 → 휴먼명조 → 옛한글(HFT).
+  HY헤드라인M·HY견고딕·KoPub 글꼴은 이 표에 없다.
+- `[Default Fonts KOR]`: 아무것도 맞지 않을 때 한컴바탕, 함초롬바탕, 함초롬돋움, 한컴돋움, 새바탕, 바탕, 굴림 순.
+- `[Rep Fonts]`: 글꼴마다 일곱 언어 칸의 대표 글꼴(예: 휴먼명조의 영문 칸은 HCI Poppy).
+- `hftinfo.dat`: HFT 파일 목록(휴먼명조 `HMKSM.HFT`, 한양중고딕 `HGJGT.HFT`, 한양신명조 `HGSMJ.HFT` …). 뷰어에는
+  `Shared/Fonts/`에 한양 HFT 몇 개(`HGJGT`, `HGSMJ`, `HGGGT`, `HGGMJ` …)만 들어 있다. HFT는 한컴 고유 형식이라
+  브라우저가 쓸 수 없으므로, 한양 글꼴로 쓴 문서의 HTML은 한컴 PDF와 글자 모양이 다르다.
+- `FontMap.dat` `[Font Class]`/`[Map Fonts]`: 이름 갈래(HEADLINE = HY헤드라인M, HY동녘M, 백묵 헤드라인 …)와
+  같은 글꼴의 다른 이름(HY중고딕 = 한양중고딕 = 중고딕).
+- 한컴 PDF에는 글꼴 이름이 `CIDFont+F1`처럼 지워져 있어 실제로 무엇을 썼는지는 PDF에서 알 수 없다.
