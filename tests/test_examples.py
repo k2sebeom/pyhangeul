@@ -9,8 +9,8 @@ import pytest
 import pyhangeul
 
 from .corpus import ROOT
+from .hancom import assert_hancom_keeps, needs_hancom
 from .independent import independent_open
-from .oracles import java_available, java_read_results
 
 EXAMPLES = ROOT / "scripts" / "examples"
 NAMES = {
@@ -63,21 +63,16 @@ def test_example_builds_and_passes_the_checks(name, fmt, tmp_path):
     assert again.text == d.text
 
 
-@pytest.mark.skipif(not java_available(), reason="oracles not built (scripts/build-oracles.sh)")
-def test_java_oracle_reads_the_examples(tmp_path):
-    paths = []
-    for name in NAMES:
-        for fmt in ("hwp", "hwpx"):
-            p = tmp_path / f"{name}.{fmt}"
-            _load(name).build(fmt).save(p)
-            paths.append(p)
-    res = java_read_results(paths)
-    for p in paths:
-        r = res[str(p)]
-        assert r.ok, (p.name, r.text)
-        flat = re.sub(r"\s", "", r.text)
-        for piece in NAMES[p.stem]:
-            assert re.sub(r"\s", "", piece) in flat, (p.name, piece)
+@needs_hancom
+@pytest.mark.parametrize("fmt", ["hwp", "hwpx"])
+@pytest.mark.parametrize("name", list(NAMES))
+def test_hancom_reads_the_examples(name, fmt, tmp_path):
+    p = tmp_path / f"{name}.{fmt}"
+    _load(name).build(fmt).save(p)
+    got = assert_hancom_keeps(p, tmp_path)
+    flat = re.sub(r"\s", "", got.text)
+    for piece in NAMES[name]:
+        assert re.sub(r"\s", "", piece) in flat, (p.name, piece)
 
 
 @pytest.mark.parametrize("fmt", ["hwp", "hwpx"])

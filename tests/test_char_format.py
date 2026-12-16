@@ -6,8 +6,8 @@ import pyhangeul
 from pyhangeul.model import CharFormat, Emphasis, Fonts
 
 from .corpus import REFERENCES, needs
+from .hancom import assert_hancom_keeps, needs_hancom
 from .independent import independent_open
-from .oracles import java_available, java_read_results
 from .parts import replace_in
 
 FORMATS = ["hwp", "hwpx"]
@@ -124,24 +124,22 @@ def test_char_format_is_still_comparable():
     assert CharFormat(spacing=-2) != CharFormat()
 
 
-@pytest.mark.skipif(not java_available(), reason="oracles not built (scripts/build-oracles.sh)")
-def test_java_oracle_reads_char_formats(tmp_path):
-    paths = []
-    for fmt in FORMATS:
-        d = pyhangeul.new(fmt)
-        d.paragraphs[0].text = "첫"
-        d.paragraphs[0].runs[0].set_format(**NEW)
-        d.add_paragraph("둘", fonts=Fonts(hangul="함초롬돋움", latin="Arial"), emphasis="DOT_BELOW")
-        path = tmp_path / f"chars.{fmt}"
-        d.save(path)
-        paths.append(path)
-    res = java_read_results(paths)
-    for path in paths:
-        r = res[str(path)]
-        assert r.ok, r.text
-        first, second = r.chars[0], r.chars[1]
-        assert first[:6] == (-5, 95, 90, -10, "#FFFF00", "DOT_ABOVE")
-        assert (second.mark, second.hangul, second.latin) == ("DOT_BELOW", "함초롬돋움", "Arial")
+@needs_hancom
+@pytest.mark.parametrize("fmt", FORMATS)
+def test_hancom_reads_char_formats(fmt, tmp_path):
+    d = pyhangeul.new(fmt)
+    d.paragraphs[0].text = "첫"
+    d.paragraphs[0].runs[0].set_format(**NEW)
+    d.add_paragraph("둘", fonts=Fonts(hangul="함초롬돋움", latin="Arial"), emphasis="DOT_BELOW")
+    path = tmp_path / f"chars.{fmt}"
+    d.save(path)
+    got = assert_hancom_keeps(path, tmp_path)
+    for doc in (got.hwp, got.hwpx):
+        first, second = (p.runs[0].char_format for p in doc.paragraphs[:2])
+        assert (first.spacing, first.ratio, first.relative_size, first.offset) == (-5, 95, 90, -10)
+        assert (first.shade_color, first.emphasis) == ("#FFFF00", Emphasis.DOT_ABOVE)
+        assert second.emphasis == Emphasis.DOT_BELOW
+        assert (second.fonts.hangul, second.fonts.latin) == ("함초롬돋움", "Arial")
 
 
 @pytest.mark.parametrize("fmt", ["hwp", "hwpx"])

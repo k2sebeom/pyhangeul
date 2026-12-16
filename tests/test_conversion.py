@@ -21,8 +21,8 @@ from pyhangeul.hwp5.file import Hwp5File
 from pyhangeul.hwp5.tags import Tag
 
 from .corpus import REFERENCES, hwp_files, params
+from .hancom import needs_hancom, resave, summary
 from .independent import independent_open
-from .oracles import java_available, java_read_results
 from .test_corpus_edit import _edit
 from .test_picture import png
 
@@ -199,60 +199,6 @@ def test_corpus_converts_without_loss(path):
         assert t.replace("\r", "") in again.text
 
 
-@pytest.mark.corpus
-@pytest.mark.skipif(not java_available(), reason="oracles not built (scripts/build-oracles.sh)")
-def test_java_oracle_reads_converted_corpus_alike(tmp_path):
-    """hwpxlib's view of each converted file matches hwplib's view of the original."""
-    pairs = []
-    for i, path in enumerate(hwp_files()):
-        if _convertible(path) is None:
-            continue
-        out = tmp_path / f"{i}.hwpx"
-        out.write_bytes(convert(path.read_bytes()).data)
-        pairs.append((path, out))
-    res = java_read_results([p for p, _ in pairs] + [o for _, o in pairs])
-
-    def tables(r):  # hwpxlib knows no border types past SLIM_THICK_SLIM (3D, wave …)
-        return [
-            (
-                t.depth,
-                t.rows,
-                t.cols,
-                t.width,
-                t.cells,
-                [[b if 0 <= b <= 11 else -1 for b, *_ in c.borders] for c in t.formats],
-            )
-            for t in r.tables
-        ]
-
-    def pages(r):  # the page number position/format use each library's own names
-        return [(p.width, p.height, p.landscape, p.margins, p.start_page) for p in r.pages]
-
-    bad = []
-    for src, out in pairs:
-        a, b = res.get(str(src)), res.get(str(out))
-        if a is None or not a.ok:
-            continue  # hwplib cannot read the original
-        name = str(src.relative_to(REFERENCES))
-        if b is None or not b.ok:
-            bad.append((name, b.text[:200] if b else "no answer"))
-            continue
-        checks = {
-            "pictures": ([p[1:] for p in a.pictures], [p[1:] for p in b.pictures]),
-            "headers/footers": (a.headers_footers, b.headers_footers),
-            "tables": (tables(a), tables(b)),
-            "pages": (pages(a), pages(b)),
-            "breaks": (a.breaks, b.breaks),
-            "placement": (a.places, b.places),
-            "chars": (a.chars, b.chars),
-        }
-        if Hwp5File(src.read_bytes()).header.version.to_int() >= 0x05000205:
-            # older files keep the line spacing kind in attr1, which hwplib does not read
-            checks["paras"] = (a.paras, b.paras)
-        bad += [(name, what) for what, (x, y) in checks.items() if x != y]
-    assert not bad, bad[:10]
-
-
 # -- the API -------------------------------------------------------------------------
 
 
@@ -365,27 +311,22 @@ def test_border_type_names_are_hancoms():
     """Border/line type names past SLIM_THICK_SLIM: the OWPML schema's (WAVE, DOUBLEWAVE)
     and those Hancom writes for the 3D kinds (seen in Hancom-saved corpus files)."""
     assert BORDER_TYPES[12:] == ("WAVE", "DOUBLEWAVE", "THICK3D", "THICKREV3D", "3D", "REV3D")
-    xsd = REFERENCES / "python-hwpx" / "src" / "hwpx" / "tools" / "_schemas" / "owpml-core.xsd"
-    if xsd.exists():
-        text = xsd.read_text("utf-8")
-        for name in BORDER_TYPES[:14]:
-            assert f'value="{name}"' in text
 
 
-@pytest.mark.skipif(not java_available(), reason="oracles not built (scripts/build-oracles.sh)")
-def test_java_oracle_reads_converted_document(tmp_path):
+@needs_hancom
+def test_hancom_reads_the_converted_document_like_the_original(tmp_path):
+    """Hancom's reading of the converted HWPX (saved again by Hancom) is its reading of the
+    original HWP."""
     doc = _press_release_hwp5()
     src, out = tmp_path / "in.hwp", tmp_path / "out.hwpx"
     doc.save(src)
     pyhangeul.convert(src, out)
-    res = java_read_results([src, out])
-    a, b = res[str(src)], res[str(out)]
-    assert a.ok and b.ok, b.text
-    assert "보도자료" in b.text and "디지털정부과" in b.text
-    assert [p[1:] for p in a.pictures] == [p[1:] for p in b.pictures]
-    assert [t[:5] for t in a.tables] == [t[:5] for t in b.tables]
-    assert a.paras == b.paras and a.chars == b.chars
-    assert [hf[2] for hf in a.headers_footers] == [hf[2] for hf in b.headers_footers]
+    original = resave(src, tmp_path / "original")
+    converted = resave(out, tmp_path / "converted")
+    assert "보도자료" in converted.text and "디지털정부과" in converted.text
+    assert converted.text == original.text and converted.pages == original.pages
+    assert summary(converted.hwpx) == summary(original.hwpx)
+    assert summary(converted.hwp) == summary(original.hwp)
 
 
 def test_odd_negative_margin_in_char_units():

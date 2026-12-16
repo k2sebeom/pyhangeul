@@ -9,8 +9,8 @@ import pyhangeul
 from .corpus import REFERENCES, skip_read_only
 from .draft_form import NOTE
 from .draft_form import build as draft_form
+from .hancom import assert_hancom_keeps, needs_hancom
 from .independent import independent_open
-from .oracles import java_available, java_read_results
 
 FORMATS = ["hwp", "hwpx"]
 SAVED = REFERENCES / "python-hwpx" / "tests" / "fixtures" / "hancom_saved"
@@ -233,27 +233,22 @@ def test_contact_table_grows(fmt):
     assert t.cell(3, 1).text == "주무관 박○○" and doc.validate() == []
 
 
-@pytest.mark.skipif(not java_available(), reason="oracles not built (scripts/build-oracles.sh)")
-def test_java_oracle_reads_reshaped_tables(tmp_path):
-    paths = []
-    for fmt in FORMATS:
-        doc, t = _numbered(fmt, 4, 3)
-        t.merge(1, 0, 2, 0)
-        t.insert_rows(2)
-        t.insert_cols(3, 2)
-        t.delete_rows(0)
-        t.delete_cols(1)
-        t.cell(0, 0).text = "첫칸"
-        path = tmp_path / f"rows.{fmt}"
-        doc.save(path)
-        paths.append((path, t.rows, t.cols))
-    res = java_read_results([p for p, *_ in paths])
-    for path, rows, cols in paths:
-        r = res[str(path)]
-        assert r.ok, (path.name, r.text)
-        assert "첫칸" in r.text
-        (top,) = [x for x in r.tables if x.depth == 0]
-        assert (top.rows, top.cols) == (rows, cols), path.name
+@needs_hancom
+@pytest.mark.parametrize("fmt", FORMATS)
+def test_hancom_reads_reshaped_tables(fmt, tmp_path):
+    doc, t = _numbered(fmt, 4, 3)
+    t.merge(1, 0, 2, 0)
+    t.insert_rows(2)
+    t.insert_cols(3, 2)
+    t.delete_rows(0)
+    t.delete_cols(1)
+    t.cell(0, 0).text = "첫칸"
+    path = tmp_path / f"rows.{fmt}"
+    doc.save(path)
+    got = assert_hancom_keeps(path, tmp_path)
+    assert "첫칸" in got.text
+    for back in (got.hwp, got.hwpx):
+        assert (back.tables[0].rows, back.tables[0].cols) == (t.rows, t.cols)
 
 
 def _corpus_with_tables():

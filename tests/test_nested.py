@@ -7,8 +7,8 @@ from pyhangeul import Align
 from pyhangeul.hwp5.cfb_check import check_compound_file
 from pyhangeul.units import mm
 
+from .hancom import assert_hancom_keeps, needs_hancom
 from .independent import independent_open
-from .oracles import java_available, java_read_results
 from .test_picture import png
 
 FORMATS = ["hwp", "hwpx"]
@@ -133,23 +133,18 @@ def test_hwp5_levels_and_line_positions():
     assert tops[0] == 0 and tops == sorted(tops) and len(set(tops)) == 3
 
 
-@pytest.mark.skipif(not java_available(), reason="oracles not built (scripts/build-oracles.sh)")
-def test_java_oracle_reads_nested_objects(tmp_path):
-    paths = []
-    for fmt in FORMATS:
-        path = tmp_path / f"nested.{fmt}"
-        _build(fmt).save(path)
-        paths.append(path)
-    res = java_read_results(paths)
-    ours = pyhangeul.open(paths[0].read_bytes())
-    widths = [t.width for t in ours.iter_tables()]
-    for path in paths:
-        r = res[str(path)]
-        assert r.ok, r.text
-        assert [(t.depth, t.rows, t.cols, t.width) for t in r.tables] == [
-            (0, 2, 2, widths[0]), (1, 2, 3, widths[1]), (2, 1, 1, widths[2]),
+@needs_hancom
+@pytest.mark.parametrize("fmt", FORMATS)
+def test_hancom_reads_nested_objects(fmt, tmp_path):
+    path = tmp_path / f"nested.{fmt}"
+    _build(fmt).save(path)
+    got = assert_hancom_keeps(path, tmp_path)
+    widths = [t.width for t in pyhangeul.open(path).iter_tables()]
+    for doc in (got.hwp, got.hwpx):
+        assert [(t.rows, t.cols, t.width) for t in doc.iter_tables()] == [
+            (2, 2, widths[0]), (2, 3, widths[1]), (1, 1, widths[2]),
         ]  # fmt: skip
-        assert r.pictures[0][2:] == (mm(8), len(LOGO))
-        assert len(r.pictures) == 2
-        for word in ("머리", "깊이3", "안", "옆"):
-            assert word in r.text
+        pics = list(doc.iter_pictures())
+        assert len(pics) == 2 and (pics[0].height, len(pics[0].data)) == (mm(8), len(LOGO))
+    for word in ("머리", "깊이3", "안", "옆"):
+        assert word in got.text

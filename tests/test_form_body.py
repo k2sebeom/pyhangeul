@@ -11,8 +11,8 @@ from pyhangeul import gongmun
 from pyhangeul.units import pt
 
 from .draft_form import BODY, build
+from .hancom import assert_hancom_keeps, needs_hancom
 from .independent import independent_open
-from .oracles import java_available, java_read_results
 
 FORMATS = ["hwp", "hwpx"]
 ENTRIES = [
@@ -180,19 +180,14 @@ def test_bad_targets(fmt):
         gongmun.items(doc.tables[0].cell(0, 0), ["x"], fill_placeholders=True)
 
 
-@pytest.mark.skipif(not java_available(), reason="oracles not built (scripts/build-oracles.sh)")
-def test_java_oracle_reads_the_filled_form(tmp_path):
-    paths = []
-    for fmt in FORMATS:
-        doc = build(fmt)
-        gongmun.items(_body(doc), ENTRIES, fill_placeholders=True)
-        path = tmp_path / f"form.{fmt}"
-        doc.save(path)
-        paths.append(path)
-    res = java_read_results(paths)
-    for path in paths:
-        r = res[str(path)]
-        assert r.ok, (path.name, r.text)
-        flat = re.sub(r"\s", "", r.text)
-        at = [flat.find(re.sub(r"\s", "", t)) for t in [*TEXTS, "직인", "발신명의"]]
-        assert -1 not in at and at == sorted(at), (path.name, at)  # body above the seal
+@needs_hancom
+@pytest.mark.parametrize("fmt", FORMATS)
+def test_hancom_reads_the_filled_form(fmt, tmp_path):
+    doc = build(fmt)
+    gongmun.items(_body(doc), ENTRIES, fill_placeholders=True)
+    path = tmp_path / f"form.{fmt}"
+    doc.save(path)
+    got = assert_hancom_keeps(path, tmp_path)
+    flat = re.sub(r"\s", "", got.text)
+    at = [flat.find(re.sub(r"\s", "", t)) for t in [*TEXTS, "직인", "발신명의"]]
+    assert -1 not in at and at == sorted(at), (path.name, at)  # body above the seal

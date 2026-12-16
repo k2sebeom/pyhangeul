@@ -4,8 +4,8 @@ import pyhangeul
 from pyhangeul.units import pt
 
 from .corpus import REFERENCES
+from .hancom import assert_hancom_keeps, needs_hancom
 from .independent import independent_open
-from .oracles import java_available, java_read_results
 
 FORMATS = ["hwp", "hwpx"]
 TEMPLATE_STYLES = ["바탕글", "본문", "개요 1", "개요 2", "개요 3", "개요 4", "개요 5", "개요 6"]
@@ -128,25 +128,23 @@ def test_corpus_pair_styles_agree(fmt):
     assert [p.style.name for p in a.paragraphs] == [p.style.name for p in b.paragraphs]
 
 
-@pytest.mark.skipif(not java_available(), reason="needs a JDK and scripts/build-oracles.sh")
-def test_java_oracle_reads_styled_documents(tmp_path):
-    paths = []
-    for fmt in FORMATS:
-        doc = pyhangeul.new(fmt)
-        doc.add_style("보도자료 본문", size=pt(14), indent=pt(14), align="justify")
-        doc.add_paragraph("스타일 문단", style="보도자료 본문")
-        doc.styles["본문"].line_spacing = 180
-        doc.add_paragraph("본문 문단", style="본문")
-        path = tmp_path / f"styled.{fmt}"
-        doc.save(path)
-        paths.append(path)
-    res = java_read_results(paths)
-    for path in paths:
-        r = res[str(path)]
-        assert r.ok, r.text
-        assert "스타일 문단" in r.text and "본문 문단" in r.text
-        assert r.paras[1].indent == 1400 and r.paras[2].spacing_kind == "PERCENT"
-        assert r.paras[2].spacing == 180
+@needs_hancom
+@pytest.mark.parametrize("fmt", FORMATS)
+def test_hancom_reads_styled_documents(fmt, tmp_path):
+    doc = pyhangeul.new(fmt)
+    doc.add_style("보도자료 본문", size=pt(14), indent=pt(14), align="justify")
+    doc.add_paragraph("스타일 문단", style="보도자료 본문")
+    doc.styles["본문"].line_spacing = 180
+    doc.add_paragraph("본문 문단", style="본문")
+    path = tmp_path / f"styled.{fmt}"
+    doc.save(path)
+    got = assert_hancom_keeps(path, tmp_path)
+    assert "스타일 문단" in got.text and "본문 문단" in got.text
+    for back in (got.hwp, got.hwpx):
+        styled, body = back.paragraphs[1:3]
+        assert (styled.style.name, styled.indent) == ("보도자료 본문", 1400)
+        assert body.style.name == "본문" and body.line_spacing.value == 180
+        assert back.styles["본문"].line_spacing.value == 180
 
 
 def _unnamed_styles(fmt: str) -> bytes:

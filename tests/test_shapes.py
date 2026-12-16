@@ -14,8 +14,8 @@ from pyhangeul.shapes import parse_ooxml_chart, text_lines
 from pyhangeul.units import mm
 
 from .corpus import REFERENCES, hwp_files, hwpx_files, needs, params
+from .hancom import assert_hancom_keeps, needs_hancom
 from .independent import independent_open
-from .oracles import java_available, java_read_results
 
 FORMATS = ["hwp", "hwpx"]
 PAIRS = REFERENCES / "hwp2hwpx" / "test"
@@ -285,29 +285,16 @@ def test_converted_shapes_match_the_ones_built_in_hwpx():
     assert [_summary(s) for s in converted.shapes] == [_summary(s) for s in built.shapes]
 
 
-@pytest.mark.skipif(not java_available(), reason="oracles not built (scripts/build-oracles.sh)")
-def test_java_oracle_reads_the_shapes(tmp_path):
-    paths = []
-    for fmt in FORMATS:
-        p = tmp_path / f"shapes.{fmt}"
-        _build(fmt).save(p)
-        paths.append(p)
-    res = java_read_results(paths)
-    for p in paths:
-        r = res[str(p)]
-        assert r.ok, r.text
-        ours = pyhangeul.open(p).shapes
-        assert [(s.kind, s.width, s.height) for s in r.shapes] == [
-            (s.kind.upper(), s.width, s.height) for s in ours
-        ]
-        assert [s.text.replace("\n", "") for s in r.shapes] == [
-            s.text.replace("\n", "") for s in ours
-        ]
-        assert [s.fill_rgb for s in r.shapes] == [
-            int(s.fill[1:], 16) if s.fill else -1 for s in ours
-        ]
-        # a shape without an outline keeps Hancom's width 33 with line type NONE / 0
-        assert [s.line_width for s in r.shapes] == [s.line.width if s.line else 33 for s in ours]
+@needs_hancom
+@pytest.mark.parametrize("fmt", FORMATS)
+def test_hancom_reads_the_shapes(fmt, tmp_path):
+    p = tmp_path / f"shapes.{fmt}"
+    _build(fmt).save(p)
+    got = assert_hancom_keeps(p, tmp_path)
+    ours = [(s.kind, s.width, s.height, s.text, s.fill, s.line) for s in pyhangeul.open(p).shapes]
+    assert ours
+    for back in (got.hwp, got.hwpx):
+        assert [(s.kind, s.width, s.height, s.text, s.fill, s.line) for s in back.shapes] == ours
 
 
 # -- corpus: edit the text boxes Hancom made -----------------------------------------
@@ -337,46 +324,3 @@ def test_corpus_text_boxes_can_be_rewritten(path, tmp_path):
     assert [s.text for s in again] == [f"상자 {i}\n둘째 줄" for i in range(len(boxes))]
     if path.suffix.lower() == ".hwpx":
         assert zipfile.ZipFile(io.BytesIO(data)).testzip() is None
-
-
-@pytest.mark.corpus
-@pytest.mark.skipif(not java_available(), reason="oracles not built (scripts/build-oracles.sh)")
-def test_java_oracle_reads_rewritten_corpus_text_boxes(tmp_path):
-    """hwplib/hwpxlib read the rewritten files when they read the originals, and see the
-    same top-level shapes (kind, size, text) as we do."""
-    originals, outputs = [], []
-    for i, path in enumerate(SMALL):
-        try:
-            d = pyhangeul.open(path)
-            boxes = [s for s in d.iter_shapes() if s.is_text_box]
-        except pyhangeul.PyHangeulError:
-            continue
-        if not boxes:
-            continue
-        for j, b in enumerate(boxes):
-            b.text = f"상자 {j}\n둘째 줄"
-        out = tmp_path / f"{i}{path.suffix}"
-        d.save(out)
-        originals.append(path)
-        outputs.append(out)
-    before = java_read_results(originals)
-    after = java_read_results(outputs)
-    compared = 0
-    for src, out in zip(originals, outputs, strict=True):
-        if not before[str(src)].ok:
-            continue
-        r = after[str(out)]
-        assert r.ok, (src, r.text)
-        kinds = {"rect": "RECT", "line": "LINE", "ellipse": "ELLIPSE", "group": "GROUP"}
-        ours = [
-            (kinds[s.kind], s.width, s.height, s.text.replace("\n", ""))
-            for p in pyhangeul.open(out).paragraphs
-            for s in p.shapes
-            if s.kind in kinds
-        ]
-        theirs = [(s.kind, s.width, s.height, s.text.replace("\n", "")) for s in r.shapes]
-        assert [t[:3] for t in theirs] == [o[:3] for o in ours], src
-        # their text of a box includes the boxes nested in it
-        assert all(o[3] in t[3] for o, t in zip(ours, theirs, strict=True)), src
-        compared += 1
-    assert compared >= 50

@@ -8,8 +8,8 @@ import pyhangeul
 from pyhangeul.hwp5.tags import Tag
 
 from .corpus import REFERENCES
+from .hancom import assert_hancom_keeps, needs_hancom
 from .independent import independent_open
-from .oracles import java_available, java_read_results
 
 FORMATS = ["hwp", "hwpx"]
 HANCOM = REFERENCES / "python-hwpx" / "tests" / "fixtures" / "hancom_saved"
@@ -216,26 +216,21 @@ def test_validator_flags_broken_grids(fmt):
     assert any("no cell covers (0,1)" in p for p in d.validate())
 
 
-@pytest.mark.skipif(not java_available(), reason="oracles not built (scripts/build-oracles.sh)")
-def test_java_oracle_reads_merged_tables(tmp_path):
-    paths = []
-    for fmt in FORMATS:
-        d, t = _grid(fmt, 4, 4)
-        t.merge(0, 0, 1, 1)
-        t.merge(2, 3, 3, 3)
-        t.merge(3, 0, 3, 2)
-        path = tmp_path / f"merged.{fmt}"
-        d.save(path)
-        paths.append(path)
-    res = java_read_results(paths)
-    for path in paths:
-        r = res[str(path)]
-        assert r.ok, r.text
-        [t] = r.tables
+@needs_hancom
+@pytest.mark.parametrize("fmt", FORMATS)
+def test_hancom_reads_merged_tables(fmt, tmp_path):
+    d, t = _grid(fmt, 4, 4)
+    t.merge(0, 0, 1, 1)
+    t.merge(2, 3, 3, 3)
+    t.merge(3, 0, 3, 2)
+    path = tmp_path / f"merged.{fmt}"
+    d.save(path)
+    got = assert_hancom_keeps(path, tmp_path)
+    for back in (got.hwp, got.hwpx):
+        [t] = back.tables
         assert (t.rows, t.cols) == (4, 4)
-        spans = sorted((c[0], c[1], c[2], c[3]) for c in t.cells)
-        assert spans == [
+        assert sorted((c.row, c.col, c.row_span, c.col_span) for c in t.cells) == [
             (0, 0, 2, 2), (0, 2, 1, 1), (0, 3, 1, 1), (1, 2, 1, 1), (1, 3, 1, 1),
             (2, 0, 1, 1), (2, 1, 1, 1), (2, 2, 1, 1), (2, 3, 2, 1), (3, 0, 1, 3),
         ]  # fmt: skip
-        assert "R0C0R0C1R1C0R1C1" in r.text.replace("\n", "").replace("\r", "")
+    assert "R0C0R0C1R1C0R1C1" in "".join(got.text.split())

@@ -11,8 +11,8 @@ from pyhangeul.image import fit_size, probe
 from pyhangeul.units import mm
 
 from .corpus import REFERENCES
+from .hancom import assert_hancom_keeps, needs_hancom
 from .independent import independent_open
-from .oracles import java_available, java_read_full
 
 FORMATS = ["hwp", "hwpx"]
 
@@ -162,21 +162,16 @@ def test_bin_reference_is_a_position_not_a_storage_id():
     assert {e.storage_id for e in d.docinfo.bin_data()} == {2, 3, 4}
 
 
-@pytest.mark.skipif(not java_available(), reason="oracles not built (scripts/build-oracles.sh)")
-def test_java_oracle_sees_the_pictures(tmp_path):
-    paths = []
-    for fmt in FORMATS:
-        p = tmp_path / f"pics.{fmt}"
-        _build(fmt).save(p)
-        paths.append(p)
-    res = java_read_full(paths)
-    for p in paths:
-        ok, text, pics = res[str(p)]
-        assert ok, text
-        ours = pyhangeul.open(p).pictures
-        assert sorted((w, h, n) for _, w, h, n in pics) == sorted(
-            (x.width, x.height, len(x.data)) for x in ours
-        )
+@needs_hancom
+@pytest.mark.parametrize("fmt", FORMATS)
+def test_hancom_sees_the_pictures(fmt, tmp_path):
+    p = tmp_path / f"pics.{fmt}"
+    _build(fmt).save(p)
+    got = assert_hancom_keeps(p, tmp_path)
+    ours = sorted((x.width, x.height, x.data) for x in pyhangeul.open(p).iter_pictures())
+    assert ours
+    for doc in (got.hwp, got.hwpx):
+        assert sorted((x.width, x.height, x.data) for x in doc.iter_pictures()) == ours
 
 
 def test_hwp5_item_without_an_extension():

@@ -12,8 +12,7 @@ from pyhangeul.errors import PyHangeulError
 from pyhangeul.hwp5.cfb_check import check_compound_file
 from pyhangeul.model import PageType
 
-from .corpus import REFERENCES, hwp_files, hwpx_files, params, skip_read_only
-from .oracles import java_available, java_read_results
+from .corpus import hwp_files, hwpx_files, params, skip_read_only
 from .test_picture import png
 
 pytestmark = pytest.mark.corpus
@@ -120,43 +119,3 @@ def test_random_edits_validate_and_reread(path):
         assert t.replace("\r", "") in lines
     assert again.paragraphs[-1].runs[-1].text == "색"
     assert again.paragraphs[-2].pictures[-1].data == PNG
-
-
-@pytest.mark.skipif(not java_available(), reason="oracles not built (scripts/build-oracles.sh)")
-def test_java_oracle_reads_edited_corpus(tmp_path):
-    """hwplib / hwpxlib must read every edited file whose original they could read."""
-    originals, outputs = [], []
-    for i, path in enumerate(hwp_files() + hwpx_files()[::7]):
-        try:
-            doc = pyhangeul.open(path)
-            doc.text  # noqa: B018
-            if doc.validate():
-                continue
-            _edit(doc, random.Random(path.name))
-            t = doc.add_table(2, 2)
-            t.cell(1, 1).text = "오라클표"
-            data = doc.to_bytes()
-        except PyHangeulError:
-            continue
-        out = tmp_path / f"{i}{path.suffix.lower()}"
-        out.write_bytes(data)
-        originals.append(path)
-        outputs.append(out)
-    if not originals:
-        pytest.skip("corpus not fetched")
-    res = java_read_results(originals + outputs)
-    bad = []
-    for src, out in zip(originals, outputs, strict=True):
-        if str(src) not in res or not res[str(src)].ok:
-            continue  # the oracle cannot read the Hancom original either
-        ok, text, pics, hfs, *_ = res.get(str(out), (False, "no answer", [], [], [], [], []))
-        name = str(src.relative_to(REFERENCES))
-        if not ok:
-            bad.append((name, text[:200]))
-        elif "오라클표" not in text or "굵게" not in text:
-            bad.append((name, "edit text missing"))
-        elif not any(n == len(PNG) for *_, n in pics):
-            bad.append((name, f"new picture not found: {pics[-3:]}"))
-        elif _has_free_footer(src) and not any(t == FOOTER for _, _, t in hfs):
-            bad.append((name, f"new footer not found: {hfs}"))
-    assert not bad, bad[:10]

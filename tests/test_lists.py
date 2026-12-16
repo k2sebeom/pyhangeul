@@ -12,8 +12,8 @@ from pyhangeul.hwp5.tags import Tag
 from pyhangeul.lists import format_number
 
 from .corpus import REFERENCES, hwp_files
+from .hancom import assert_hancom_keeps, needs_hancom
 from .independent import independent_open
-from .oracles import java_available, java_read_results
 
 FORMATS = ["hwp", "hwpx"]
 PYHWP = REFERENCES / "pyhwp/tests/hwp5_tests/fixtures"
@@ -270,25 +270,21 @@ def test_validators_flag_missing_definitions():
     assert any("refers to bullet 9" in x for x in h.validate())
 
 
-@pytest.mark.skipif(not java_available(), reason="oracles not built (scripts/build-oracles.sh)")
-def test_java_oracle_reads_heads(tmp_path):
-    paths = []
-    for fmt in FORMATS:
-        path = tmp_path / f"lists.{fmt}"
-        _outline(pyhangeul.new(fmt)).save(path)
-        paths.append(path)
-    res = java_read_results(paths)
-    for path in paths:
-        r = res[str(path)]
-        assert r.ok, r.text
-        heads = r.heads
-        assert [h.kind for h in heads] == ["NONE", "BULLET", "BULLET"] + ["NUMBER"] * 6 + ["NONE"]
-        assert [h.level for h in heads[3:9]] == [0, 1, 1, 2, 0, 1]
-        assert heads[1].definition == "-"
-        assert heads[3].definition == "^1.|DIGIT"
-        assert heads[4].definition == "^2.|HANGUL_SYLLABLE"
-        # both libraries count simple lists the way we do
-        assert [h.marker or None for h in heads] == EXPECTED
+@needs_hancom
+@pytest.mark.parametrize("fmt", FORMATS)
+def test_hancom_draws_our_heads(fmt, tmp_path):
+    path = tmp_path / f"lists.{fmt}"
+    _outline(pyhangeul.new(fmt)).save(path)
+    got = assert_hancom_keeps(path, tmp_path)
+    # Hancom's own text starts each paragraph with the head it draws
+    lines = [x.strip() for x in got.text.splitlines() if x.strip()]
+    heads = [m or None for m in EXPECTED]
+    for line, head, text in zip(
+        lines, heads, [p.text for p in _outline(pyhangeul.new(fmt)).paragraphs], strict=True
+    ):
+        assert line == (f"{head} {text}" if head else text), line
+    for doc in (got.hwp, got.hwpx):
+        assert [p.list_marker and p.list_marker.text for p in doc.paragraphs] == EXPECTED
 
 
 @pytest.mark.parametrize("fmt", FORMATS)

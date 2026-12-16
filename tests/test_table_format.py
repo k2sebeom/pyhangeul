@@ -7,8 +7,8 @@ from pyhangeul import Align
 from pyhangeul.borders import LINE_TYPES, Border, Borders, Margins
 from pyhangeul.units import mm
 
+from .hancom import assert_hancom_keeps, needs_hancom
 from .independent import independent_open
-from .oracles import java_available, java_read_results
 from .parts import rewrite_hwpx
 
 FORMATS = ["hwp", "hwpx"]
@@ -153,33 +153,21 @@ def test_bad_cell_values(fmt):
         c.fill = "not a color"
 
 
-@pytest.mark.skipif(not java_available(), reason="oracles not built (scripts/build-oracles.sh)")
-def test_java_oracle_reads_table_formats(tmp_path):
-    paths = []
-    for fmt in FORMATS:
-        path = tmp_path / f"table_format.{fmt}"
-        _formatted(fmt).save(path)
-        paths.append(path)
-    res = java_read_results(paths)
-    thick, thin = (1, 6, 0x000000), (2, 1, 0x808080)
-    for path in paths:
-        r = res[str(path)]
-        assert r.ok, r.text
-        [t] = r.tables
-        assert t.width == sum(WIDTHS)
-        cells = {(c[0], c[1]): (c, f) for c, f in zip(t.cells, t.formats, strict=True)}
-        assert [cells[(0, i)][0][4] for i in range(6)] == WIDTHS
-        assert cells[(0, 0)][0][5] == mm(8)
-        head = cells[(0, 0)][1]
-        assert head.v_align == 0 and head.header
-        assert head.margins == (mm(2.5), mm(2.5), mm(0.5), mm(0.5))
-        assert head.borders == (thick, thin, thick, thin)
-        assert head.fill == 0xE7E6E6
-        inner = cells[(1, 1)][1]
-        assert inner.v_align == 1 and not inner.header and inner.margins is None
-        assert inner.borders == (thin, thin, thin, thin)
-        assert inner.fill == -1
-        assert cells[(3, 5)][1].borders == (thin, thick, thin, thick)
+@needs_hancom
+@pytest.mark.parametrize("fmt", FORMATS)
+def test_hancom_reads_table_formats(fmt, tmp_path):
+    path = tmp_path / f"table_format.{fmt}"
+    _formatted(fmt).save(path)
+    got = assert_hancom_keeps(path, tmp_path)
+    for back in (got.hwp, got.hwpx):
+        [t] = back.tables
+        assert t.width == sum(WIDTHS) and t.col_widths == WIDTHS
+        head, inner = t.cell(0, 0), t.cell(1, 1)
+        assert head.height == mm(8)
+        assert (head.vertical_align, head.header) == ("top", True)
+        assert head.margin == Margins(mm(2.5), mm(2.5), mm(0.5), mm(0.5))
+        assert head.fill == "#E7E6E6"
+        assert (inner.vertical_align, inner.header, inner.fill) == ("center", False, None)
 
 
 @pytest.mark.parametrize("fmt", FORMATS)

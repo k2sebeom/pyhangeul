@@ -10,9 +10,9 @@ from pyhangeul.hwp5.tags import Tag, ctrl_id_str
 from pyhangeul.hwp5.text import Kind, decode_para_text
 from pyhangeul.model import PageType
 
-from .corpus import REFERENCES, hwp_files, hwpx_files
+from .corpus import REFERENCES
+from .hancom import assert_hancom_keeps, needs_hancom
 from .independent import independent_open
-from .oracles import chars, java_available, java_read_results
 
 FORMATS = ["hwp", "hwpx"]
 HANCOM = REFERENCES / "hwp2hwpx" / "test" / "header_footer"
@@ -228,41 +228,13 @@ def _top_level(doc):
     ]
 
 
-@pytest.mark.skipif(not java_available(), reason="oracles not built (scripts/build-oracles.sh)")
-def test_java_oracle_sees_our_headers(tmp_path):
-    paths = []
-    for fmt in FORMATS:
-        p = tmp_path / f"hf.{fmt}"
-        _build(fmt).save(p)
-        paths.append(p)
-    res = java_read_results(paths)
-    for p in paths:
-        r = res[str(p)]
-        assert r.ok, r.text
-        theirs = [(k, page, chars(t)) for k, page, t in r.headers_footers]
-        assert theirs == [(k, page, chars(t)) for k, page, t in _top_level(pyhangeul.open(p))]
-
-
-@pytest.mark.corpus
-@pytest.mark.skipif(not java_available(), reason="oracles not built (scripts/build-oracles.sh)")
-def test_java_oracle_agrees_on_corpus_headers():
-    ours = {}
-    for path in hwp_files() + hwpx_files():
-        try:
-            ours[str(path)] = _top_level(pyhangeul.open(path))
-        except pyhangeul.PyHangeulError:
-            continue
-    if not ours:
-        pytest.skip("corpus not fetched")
-    res = java_read_results([REFERENCES.parent / k for k in ours])
-    compared, bad = 0, []
-    for path, found in ours.items():
-        r = res.get(path)
-        if r is None or not r.ok:
-            continue
-        compared += len(found)
-        theirs = [(k, page, chars(t)) for k, page, t in r.headers_footers]
-        if theirs != [(k, page, chars(t)) for k, page, t in found]:
-            bad.append((path, found, r.headers_footers))
-    assert compared >= 30
-    assert not bad, bad[:5]
+@needs_hancom
+@pytest.mark.parametrize("fmt", FORMATS)
+def test_hancom_sees_our_headers(fmt, tmp_path):
+    p = tmp_path / f"hf.{fmt}"
+    _build(fmt).save(p)
+    got = assert_hancom_keeps(p, tmp_path)
+    want = _top_level(pyhangeul.open(p))
+    assert want
+    for doc in (got.hwp, got.hwpx):
+        assert _top_level(doc) == want

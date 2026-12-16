@@ -8,8 +8,8 @@ from pyhangeul.hwp5.tags import Tag
 from pyhangeul.model import Align, LineSpacing, ParaFormat
 from pyhangeul.units import mm, pt
 
+from .hancom import assert_hancom_keeps, needs_hancom
 from .independent import independent_open
-from .oracles import java_available, java_read_results
 
 FORMATS = ["hwp", "hwpx"]
 
@@ -197,29 +197,37 @@ def test_hwp5_shape_lengths_are_doubled():
     assert ps.field(0, 1) == ps.attr3 & 0x1F == 1
 
 
-@pytest.mark.skipif(not java_available(), reason="oracles not built (scripts/build-oracles.sh)")
-def test_java_oracle_reads_paragraph_formats(tmp_path):
+@needs_hancom
+@pytest.mark.parametrize("fmt", ["hwp", "hwpx"])
+def test_hancom_reads_paragraph_formats(fmt, tmp_path):
     want = [
-        ("CENTER", 0, 0, 1400, 0, 0, "PERCENT", 160),
-        ("RIGHT", mm(5), pt(3), -pt(14), pt(6), pt(2), "FIXED", pt(20)),
-        ("JUSTIFY", 0, 0, 0, 0, 0, "BETWEEN_LINES", pt(4)),
-        ("DISTRIBUTE", 0, 0, 0, 0, 0, "AT_LEAST", pt(12)),
+        ("CENTER", 0, 0, 1400, 0, 0, LineSpacing.percent(160)),
+        ("RIGHT", mm(5), pt(3), -pt(14), pt(6), pt(2), LineSpacing.fixed(pt(20))),
+        ("JUSTIFY", 0, 0, 0, 0, 0, LineSpacing.between_lines(pt(4))),
+        ("DISTRIBUTE", 0, 0, 0, 0, 0, LineSpacing.at_least(pt(12))),
     ]
-    paths = []
-    for fmt in FORMATS:
-        d = pyhangeul.new(fmt)
-        d.paragraphs[0].set_para_format(align="center", indent=1400)
-        d.add_paragraph("b", **{**ALL, "align": "right"})
-        d.add_paragraph("c", line_spacing=LineSpacing.between_lines(pt(4)), **_plain())
-        d.add_paragraph("d", line_spacing=LineSpacing.at_least(pt(12)), **_plain("distribute"))
-        path = tmp_path / f"para.{fmt}"
-        d.save(path)
-        paths.append(path)
-    res = java_read_results(paths)
-    for path in paths:
-        r = res[str(path)]
-        assert r.ok, r.text
-        assert [tuple(p) for p in r.paras] == want
+    d = pyhangeul.new(fmt)
+    d.paragraphs[0].set_para_format(align="center", indent=1400)
+    d.add_paragraph("b", **{**ALL, "align": "right"})
+    d.add_paragraph("c", line_spacing=LineSpacing.between_lines(pt(4)), **_plain())
+    d.add_paragraph("d", line_spacing=LineSpacing.at_least(pt(12)), **_plain("distribute"))
+    path = tmp_path / f"para.{fmt}"
+    d.save(path)
+    got = assert_hancom_keeps(path, tmp_path)
+    for doc in (got.hwp, got.hwpx):
+        have = [p.para_format for p in doc.paragraphs]
+        assert [
+            (
+                f.align.value,
+                f.left,
+                f.right,
+                f.indent,
+                f.space_before,
+                f.space_after,
+                f.line_spacing,
+            )
+            for f in have
+        ] == want
 
 
 def _plain(align="justify"):

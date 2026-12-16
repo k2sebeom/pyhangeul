@@ -12,8 +12,8 @@ from pyhangeul.hwp5.tags import Tag, make_ctrl_id
 from pyhangeul.units import mm
 
 from .corpus import REFERENCES, hwp_files
+from .hancom import assert_hancom_keeps, needs_hancom
 from .independent import independent_open
-from .oracles import java_available, java_read_results
 from .test_picture import png
 
 FORMATS = ["hwp", "hwpx"]
@@ -201,35 +201,31 @@ def test_validator_flags_bad_placement(fmt):
     assert any("wrap" in p.lower() for p in doc.validate())
 
 
-@pytest.mark.skipif(not java_available(), reason="needs a JDK and scripts/build-oracles.sh")
-def test_java_oracle_reads_placements(tmp_path):
-    paths = []
+@needs_hancom
+@pytest.mark.parametrize("fmt", FORMATS)
+def test_hancom_reads_placements(fmt, tmp_path):
     want = Placement(
         wrap="square", horz_rel="para", vert_rel="paper", vert_align="center",
         horz_align="right", vert_offset=mm(5), horz_offset=mm(7),
     )  # fmt: skip
-    for fmt in FORMATS:
-        doc = pyhangeul.new(fmt)
-        doc.paragraphs[0].text = "본문"
-        doc.add_table(1, 2, placement=want)
-        doc.add_picture(png(8, 8), placement=Placement(wrap="behind_text"))
-        doc.add_table(1, 1)
-        path = tmp_path / f"placed.{fmt}"
-        doc.save(path)
-        paths.append(path)
-    res = java_read_results(paths)
-    for path in paths:
-        r = res[str(path)]
-        assert r.ok, r.text
-        got = sorted(r.places, key=lambda p: (p.treat_as_char, p.wrap))
-        assert [(p.treat_as_char, p.wrap) for p in got] == [
-            (False, "BEHIND_TEXT"), (False, "SQUARE"), (True, "TOP_AND_BOTTOM"),
-        ]  # fmt: skip
-        sq = got[1]
-        assert (sq.vert_rel, sq.horz_rel, sq.vert_align, sq.horz_align) == (
-            "PAPER", "PARA", "CENTER", "RIGHT",
+    doc = pyhangeul.new(fmt)
+    doc.paragraphs[0].text = "본문"
+    doc.add_table(1, 2, placement=want)
+    doc.add_picture(png(8, 8), placement=Placement(wrap="behind_text"))
+    doc.add_table(1, 1)
+    path = tmp_path / f"placed.{fmt}"
+    doc.save(path)
+    got = assert_hancom_keeps(path, tmp_path)
+    for back in (got.hwp, got.hwpx):
+        square, inline = (t.placement for t in back.tables)
+        [behind] = (p.placement for p in back.pictures)
+        assert (square.treat_as_char, square.wrap) == (False, "square")
+        assert (square.vert_rel, square.horz_rel, square.vert_align, square.horz_align) == (
+            "paper", "para", "center", "right",
         )  # fmt: skip
-        assert (sq.vert_offset, sq.horz_offset) == (mm(5), mm(7))
+        assert (square.vert_offset, square.horz_offset) == (mm(5), mm(7))
+        assert (behind.treat_as_char, behind.wrap) == (False, "behind_text")
+        assert inline.treat_as_char
 
 
 def test_placement_exported():

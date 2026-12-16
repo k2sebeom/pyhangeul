@@ -11,8 +11,8 @@ from pyhangeul import PageNumber
 from pyhangeul.units import mm
 
 from .corpus import hwp_files, hwpx_files, params, skip_read_only
+from .hancom import assert_hancom_keeps, needs_hancom
 from .independent import independent_open
-from .oracles import java_available, java_read_results
 from .test_picture import png
 
 FORMATS = ["hwp", "hwpx"]
@@ -126,17 +126,12 @@ def test_corpus_hwpx(path):
     _corpus_case(path)
 
 
-@pytest.mark.skipif(not java_available(), reason="oracles not built (scripts/build-oracles.sh)")
-def test_java_oracle_reads_the_new_first_paragraph(tmp_path):
-    paths = []
-    for fmt in FORMATS:
-        doc = _head_box(fmt)
-        doc.paragraphs[0].insert_paragraph_before("엠바고 줄")
-        path = tmp_path / f"start.{fmt}"
-        doc.save(path)
-        paths.append(path)
-    res = java_read_results(paths)
-    for path in paths:
-        r = res[str(path)]
-        assert r.ok, (path.name, r.text)
-        assert r.text.index("엠바고 줄") < r.text.index("보도자료")
+@needs_hancom
+@pytest.mark.parametrize("fmt", FORMATS)
+def test_hancom_reads_the_new_first_paragraph(fmt, tmp_path):
+    doc = _head_box(fmt)
+    doc.paragraphs[0].insert_paragraph_before("엠바고 줄")
+    path = tmp_path / f"start.{fmt}"
+    doc.save(path)
+    got = assert_hancom_keeps(path, tmp_path)
+    assert got.text.index("엠바고 줄") < got.text.index("보도자료")

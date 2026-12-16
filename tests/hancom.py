@@ -322,7 +322,16 @@ def summary(doc) -> dict:
         return merged
 
     def para(p):
-        return {"text": p.text, "format": p.para_format, "runs": runs(p), "break": p.page_break}
+        style = p.style
+        return {
+            "text": p.text,
+            "format": p.para_format,
+            "runs": runs(p),
+            "break": p.page_break,
+            "style": style.name if style else None,
+            "marker": p.list_marker,
+            "notes": [(n.kind, n.text) for n in p.notes],
+        }
 
     def placed(o):
         return o.placement
@@ -351,7 +360,23 @@ def summary(doc) -> dict:
 
     def picture(p):
         ext = (p.ext or "").lower()  # Hancom writes PNG where an HWPX said png
-        return {"size": (p.width, p.height), "ext": ext, "data": len(p.data or b"")}
+        return {
+            "size": (p.width, p.height),
+            "ext": ext,
+            "data": len(p.data or b""),
+            "placement": placed(p),
+        }
+
+    def shape(s):
+        return {
+            "kind": s.kind,
+            "size": (s.width, s.height),
+            "line": s.line,
+            "fill": s.fill,
+            "text": s.text,
+            "members": len(s.children),
+            "placement": s.placement,
+        }
 
     def section(s):
         return {
@@ -368,8 +393,10 @@ def summary(doc) -> dict:
         "tables": [table(t) for t in doc.iter_tables()],
         "pictures": [picture(p) for p in doc.iter_pictures()],
         "sections": [section(s) for s in doc.sections],
+        "shapes": [shape(s) for s in doc.iter_shapes()],
         "headers": [(h.page, h.text) for h in doc.headers],
         "footers": [(f.page, f.text) for f in doc.footers],
+        "fields": [(f.name, f.guide, f.value) for f in doc.fields],
     }
 
 

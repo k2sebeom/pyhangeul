@@ -10,8 +10,8 @@ from pyhangeul.page import A3, A4, B4
 from pyhangeul.units import mm
 
 from .corpus import REFERENCES, hwp_files
+from .hancom import assert_hancom_keeps, needs_hancom
 from .independent import independent_open
-from .oracles import java_available, java_read_results
 
 FORMATS = ["hwp", "hwpx"]
 # korea.kr press releases: A4, 20 mm left/right, 15 mm top/bottom, 10 mm header/footer
@@ -254,29 +254,22 @@ def test_validator_flags_impossible_pages():
     assert any("no room" in p for p in d.validate())
 
 
-@pytest.mark.skipif(not java_available(), reason="oracles not built (scripts/build-oracles.sh)")
-def test_java_oracle_reads_page_setup(tmp_path):
-    paths = []
-    for fmt in FORMATS:
-        d = pyhangeul.new(fmt)
-        d.paragraphs[0].text = "1쪽"
-        s = d.sections[0]
-        s.set_page(size="B4", landscape=True, margins=PRESS)
-        s.page_number = PageNumber("bottom-center", "roman_small", "-")
-        s.start_page = 5
-        d.add_paragraph("2쪽", page_break=True)
-        path = tmp_path / f"page.{fmt}"
-        d.save(path)
-        paths.append(path)
-    res = java_read_results(paths)
-    margins = (5669, 5669, 4251, 4251, 2834, 2834, 0)
-    for path, number in zip(
-        paths, [("5", "3", 45), ("BOTTOM_CENTER", "ROMAN_SMALL", 45)], strict=True
-    ):
-        r = res[str(path)]
-        assert r.ok, r.text
-        [page] = r.pages
-        assert (page.width, page.height, page.landscape) == (B4.width, B4.height, True)
-        assert page.margins == margins
-        assert (page.start_page, page.number) == (5, number)
-        assert r.breaks == [[False, True]]
+@needs_hancom
+@pytest.mark.parametrize("fmt", FORMATS)
+def test_hancom_reads_page_setup(fmt, tmp_path):
+    d = pyhangeul.new(fmt)
+    d.paragraphs[0].text = "1쪽"
+    s = d.sections[0]
+    s.set_page(size="B4", landscape=True, margins=PRESS)
+    s.page_number = PageNumber("bottom-center", "roman_small", "-")
+    s.start_page = 5
+    d.add_paragraph("2쪽", page_break=True)
+    path = tmp_path / f"page.{fmt}"
+    d.save(path)
+    got = assert_hancom_keeps(path, tmp_path)
+    assert got.pages == 2
+    for doc in (got.hwp, got.hwpx):
+        [sec] = doc.sections
+        assert (sec.page_size, sec.landscape, sec.margins) == (B4, True, PRESS)
+        assert (sec.start_page, sec.page_number) == (5, s.page_number)
+        assert [p.page_break for p in doc.paragraphs] == [False, True]

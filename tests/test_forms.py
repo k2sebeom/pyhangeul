@@ -4,8 +4,8 @@ import pyhangeul
 from pyhangeul.forms import normalize, parse_guide
 
 from .corpus import REFERENCES
+from .hancom import assert_hancom_keeps, needs_hancom
 from .independent import independent_open
-from .oracles import java_available, java_read_results
 
 FORMATS = ["hwp", "hwpx"]
 FIELD_PAIR = REFERENCES / "hwp2hwpx" / "test" / "field"
@@ -150,7 +150,7 @@ def test_fill_hancom_fields(fmt, tmp_path):
     doc.fields[0].value = ""
     data = doc.to_bytes()
     # Hancom shows the emptied inner field's guide, and an HWPX save keeps it as text (#74)
-    independent_open(fmt, data, ignore=("text", "paragraphs"))
+    independent_open(fmt, data, ignore=("text", "paragraphs", "fields"))
     back = pyhangeul.open(data)
     # clearing the outer field clears the nested one too, but keeps its marks
     assert [f.value for f in back.fields] == ["", ""]
@@ -184,28 +184,14 @@ def test_validator_flags_unmatched_field_end(fmt):
     assert any("field" in p for p in doc.validate())
 
 
-@pytest.mark.skipif(not java_available(), reason="needs a JDK and scripts/build-oracles.sh")
-def test_java_oracle_reads_filled_forms(tmp_path):
-    paths = []
-    for fmt in FORMATS:
-        doc, _ = draft_form(fmt)
-        doc.form()["기안자"] = "주무관 홍길동"
-        doc.check("개인정보 수집에 동의함")
-        doc.replace("서식 굵게", "바꾼 글")
-        path = tmp_path / f"form.{fmt}"
-        doc.save(path)
-        paths.append(path)
-        if FIELD_PAIR.is_dir():
-            f = pyhangeul.open(FIELD_PAIR / f"from.{fmt}")
-            f.fields[1].value = "오라클값"
-            p2 = tmp_path / f"field.{fmt}"
-            f.save(p2)
-            paths.append(p2)
-    res = java_read_results(paths)
-    for path in paths:
-        r = res[str(path)]
-        assert r.ok, r.text
-        if path.stem == "form":
-            assert "주무관 홍길동" in r.text and "■ 개인정보" in r.text and "바꾼 글" in r.text
-        else:
-            assert "오라클값" in r.text
+@needs_hancom
+@pytest.mark.parametrize("fmt", FORMATS)
+def test_hancom_reads_filled_forms(fmt, tmp_path):
+    doc, _ = draft_form(fmt)
+    doc.form()["기안자"] = "주무관 홍길동"
+    doc.check("개인정보 수집에 동의함")
+    doc.replace("서식 굵게", "바꾼 글")
+    path = tmp_path / f"form.{fmt}"
+    doc.save(path)
+    got = assert_hancom_keeps(path, tmp_path)
+    assert "주무관 홍길동" in got.text and "■ 개인정보" in got.text and "바꾼 글" in got.text

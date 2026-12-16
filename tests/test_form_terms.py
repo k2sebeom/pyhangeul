@@ -8,8 +8,8 @@ import pyhangeul
 from pyhangeul import gongmun
 
 from .draft_form import NOTE, build
+from .hancom import assert_hancom_keeps, needs_hancom
 from .independent import independent_open
-from .oracles import java_available, java_read_results
 
 FORMATS = ["hwp", "hwpx"]
 SIGNS = (3, 0), (3, 1), (3, 2)
@@ -118,22 +118,17 @@ def test_draft_terms_listed():
         assert f'"{term}"' in NOTE  # the 비고 row of the form names every term
 
 
-@pytest.mark.skipif(not java_available(), reason="oracles not built (scripts/build-oracles.sh)")
-def test_java_oracle_reads_the_filled_terms(tmp_path):
-    paths = []
-    for fmt in FORMATS:
-        doc = build(fmt)
-        form = doc.form(style="gongmun")
-        form["기안자"] = "주무관 박○○"
-        form["공개 구분"] = "대국민공개"
-        path = tmp_path / f"terms.{fmt}"
-        doc.save(path)
-        paths.append(path)
-    res = java_read_results(paths)
-    for path in paths:
-        r = res[str(path)]
-        assert r.ok, (path.name, r.text)
-        assert "주무관 박○○" in r.text and "대국민공개" in r.text
+@needs_hancom
+@pytest.mark.parametrize("fmt", FORMATS)
+def test_hancom_reads_the_filled_terms(fmt, tmp_path):
+    doc = build(fmt)
+    form = doc.form(style="gongmun")
+    form["기안자"] = "주무관 박○○"
+    form["공개 구분"] = "대국민공개"
+    path = tmp_path / f"terms.{fmt}"
+    doc.save(path)
+    got = assert_hancom_keeps(path, tmp_path)
+    assert "주무관 박○○" in got.text and "대국민공개" in got.text
 
 
 def _para(doc, text):
