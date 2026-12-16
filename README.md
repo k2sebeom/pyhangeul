@@ -197,7 +197,7 @@ html = doc.to_html(title="미리보기")
 글상자는 인용(`>`)이 되고, 표·그림·도형의 캡션은 놓인 쪽(위/아래)에 따라 앞이나 뒤 문단이 된다. 각주·미주는
 Markdown 각주(`[^1]`, 미주 `[^e1]`)로 글 속 자리에 표시하고 정의는 끝에 모은다. HTML은 캡션을 개체 옆에, 각주를
 그 용지 아래에, 미주를 마지막에 그린다. 다른 도형과 머리말·꼬리말은 Markdown에서 빠진다(HTML에는 첫 쪽
-머리말·꼬리말이 나온다). 읽기 API: `table.caption`(그림·도형도), `paragraph.notes`. 두 포맷이 같은 결과를 내고,
+머리말·꼬리말이 나온다). 수식은 한컴 수식 스크립트를 코드(`` `{a} over {b}` ``)로 쓰고, 글자처럼 취급한 수식은 글 속 자리에 넣는다(HTML은 수식 크기의 상자에 스크립트를 쓴다, 조판하지 않음). 읽기 API: `table.caption`(그림·도형·수식도), `paragraph.notes`, `paragraph.objects`의 수식(`script`, `base_size`, `offset`). 두 포맷이 같은 결과를 내고,
 HWP 5 → HWPX로 바꿔도 Markdown이 같다(코퍼스 테스트). Markdown이 빠뜨리는 것이 없는지는 pyhangeul을 거치지 않고
 파일에서 바로 읽은 문단 글·표·그림 수와 비교해 확인한다(`tests/textcheck.py`, 머리말·꼬리말·바탕쪽·숨은 설명·메모 제외).
 

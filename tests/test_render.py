@@ -241,3 +241,50 @@ def test_objects_in_merged_table_cells_are_kept(fmt):
     md = d.to_markdown()
     table = md[md.index("<table>") : md.index("</table>")]
     assert "상자 안 글" in table and "![그림 1]()" in table
+
+
+_EQUATION = (
+    '<hp:equation id="1700000001" zOrder="0" numberingType="EQUATION" textWrap="TOP_AND_BOTTOM"'
+    ' textFlow="BOTH_SIDES" lock="0" dropcapstyle="None" version="Equation Version 60"'
+    ' baseLine="85" textColor="#000000" baseUnit="1100" lineMode="CHAR" font="HYhwpEQ">'
+    '<hp:sz width="2400" widthRelTo="ABSOLUTE" height="1500" heightRelTo="ABSOLUTE" protect="0"/>'
+    '<hp:pos treatAsChar="1" affectLSpacing="0" flowWithText="1" allowOverlap="0"'
+    ' holdAnchorAndSO="0" vertRelTo="PARA" horzRelTo="PARA" vertAlign="TOP" horzAlign="LEFT"'
+    ' vertOffset="0" horzOffset="0"/><hp:outMargin left="56" right="56" top="0" bottom="0"/>'
+    "<hp:script>{a`b} over c</hp:script></hp:equation>"
+)
+
+
+def test_inline_equation_sits_in_the_text():
+    d = pyhangeul.new("hwpx")
+    d.add_paragraph("앞뒤")
+    data = replace_in(
+        d.to_bytes(), "Contents/section0.xml", b"<hp:t>\xec\x95\x9e\xeb\x92\xa4</hp:t>",
+        f"<hp:t>앞</hp:t>{_EQUATION}<hp:t>뒤</hp:t>".encode(),
+    )  # fmt: skip
+    d = pyhangeul.open(data)
+    assert d.validate() == []
+    (eq,) = d.paragraphs[-1].objects
+    assert (eq.script, eq.offset, eq.base_size, eq.width, eq.height) == (
+        "{a`b} over c", 1, 1100, 2400, 1500,
+    )  # fmt: skip
+    assert eq.placement.treat_as_char and eq.caption is None
+    assert "앞``{a`b} over c``뒤" in d.to_markdown()
+    tree = lxml.html.fromstring(d.to_html())
+    (box,) = tree.find_class("eq")
+    assert box.text == "{a`b} over c" and "width:24pt" in box.get("style")
+
+
+@needs(REFERENCES / "hwplib/sample_hwp/basic/수식.hwp")
+def test_hancom_equation_with_its_caption():
+    path = REFERENCES / "hwplib/sample_hwp/basic/수식.hwp"
+    for d in (pyhangeul.open(path), pyhangeul.open(pyhangeul.convert(path).data)):
+        (eq,) = [o for p in d.paragraphs for o in p.objects]
+        assert eq.script == "(a+b) ^{2} =a ^{2} +2ab+b ^{2}"
+        assert (eq.width, eq.height, eq.base_size) == (10105, 1163, 1000)
+        assert (eq.caption.side, eq.caption.text) == ("bottom", "수식  A")
+        assert d.to_markdown() == "`(a+b) ^{2} =a ^{2} +2ab+b ^{2}`\n\n수식  A\n"
+        assert (
+            "수식  A"
+            in lxml.html.fromstring(d.to_html()).find_class("eq")[0].getparent().text_content()
+        )

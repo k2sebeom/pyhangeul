@@ -115,6 +115,7 @@ CTRL_TABLE = make_ctrl_id("tbl ")
 CTRL_SECTION = make_ctrl_id("secd")
 CTRL_COLUMN = make_ctrl_id("cold")
 CTRL_PAGE_NUMBER = make_ctrl_id("pgnp")  # 쪽 번호 위치
+CTRL_EQUATION = make_ctrl_id("eqed")
 CTRL_FOOTNOTE = make_ctrl_id("fn  ")
 CTRL_ENDNOTE = make_ctrl_id("en  ")
 CAPTION_SIDES = ("left", "right", "top", "bottom")  # caption LIST_HEADER attr bits 0-1
@@ -160,8 +161,8 @@ class DocInfo:
 
     def _insert_after(self, anchor: Record, rec: Record) -> None:
         self.__dict__.pop("_ps_records", None)
-        for root in self.roots:
         self.__dict__.pop("_bf_records", None)
+        for root in self.roots:
             for r in root.walk():
                 if anchor in r.children:
                     r.children.insert(r.children.index(anchor) + 1, rec)
@@ -364,7 +365,6 @@ class DocInfo:
         flat = self._para_shape_records()
         return flat[para_shape_id].payload if 0 <= para_shape_id < len(flat) else b""
 
-    def _para_shape_records(self) -> list[Record]:
     def _border_fill_records(self) -> list[Record]:
         cached = self.__dict__.get("_bf_records")
         if cached is None:
@@ -372,6 +372,7 @@ class DocInfo:
             self._bf_records = cached
         return cached
 
+    def _para_shape_records(self) -> list[Record]:
         cached = self.__dict__.get("_ps_records")
         if cached is None:
             cached = [r for root in self.roots for r in root.walk() if r.tag == Tag.PARA_SHAPE]
@@ -509,8 +510,8 @@ class DocInfo:
 
     def _insert_before(self, anchor: Record, rec: Record) -> None:
         self.__dict__.pop("_ps_records", None)
-        for root in self.roots:
         self.__dict__.pop("_bf_records", None)
+        for root in self.roots:
             for r in root.walk():
                 if anchor in r.children:
                     r.children.insert(r.children.index(anchor), rec)
@@ -1597,7 +1598,7 @@ class Hwp5Paragraph(te.TextEditMixin, ListParagraphMixin, StyleParagraphMixin):
     def objects(self) -> list:
         """Tables, pictures and other drawing objects anchored in this paragraph, in text
         order (a picture comes as a picture, not as a shape)."""
-        out = []
+        out, offsets = [], None
         for c in self.controls:
             if _ctrl_id(c) == CTRL_TABLE:
                 out.append(Hwp5Table(self.doc, c, self.section))
@@ -1605,6 +1606,19 @@ class Hwp5Paragraph(te.TextEditMixin, ListParagraphMixin, StyleParagraphMixin):
                 out.append(Hwp5Picture(self.doc, c))
             elif _ctrl_id(c) == pic.CTRL_GSO and c.child(Tag.SHAPE_COMPONENT) is not None:
                 out.append(Hwp5Shape(self.doc, c.child(Tag.SHAPE_COMPONENT), self.section, c))
+            elif _ctrl_id(c) == CTRL_EQUATION:
+                if offsets is None:
+                    offsets = self._ctrl_offsets()
+                out.append(Hwp5Equation(self.doc, c, offsets.get(id(c))))
+        return out
+
+    def _ctrl_offsets(self) -> dict[int, int]:
+        """Where each control sits in ``text`` (by ``id`` of its record)."""
+        out, pos = {}, 0
+        for t in self._tokens():
+            if t.ctrl is not None:
+                out[id(t.ctrl)] = pos
+            pos += len(t.visible_text)
         return out
 
     def add_textbox(
@@ -2975,6 +2989,51 @@ def _line_has_text(para: Record, line: int) -> bool:
         elif k == line and t.is_text:
             return True
     return False
+
+
+class Hwp5Equation(_Placed):
+    """An equation (수식, 'eqed' control): its script in Hancom's equation language
+    (``{a} over {b}``), the base character size and colour, its size and caption."""
+
+    def __init__(self, doc: Hwp5Document, ctrl: Record, offset: int | None = None):
+        self.doc, self.ctrl = doc, ctrl
+        self.offset = offset  # where it sits in its paragraph's text
+
+    @property
+    def width(self) -> int:
+        return struct.unpack_from("<I", self.ctrl.payload, 16)[0]
+
+    @property
+    def height(self) -> int:
+        return struct.unpack_from("<I", self.ctrl.payload, 20)[0]
+
+    def _eqedit(self) -> tuple[str, int, int]:
+        rec = self.ctrl.child(Tag.EQEDIT)
+        d = rec.payload if rec is not None else b""
+        if len(d) < 6:
+            return "", 1000, 0
+        (n,) = struct.unpack_from("<H", d, 4)
+        script = d[6 : 6 + 2 * n].decode("utf-16-le", "replace")
+        at = 6 + 2 * n
+        size, colour = struct.unpack_from("<II", d, at) if len(d) >= at + 8 else (1000, 0)
+        return script, size, colour
+
+    @property
+    def script(self) -> str:
+        return self._eqedit()[0]
+
+    @property
+    def base_size(self) -> int:
+        """Base character size (HWPUNIT, 1000 = 10 pt)."""
+        return self._eqedit()[1]
+
+    @property
+    def color(self) -> str:
+        c = self._eqedit()[2]
+        return f"#{c & 0xFF:02X}{c >> 8 & 0xFF:02X}{c >> 16 & 0xFF:02X}"
+
+    def __repr__(self) -> str:
+        return f"<Equation {self.script!r}>"
 
 
 class Hwp5Picture(_Placed):

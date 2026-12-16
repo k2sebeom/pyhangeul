@@ -32,14 +32,24 @@ _MD_SPECIAL = re.compile(r"([\\`*_\[\]<>|~])")
 _IMAGE_TYPES = {"png": "png", "jpg": "jpeg", "jpeg": "jpeg", "gif": "gif", "bmp": "bmp"}
 
 
+def _inline(o) -> bool:
+    """An equation treated as a character and without a caption: drawn in the text, where
+    it sits (one with a caption is a block, as other objects)."""
+    if not type(o).__name__.endswith("Equation") or o.offset is None:
+        return False
+    cap = o.caption
+    return o.placement.treat_as_char and (cap is None or not cap.text.strip())
+
+
 def _objects(p) -> list:
-    return p.objects
+    return [o for o in p.objects if not _inline(o)]
 
 
 def _pieces(p):
-    """``p``'s runs as ``(run, text)``, split where a footnote/endnote reference sits, with
-    ``(None, note)`` at each reference (a note in a paragraph without text comes last)."""
-    notes = p.notes
+    """``p``'s runs as ``(run, text)``, split where a footnote/endnote reference or an
+    inline equation sits, with ``(None, note or equation)`` there (one in a paragraph
+    without text comes last)."""
+    notes = sorted([*p.notes, *(o for o in p.objects if _inline(o))], key=lambda n: n.offset)
     i = pos = 0
     for run in p.runs:
         t = run.text
@@ -83,6 +93,22 @@ class RenderMixin:
 
     def to_html(self, *, title: str = "", fonts=None, embed_fonts: bool = False) -> str:
         return to_html(self, title=title, fonts=fonts, embed_fonts=embed_fonts)
+
+
+def _code_span(text: str) -> str:
+    """``text`` as a Markdown code span (an equation's script: Hancom writes a backtick for
+    a thin space, so the fence is longer than any backtick run in it)."""
+    text = " ".join(text.split())
+    if not text:
+        return ""
+    fence = "`" * (max((len(m) for m in re.findall(r"`+", text)), default=0) + 1)
+    pad = " " if text.startswith("`") or text.endswith("`") else ""
+    return f"{fence}{pad}{text}{pad}{fence}"
+
+
+def _html_code(text: str) -> str:
+    """An equation's script in an HTML table cell (Markdown is not read inside HTML)."""
+    return f"<code>{html.escape(' '.join(text.split()))}</code>"
 
 
 def _heading_level(p) -> int | None:
@@ -180,7 +206,8 @@ class _Markdown:
         parts = []
         for run, t in _pieces(p):
             if run is None:
-                parts.append(f"[^{self.notes.label(t)}]")
+                is_note = not type(t).__name__.endswith("Equation")
+                parts.append(f"[^{self.notes.label(t)}]" if is_note else _code_span(t.script))
                 continue
             f = run.char_format
             t = _md_escape(t).replace("\t", " ")
@@ -201,6 +228,8 @@ class _Markdown:
             body = self.table(o)
         elif kind.endswith("Picture"):
             body = self.picture(o)
+        elif kind.endswith("Equation"):
+            body = _code_span(o.script)
         else:
             body = self.shape(o)
         cap = o.caption
@@ -278,6 +307,8 @@ class _Markdown:
                     continue
                 if kind.endswith("Picture"):
                     parts.append(html.escape(self.picture(o)))
+                elif kind.endswith("Equation"):
+                    parts.append(_html_code(o.script))
                 else:
                     for s in o.walk():
                         if s.kind == "picture" and s.picture is not None:
@@ -311,7 +342,12 @@ class _Markdown:
     def plain(self, p) -> str:
         """``p``'s text, HTML-escaped, with its note references (for an HTML table cell)."""
         return "".join(
-            f"[^{self.notes.label(t)}]" if run is None else html.escape(t) for run, t in _pieces(p)
+            html.escape(t)
+            if run is not None
+            else _html_code(t.script)
+            if type(t).__name__.endswith("Equation")
+            else f"[^{self.notes.label(t)}]"
+            for run, t in _pieces(p)
         )
 
 
@@ -331,6 +367,7 @@ table.t td { box-sizing: border-box; overflow: hidden; }
 .notes .note { width: 300%; }
 .note .num { float: left; margin-right: 2pt; }
 sup.ref { font-size: 70%; }
+.eq { overflow: hidden; white-space: nowrap; font-style: italic; text-align: center; }
 """
 _LINE_CSS = {
     "solid": "solid", "dot": "dotted", "dash": "dashed", "dash_dot": "dashed",
@@ -532,6 +569,9 @@ class _Html:
     def runs(self, p) -> str:
         out = []
         for run, text in _pieces(p):
+            if run is None and type(text).__name__.endswith("Equation"):
+                out.append(self.equation(text))
+                continue
             if run is None:
                 self.pending[text.kind].append(text)
                 out.append(f'<sup class="ref">{text.number})</sup>')
@@ -570,7 +610,12 @@ class _Html:
         kind = type(o).__name__
         if kind.endswith("Table"):
             return self.table(o)  # draws its caption
-        body = self.picture(o) if kind.endswith("Picture") else self.shape(o)
+        if kind.endswith("Picture"):
+            body = self.picture(o)
+        elif kind.endswith("Equation"):
+            body = self.equation(o)
+        else:
+            body = self.shape(o)
         cap = o.caption
         if cap is None or not cap.text.strip():
             return body
@@ -580,6 +625,14 @@ class _Html:
             f'<span class="obj" style="display:inline-flex;flex-direction:{flow}">'
             f'{body}<span class="caption">{inner}</span></span>'
         )
+
+    def equation(self, eq) -> str:
+        """The equation's script in a box of its size (the script is not typeset)."""
+        css = f"width:{_pt(eq.width)};height:{_pt(eq.height)};font-size:{_pt(eq.base_size)}"
+        if eq.color != "#000000":
+            css += f";color:{eq.color}"
+        script = html.escape(" ".join(eq.script.split()))
+        return f'<span class="obj eq" title="{script}" style="{css}">{script}</span>'
 
     def picture(self, pic) -> str:
         size = f"width:{_pt(pic.width)};height:{_pt(pic.height)}"

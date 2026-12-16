@@ -1759,17 +1759,31 @@ class HwpxParagraph(te.TextEditMixin, ListParagraphMixin, StyleParagraphMixin):
         """Tables, pictures and other drawing objects anchored in this paragraph, in text
         order (a picture comes as a picture, not as a shape)."""
         shapes = {id(s.element): s for s in self.shapes}
-        out = []
+        out, offsets = [], None
         for o in self._objects():
             name = localname(o.tag)
             if name == "tbl":
                 out.append(HwpxTable(self.doc, o))
             elif name == "pic":
                 out.append(HwpxPicture(self.doc, o))
+            elif name == "equation":
+                if offsets is None:
+                    offsets = self._item_offsets()
+                out.append(HwpxEquation(self.doc, o, offsets.get(id(o))))
             elif name == "switch":
                 out += [s for e in o.iter() if (s := shapes.get(id(e))) is not None]
             elif id(o) in shapes:
                 out.append(shapes[id(o)])
+        return out
+
+    def _item_offsets(self) -> dict[int, int]:
+        """Where each run item sits in ``text`` (by ``id`` of its element)."""
+        out, pos = {}, 0
+        for run in children(self.element, "run"):
+            for e in run:
+                out[id(e)] = pos
+                if localname(e.tag) == "t":
+                    pos += len(_t_text(e))
         return out
 
     def _append_shape(self, el: Element) -> HwpxShape:
@@ -2562,6 +2576,43 @@ class HwpxTable(TableFormatMixin, _Placed):
     def repeat_header(self, value: bool) -> None:
         self.element.set("repeatHeader", "1" if value else "0")
         self._anchor()._touched()
+
+
+class HwpxEquation(_Placed):
+    """An equation (``hp:equation``): its script in Hancom's equation language, the base
+    character size and colour, its size and caption."""
+
+    def __init__(self, doc: HwpxDocument, el: Element, offset: int | None = None):
+        self.doc, self.element = doc, el
+        self.offset = offset  # where it sits in its paragraph's text
+
+    def _size(self, attr: str) -> int:
+        sz = child(self.element, "sz")
+        return int(sz.get(attr, "0")) if sz is not None else 0
+
+    @property
+    def width(self) -> int:
+        return self._size("width")
+
+    @property
+    def height(self) -> int:
+        return self._size("height")
+
+    @property
+    def script(self) -> str:
+        s = child(self.element, "script")
+        return (s.text or "") if s is not None else ""
+
+    @property
+    def base_size(self) -> int:
+        return int(self.element.get("baseUnit", "1000"))
+
+    @property
+    def color(self) -> str:
+        return color_from_hwpx(self.element.get("textColor")) or "#000000"
+
+    def __repr__(self) -> str:
+        return f"<Equation {self.script!r}>"
 
 
 class HwpxPicture(_Placed):

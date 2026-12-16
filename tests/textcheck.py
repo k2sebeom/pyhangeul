@@ -212,8 +212,18 @@ def normalize(text: str) -> str:
     return re.sub(r"[\s*>]+", "", text)
 
 
+# an inline code span: an equation's script (counted as an object, not paragraph text)
+_CODE = re.compile(r"(?<![`\\])(`+)(?!`).+?(?<![`\\])\1(?!`)")
+
+
+def _drop_code_spans(md: str) -> str:
+    """``md`` without code spans outside HTML tables (in a table, a backtick is text)."""
+    parts = re.split(r"(<table>.*?</table>)", md, flags=re.S)
+    return "".join(p if p.startswith("<table>") else _CODE.sub("", p) for p in parts)
+
+
 def normalize_markdown(md: str) -> str:
-    md = html.unescape(_TAGS.sub("", md))
+    md = html.unescape(_TAGS.sub("", _drop_code_spans(md)))
     md = re.sub(r"^\[\^e?\d+\]: ", "", md, flags=re.M)  # note definitions
     md = _STRIKE.sub("", _NOTE_REF.sub("", md))
     return normalize(_ESCAPED.sub(r"\1", md))
@@ -253,68 +263,89 @@ def missing(paragraphs: list[SourceParagraph], md: str, *, min_len: int = 1) -> 
 
 _TBL = int.from_bytes(b"tbl ", "big")
 _PICTURE = _BEGIN + 69  # SHAPE_COMPONENT_PICTURE
+_EQUATION = int.from_bytes(b"eqed", "big")
+_EQEDIT = _BEGIN + 72  # attr UINT32, then the script (WCHAR count + UTF-16)
+
+
+def _hwp5_script(ctrl: _Rec) -> str:
+    for r in ctrl.children:
+        if r.tag == _EQEDIT and len(r.payload) >= 6:
+            (n,) = struct.unpack_from("<H", r.payload, 4)
+            return r.payload[6 : 6 + 2 * n].decode("utf-16-le", "replace")
+    return ""
 
 
 @dataclass(frozen=True)
 class Objects:
     tables: int
     pictures: int
+    equations: int = 0
 
 
 def source_objects(data: bytes) -> Objects:
     """Tables and pictures in the file (headers, footers, memos … left out, as above)."""
     if data[:4] == b"PK\x03\x04":
         z = zipfile.ZipFile(io.BytesIO(data))
-        tables = pictures = 0
+        total = [0, 0, 0]
         for name in z.namelist():
             if re.fullmatch(r"Contents/section\d+\.xml", name):
                 found = _hwpx_count(etree.fromstring(z.read(name)))
-                tables, pictures = tables + found[0], pictures + found[1]
-        return Objects(tables, pictures)
+                total = [a + b for a, b in zip(total, found, strict=True)]
+        return Objects(*total)
     ole = olefile.OleFileIO(io.BytesIO(data))
     (flags,) = struct.unpack_from("<I", ole.openstream("FileHeader").read(), 36)
     if flags & 0b110:
         raise Unreadable("encrypted or distribution document")
-    tables = pictures = 0
+    total = [0, 0, 0]
     for entry in ole.listdir():
         if len(entry) == 2 and entry[0] == "BodyText":
             raw = ole.openstream(entry).read()
             found = _hwp5_count(_records(zlib.decompress(raw, -15) if flags & 1 else raw))
-            tables, pictures = tables + found[0], pictures + found[1]
-    return Objects(tables, pictures)
+            total = [a + b for a, b in zip(total, found, strict=True)]
+    return Objects(*total)
 
 
-def _hwpx_count(el) -> tuple[int, int]:
-    tables = pictures = 0
+def _equation_script(el) -> str:
+    return "".join(c.text or "" for c in el if _local(c.tag) == "script")
+
+
+def _hwpx_count(el) -> tuple[int, int, int]:
+    tables = pictures = equations = 0
     for c in el:
         name = _local(c.tag)
         if name in _HWPX_SKIP or (name == "fieldBegin" and c.get("type") == "MEMO"):
             continue
         tables += name == "tbl"
         pictures += name == "pic"
-        t, p = _hwpx_count(c)
-        tables, pictures = tables + t, pictures + p
-    return tables, pictures
+        equations += name == "equation" and _equation_script(c).strip() != ""
+        t, p, e = _hwpx_count(c)
+        tables, pictures, equations = tables + t, pictures + p, equations + e
+    return tables, pictures, equations
 
 
-def _hwp5_count(records: list[_Rec]) -> tuple[int, int]:
-    tables = pictures = 0
+def _hwp5_count(records: list[_Rec]) -> tuple[int, int, int]:
+    tables = pictures = equations = 0
     for r in records:
         if r.tag == _CTRL_HEADER:
             cid = struct.unpack_from("<I", r.payload)[0] if len(r.payload) >= 4 else 0
             if cid in _HWP5_SKIP:
                 continue
             tables += cid == _TBL
+            equations += cid == _EQUATION and _hwp5_script(r).strip() != ""
         pictures += r.tag == _PICTURE
-        t, p = _hwp5_count(r.children)
-        tables, pictures = tables + t, pictures + p
-    return tables, pictures
+        t, p, e = _hwp5_count(r.children)
+        tables, pictures, equations = tables + t, pictures + p, equations + e
+    return tables, pictures, equations
 
 
 def markdown_objects(md: str) -> Objects:
-    """Tables (GFM and HTML) and pictures (``![그림 N]``) in a Markdown rendering."""
+    """Tables (GFM and HTML), pictures (``![그림 N]``) and equations (code spans) in a
+    Markdown rendering."""
     gfm = len(re.findall(r"^(?:> ?)*\|(?:---\|)+$", md, flags=re.M))  # a text box quotes
-    return Objects(gfm + md.count("<table>"), len(re.findall(r"!\[그림 \d+", md)))
+    pictures = len(re.findall(r"!\[그림 \d+", md))
+    outside = re.sub(r"<table>.*?</table>", "", md, flags=re.S)  # HTML: <code>, no code spans
+    equations = len(_CODE.findall(outside)) + md.count("<code>")  # one per equation
+    return Objects(gfm + md.count("<table>"), pictures, equations)
 
 
 # -- a Hancom PDF's text layer ------------------------------------------------------------

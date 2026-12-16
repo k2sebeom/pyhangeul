@@ -23,7 +23,6 @@ FORMATS = ("hwp", "hwpx")
 
 # Known gaps, by corpus path: each names its issue (or why the file is not a real document).
 KNOWN = {
-    "hwplib/sample_hwp/basic/수식.hwp": "equations are not read (#52)",
     # hand-written XML with a <hp:tbl> straight under the section, outside any paragraph
     "kordoc/tests/fixtures/dummy.hwpx": "table outside a paragraph (not OWPML)",
     **{
