@@ -160,7 +160,8 @@ class _Markdown:
         self.images = images
         self.n_images = 0
         self.list_level = -1  # level of the list item just written, -1: not in a list
-        self.list_columns: tuple[int, ...] = ()  # where each open level's text starts
+        # each open level: (Hancom's level of its item, the column its text starts at)
+        self.list_columns: tuple[tuple[int, int], ...] = ()
         self.notes = _Notes()
 
     def note_definitions(self) -> list[str]:
@@ -199,13 +200,16 @@ class _Markdown:
                 blocks.append(prefix + text.strip())
                 self.list_level = -1
             elif marker is not None and (marker.kind == "bullet" or _ORDERED.match(marker.text)):
-                depth = min(marker.level, self.list_level + 1)
+                # nested under the open items of a lower Hancom level; an item of the level
+                # of an open one is its sibling, even when their parent is no list item
+                open_ = self.list_columns if self.list_level >= 0 else ()
+                depth = sum(1 for lv, _ in open_ if lv < marker.level)
                 bullet = "-" if marker.kind == "bullet" else marker.text[:-1] + "."
                 # a nested item starts where its parent's text does: two spaces a level put
                 # a third "1." level 4 columns in, an indented code block (#64)
-                col = self.list_columns[depth - 1] if depth else 0
+                col = open_[depth - 1][1] if depth else 0
                 blocks.append(" " * col + bullet + " " + text.strip())
-                self.list_columns = (*self.list_columns[:depth], col + len(bullet) + 1)
+                self.list_columns = (*open_[:depth], (marker.level, col + len(bullet) + 1))
                 self.list_level = depth
             else:
                 lead = _md_escape(marker.text) + " " if marker is not None else ""
