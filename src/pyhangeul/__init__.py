@@ -11,6 +11,7 @@ from pathlib import Path
 from ._detect import Format, detect
 from .borders import Border, Borders, Margins
 from .errors import InvalidFileError, PyHangeulError, UnsupportedFileError, ValidationError
+from .fonts import FontSet, use_fonts
 from .lists import ListMarker, Numbering
 from .model import Align, CharFormat, Emphasis, Fonts, LineSpacing, ParaFormat, Underline
 from .page import PageMargins, PageNumber, PageSize
@@ -27,6 +28,7 @@ __all__ = [
     "ChartData",
     "ChartSeries",
     "Emphasis",
+    "FontSet",
     "Fonts",
     "Format",
     "InvalidFileError",
@@ -48,6 +50,7 @@ __all__ = [
     "extract_text",
     "new",
     "open",
+    "use_fonts",
 ]
 
 Source = str | PathLike[str] | bytes

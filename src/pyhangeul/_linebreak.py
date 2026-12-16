@@ -4,12 +4,16 @@ Hancom draws the cached lines of some HWP 5 files as they are (#43): a long para
 one line is squeezed onto it. So an edited paragraph gets one cached line per line Hancom would
 probably make, from character widths guessed without the fonts.
 
-Widths are in em by character class, fitted to the line breaks Hancom cached in 11,191 lines of
-the corpus and government files (mostly 휴먼명조, 한양중고딕, 맑은 고딕, 바탕): the line's text
-fits the width, the text plus the next word does not. The table predicts Hancom's break exactly
-for 89% of the lines. It is scaled up 2% so that a line rarely holds more than Hancom would put
-on it (4% of lines, against 9% unscaled). Breaking one word early just leaves a short line;
-breaking late squeezes the text when Hancom trusts the cache.
+Without fonts, widths are in em by character class, fitted to the line breaks Hancom cached
+in 11,191 lines of the corpus and government files (mostly 휴먼명조, 한양중고딕, 맑은 고딕,
+바탕): the line's text fits the width, the text plus the next word does not. The table
+predicts Hancom's break exactly for 89% of the lines. It is scaled up 2% so that a line rarely
+holds more than Hancom would put on it (4% of lines, against 9% unscaled). Breaking one word
+early just leaves a short line; breaking late squeezes the text when Hancom trusts the cache.
+
+With fonts (``pyhangeul.use_fonts``), a character is measured in the face of its script slot
+(``fonts.script_slot``): 98% of the cached lines in installed fonts break where Hancom broke
+them (함초롬바탕 69% → 97%, 맑은 고딕 93% → 98%).
 """
 
 from __future__ import annotations
@@ -17,6 +21,8 @@ from __future__ import annotations
 import unicodedata
 from collections.abc import Iterable
 from dataclasses import dataclass
+
+from .fonts import measuring_face, script_slot
 
 # em per character class (see the module docstring)
 _EM = {
@@ -58,14 +64,26 @@ def char_class(ch: str) -> str:
 @dataclass(frozen=True)
 class Metrics:
     """What decides a character's width: font size (HWPUNIT, relative size applied), width
-    ratio (장평, %) and character spacing (자간, % of the size)."""
+    ratio (장평, %), character spacing (자간, % of the size) and, when fonts are in use
+    (``pyhangeul.use_fonts``), the faces of the script slots (a ``model.Fonts``) and bold."""
 
     size: int
     ratio: int = 100
     spacing: int = 0
+    fonts: object = None
+    bold: bool = False
+
+    def em(self, ch: str) -> float:
+        """``ch``'s advance in em: measured in its slot's face, else guessed by class."""
+        if self.fonts is not None:
+            name = getattr(self.fonts, script_slot(ch), None) or self.fonts.hangul
+            face = measuring_face(name, self.bold)
+            if face is not None and face.has(ch):
+                return face.advance(ch) / face.units_per_em
+        return _EM[char_class(ch)]
 
     def width(self, ch: str) -> float:
-        return self.size * (self.ratio * _EM[char_class(ch)] + self.spacing) / 100
+        return self.size * (self.ratio * self.em(ch) + self.spacing) / 100
 
 
 @dataclass

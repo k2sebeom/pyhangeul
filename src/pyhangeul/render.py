@@ -23,6 +23,7 @@ import os
 import re
 from pathlib import Path
 
+from .fonts import SLOT_RANGES
 from .model import Align, Underline
 
 _HEADING = re.compile(r"^(?:개요|Outline)\s*(\d+)$")
@@ -80,8 +81,8 @@ class RenderMixin:
     def to_markdown(self, *, images: str | os.PathLike[str] = "omit") -> str:
         return to_markdown(self, images=images)
 
-    def to_html(self, *, title: str = "") -> str:
-        return to_html(self, title=title)
+    def to_html(self, *, title: str = "", fonts=None, embed_fonts: bool = False) -> str:
+        return to_html(self, title=title, fonts=fonts, embed_fonts=embed_fonts)
 
 
 def _heading_level(p) -> int | None:
@@ -353,7 +354,7 @@ def _border_css(side: str, b) -> str:
     return f"border-{side}:{max(b.width / 100, 0.5):g}pt {_LINE_CSS.get(b.type, 'solid')} {b.color}"
 
 
-def to_html(doc, *, title: str = "") -> str:
+def to_html(doc, *, title: str = "", fonts=None, embed_fonts: bool = False) -> str:
     """The document as one self-contained HTML page for previewing.
 
     Each section is a sheet of its paper size and margins (a new sheet at each hard page
@@ -362,8 +363,14 @@ def to_html(doc, *, title: str = "") -> str:
     margins; pictures are embedded; text boxes and rectangles are simple boxes. A table's
     caption is drawn on its side; footnotes are listed at the bottom of their sheet,
     endnotes after the last one.
+
+    With ``fonts`` (a ``pyhangeul.fonts.FontSet``), each character format's faces — one
+    per script slot, a substitute where a face is not installed, as Hancom substitutes —
+    become ``@font-face`` rules pointing at the font files (``file://`` URLs; embedded as
+    data URLs with ``embed_fonts``, which makes the page large but portable). Without, the
+    face names are given and the browser picks what it has.
     """
-    r = _Html(doc)
+    r = _Html(doc, fonts, embed_fonts)
     body = [r.section(s) for s in doc.sections]
     endnotes = r.note_list("endnote")
     if endnotes:
@@ -371,15 +378,19 @@ def to_html(doc, *, title: str = "") -> str:
     head = f"<title>{html.escape(title)}</title>" if title else ""
     return (
         '<!DOCTYPE html>\n<html lang="ko">\n<head><meta charset="utf-8">'
-        f"{head}<style>{_CSS}\n{chr(10).join(r.image_css)}</style></head>\n<body>\n"
+        f"{head}<style>{_CSS}\n{chr(10).join(r.font_css + r.image_css)}</style></head>\n<body>\n"
         + "\n".join(body)
         + "\n</body>\n</html>\n"
     )
 
 
 class _Html:
-    def __init__(self, doc):
+    def __init__(self, doc, fonts=None, embed_fonts=False):
         self.doc = doc
+        self.fonts, self.embed_fonts = fonts, embed_fonts
+        self.families: dict = {}  # (Fonts, bold) → CSS font-family
+        self.font_urls: dict = {}  # Face → src of its @font-face rules
+        self.font_css: list[str] = []
         self.markers = doc.list_markers()
         self.images: dict = {}  # binary item → CSS class, for one copy per image
         self.image_css: list[str] = []
@@ -393,6 +404,42 @@ class _Html:
             body = self.paragraphs(note.paragraphs)
             out.append(f'<div class="note"><span class="num">{note.number})</span>{body}</div>')
         return f'<div class="notes">{"".join(out)}</div>' if out else ""
+
+    def font_family(self, f) -> str:
+        """The CSS font-family of char format ``f``."""
+        if self.fonts is None or f.fonts is None:
+            return f"'{f.font}'" if f.font else ""
+        key = (f.fonts, bool(f.bold))
+        if key not in self.families:
+            family = f"pyhangeul-f{len(self.families)}"
+            for slot in ("hangul", "latin", "hanja", "japanese", "symbol", "other"):
+                name = getattr(f.fonts, slot, None) or f.fonts.hangul
+                face = self.fonts.resolve(name, bold=bool(f.bold))
+                if face is None:
+                    continue
+                rng = SLOT_RANGES.get(slot)
+                rule = [f"font-family:'{family}'", f"src:{self.font_src(face)}"]
+                if f.bold:
+                    rule.append("font-weight:bold")
+                if rng:
+                    rule.append(f"unicode-range:{rng}")
+                self.font_css.append(f"@font-face{{{';'.join(rule)}}}")
+            fallback = f"'{f.font}'," if f.font else ""
+            self.families[key] = f"'{family}',{fallback}serif"
+        return self.families[key]
+
+    def font_src(self, face) -> str:
+        if face not in self.font_urls:
+            fmt = "opentype" if face.path.suffix.lower() == ".otf" else "truetype"
+            if face.index:  # a face of a collection: a URL cannot pick it, its name can
+                src = f"local('{face.full_name or face.families[0]}')"
+            elif self.embed_fonts:
+                data = base64.b64encode(face.path.read_bytes()).decode()
+                src = f"url(data:font/{fmt};base64,{data}) format('{fmt}')"
+            else:
+                src = f"url('{face.path.resolve().as_uri()}') format('{fmt}')"
+            self.font_urls[face] = src
+        return self.font_urls[face]
 
     def image_class(self, pic) -> tuple[str | None, str]:
         """The CSS class that draws ``pic``'s image (each image is embedded once, however
@@ -492,8 +539,9 @@ class _Html:
             f = run.char_format
             size = f.size * f.relative_size / 100
             css = [f"font-size:{_pt(size)}"]
-            if f.font:
-                css.append(f"font-family:'{f.font}'")
+            family = self.font_family(f)
+            if family:
+                css.append(f"font-family:{family}")
             if f.bold:
                 css.append("font-weight:bold")
             if f.italic:

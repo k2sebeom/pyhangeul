@@ -186,6 +186,13 @@ md = doc.to_markdown(images="out/img")  # 그림을 파일로 빼고 링크("inl
 html = doc.to_html(title="미리보기")
 ```
 
+글꼴: `pyhangeul.FontSet(["fonts/"])`은 시스템 글꼴 폴더와 준 폴더의 TrueType/OpenType 파일을 한글·영문 이름으로
+찾고, 없는 글꼴은 대체 글꼴로 바꾼다(휴먼명조 → 함초롬바탕·나눔명조 …, `fonts.substituted`에 기록).
+`doc.to_html(fonts=fonts)`는 글자 모양마다 언어별 글꼴 파일을 `@font-face`(`unicode-range`)로 건다
+(`embed_fonts=True`: 파일을 페이지에 넣는다). `pyhangeul.use_fonts(fonts)`를 켜면 편집한 HWP 5 문단의 줄 캐시와
+글상자 높이를 글꼴에서 잰 글자 너비로 계산한다(한컴 줄 나눔과 맞는 줄 90% → 98%). 저장 결과가 그 컴퓨터의
+글꼴에 따라 달라지므로 기본은 꺼져 있다.
+
 병합 셀이나 중첩 표가 있는 표는 Markdown에서도 HTML `<table>`로 쓴다(셀 안의 글상자·그림도 들어간다).
 글상자는 인용(`>`)이 되고, 표·그림·도형의 캡션은 놓인 쪽(위/아래)에 따라 앞이나 뒤 문단이 된다. 각주·미주는
 Markdown 각주(`[^1]`, 미주 `[^e1]`)로 글 속 자리에 표시하고 정의는 끝에 모은다. HTML은 캡션을 개체 옆에, 각주를

@@ -23,7 +23,9 @@ from dataclasses import dataclass
 
 from lxml import etree
 
+from ._linebreak import Metrics, Unit, soft_breaks
 from .borders import Border
+from .fonts import active_fonts
 from .units import mm
 
 # HWP 5 SHAPE_COMPONENT kind ids → kind names.
@@ -149,21 +151,31 @@ def _char_width(ch: str, size: int) -> float:
     return size * 0.5
 
 
-def text_lines(text: str, size: int, width: int) -> int:
-    """How many lines ``text`` (one paragraph) takes in ``width`` HWPUNIT (estimate)."""
+def text_lines(text: str, size: int, width: int, fonts=None) -> int:
+    """How many lines ``text`` (one paragraph) takes in ``width`` HWPUNIT (estimate). With
+    fonts in use (``pyhangeul.use_fonts``) and the run's ``fonts`` (a ``model.Fonts``), lines
+    are broken as for the HWP 5 line cache, with measured widths."""
     if width <= 0:
         return 1
+    if fonts is not None and active_fonts() is not None:
+        metrics = Metrics(size, fonts=fonts)
+        lines = 0
+        for line in text.split("\n"):
+            units = [Unit(i, ch, metrics) for i, ch in enumerate(line)]
+            lines += 1 + len(soft_breaks(units, width))
+        return lines
     total = sum(_char_width(ch, size) for ch in text)
     return max(1, math.ceil(total / width))
 
 
-def text_box_height(paragraphs: list[tuple[str, int, int]], inner_width: int, margins: int) -> int:
-    """Height for a text box showing ``paragraphs`` — (text, character size, line gap) each —
-    in ``inner_width`` HWPUNIT, plus the top and bottom ``margins`` (an estimate with a
-    little room to spare: Hancom does not grow a text box with its text, it hides the rest)."""
+def text_box_height(paragraphs: list[tuple], inner_width: int, margins: int) -> int:
+    """Height for a text box showing ``paragraphs`` — (text, character size, line gap) or
+    (text, size, gap, fonts) each — in ``inner_width`` HWPUNIT, plus the top and bottom
+    ``margins`` (an estimate with a little room to spare: Hancom does not grow a text box
+    with its text, it hides the rest)."""
     total, last_gap = 0, 0
-    for text, size, gap in paragraphs:
-        total += text_lines(text, size, inner_width) * (size + gap)
+    for text, size, gap, *fonts in paragraphs:
+        total += text_lines(text, size, inner_width, *fonts) * (size + gap)
         last_gap = gap
     return max(total - last_gap, 0) + margins + mm(1)
 
@@ -186,8 +198,10 @@ class ShapeMixin:
         inner, margins = self._text_room()
         paras = []
         for p in self.paragraphs:
-            size = max((r.char_format.size for r in p.runs), default=0) or 1000
-            paras.append((p.text, size, p.para_format.line_spacing.gap(size)))
+            formats = [r.char_format for r in p.runs]
+            size = max((f.size for f in formats), default=0) or 1000
+            fonts = formats[0].fonts if formats else None
+            paras.append((p.text, size, p.para_format.line_spacing.gap(size), fonts))
         self.set_size(self.width, text_box_height(paras, inner, margins))
 
     def __repr__(self) -> str:

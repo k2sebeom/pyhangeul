@@ -2936,7 +2936,7 @@ def _metrics(info: DocInfo):
 
     def of(cs: int) -> Metrics:
         f = info.char_format(cs)
-        return Metrics(f.size * f.relative_size // 100, f.ratio, f.spacing)
+        return Metrics(f.size * f.relative_size // 100, f.ratio, f.spacing, f.fonts, f.bold)
 
     return of
 
