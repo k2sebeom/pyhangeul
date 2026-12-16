@@ -11,13 +11,12 @@ from pyhangeul.hwp5.structs import ParaShape
 from pyhangeul.hwp5.tags import Tag
 from pyhangeul.lists import format_number
 
-from .corpus import REFERENCES, hwp_files
+from .corpus import hwp_files
+from .fixtures import fixture
 from .hancom import assert_hancom_keeps, needs_hancom
 from .independent import independent_open
 
 FORMATS = ["hwp", "hwpx"]
-PYHWP = REFERENCES / "pyhwp/tests/hwp5_tests/fixtures"
-HANCOM_SAVED = REFERENCES / "python-hwpx/tests/fixtures/hancom_saved"
 ROMAN = Numbering(
     formats=("^1.", "^2.", "^3.", "^4)", "(^5)", "(^6)", "^7"),
     styles=("roman_capital", "latin_capital", "digit", "digit", "digit", "digit", "digit"),
@@ -182,15 +181,13 @@ def test_both_formats_agree():
     assert out[0] == out[1]
 
 
-def test_pyhwp_lists_fixture():
-    """The paragraph texts of pyhwp's lists.hwp say which number Hancom draws."""
-    path = PYHWP / "lists.hwp"
-    if not path.exists():
-        pytest.skip("pyhwp submodule not checked out")
-    d = pyhangeul.open(path)
+@pytest.mark.parametrize("fmt", FORMATS)
+def test_hancom_numbered_lists(fmt):
+    """The paragraph texts of lists_numbered say which number Hancom draws."""
+    d = pyhangeul.open(fixture("lists_numbered", fmt))
     rows = [(p.list_marker, p.text) for p in d.paragraphs]
     numbered = [(m.text, t) for m, t in rows if m is not None and m.kind != "bullet"]
-    assert numbered[:10] == [
+    assert numbered == [
         ("1.", "1"),
         ("2.", "2"),
         ("가.", "2-1"),
@@ -201,20 +198,24 @@ def test_pyhwp_lists_fixture():
         ("2)", "3-2-2"),
         ("3)", "3-2-3"),
         ("4.", "4"),
+        ("5.", "5"),  # the list carries on past a plain paragraph
     ]
-    # "문단번호 두 번째 (번호 이어짐)": the list carries on; "(새 번호)": its own definition
-    assert ("5.", "5") in numbered and ("I.", "1") in numbered and ("IV.", "4") in numbered
     bullets = [m.text for m, _ in rows if m is not None and m.kind == "bullet"]
-    assert bullets[:3] == ["\uf06c"] * 3  # a Wingdings bullet
+    assert bullets == [""] * 3  # Hancom's default bullet, a Wingdings sign
 
 
-def test_hancom_keeps_heads_without_definitions():
-    path = HANCOM_SAVED / "list_bullet_level1.hwpx"
-    if not path.exists():
-        pytest.skip("python-hwpx submodule not checked out")
-    d = pyhangeul.open(path)
+def test_heads_without_definitions():
+    """A bullet head that refers to no definition (idRef 0, seen in Hancom-saved HWPX)
+    draws nothing and validates."""
+    d = pyhangeul.open(fixture("lists", "hwpx"))
+    for pr in d.header.para_props:
+        head = pr.find("{*}heading")
+        if head is not None and head.get("type") == "BULLET":
+            head.set("idRef", "0")
+    d.header.dirty = True
+    d = pyhangeul.open(d.to_bytes())
     assert d.validate() == []
-    assert all(p.list_marker is None for p in d.paragraphs)  # idRef 0: nothing defined
+    assert all(p.list_marker is None or p.list_marker.kind != "bullet" for p in d.paragraphs)
 
 
 def test_hwp5_records_round_trip_on_the_corpus():
@@ -228,8 +229,7 @@ def test_hwp5_records_round_trip_on_the_corpus():
         for r in recs:
             assert NumberingRecord.parse(r.payload).to_bytes() == r.payload
             seen += 1
-    if not seen:
-        pytest.skip("corpus not checked out")
+    assert seen
 
 
 def test_hwp5_records_are_laid_out_like_hancom():

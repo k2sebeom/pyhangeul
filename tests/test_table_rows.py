@@ -80,8 +80,7 @@ def test_insert_like_hancom(base, want, op, cursor, fmt):
         assert c.text == "" and c.paragraphs[0].para_format == r.paragraphs[0].para_format
         if r.paragraphs[0].runs:
             assert _new_cell_shape(c)[1] == _new_cell_shape(r)[1]
-    # Hancom's HWP save of the untouched base keeps the height pyhangeul gave it
-    if fmt == "hwpx" and want not in HEIGHT_DIFFERS:
+    if want not in HEIGHT_DIFFERS:
         assert t.height == ref.height
     assert doc.validate() == []
     back = pyhangeul.open(doc.to_bytes())

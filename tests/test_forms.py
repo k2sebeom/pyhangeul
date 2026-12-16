@@ -3,13 +3,14 @@ import pytest
 import pyhangeul
 from pyhangeul.forms import normalize, parse_guide
 
-from .corpus import REFERENCES
+from .fixtures import fixture
 from .hancom import assert_hancom_keeps, needs_hancom
 from .independent import independent_open
 
 FORMATS = ["hwp", "hwpx"]
-FIELD_PAIR = REFERENCES / "hwp2hwpx" / "test" / "field"
-CLICK_HERE = REFERENCES / "hwplib" / "sample_hwp" / "getting_clickhere_text.hwp"
+# Hancom built them (scripts/make-fixtures.py): fields in a field, and named fields
+NESTED = "fields_nested"
+CLICK_HERE = fixture("fields_named", "hwp")
 
 
 def reopen(doc):
@@ -116,16 +117,12 @@ def test_check_boxes(fmt):
 
 @pytest.mark.parametrize("fmt", FORMATS)
 def test_hancom_fields_read_alike(fmt):
-    if not FIELD_PAIR.is_dir():
-        pytest.skip("corpus not fetched")
-    doc = pyhangeul.open(FIELD_PAIR / f"from.{fmt}")
+    doc = pyhangeul.open(fixture(NESTED, fmt))
     got = [(f.name, f.guide, f.value) for f in doc.fields]
     assert got == [("", "필드_out", "다라마바사아자"), ("", "필드_in", "바사")]  # nested fields
 
 
 def test_hwp5_field_names_and_multi_paragraph_values():
-    if not CLICK_HERE.exists():
-        pytest.skip("corpus not fetched")
     fields = pyhangeul.open(CLICK_HERE).fields
     assert fields.names == ["필드1", "필드2", "Table필드1", "멀티라인누름틀", "long"]
     assert fields["필드1"].value == "테스트 누름틀"
@@ -140,9 +137,7 @@ def test_hwp5_field_names_and_multi_paragraph_values():
 
 @pytest.mark.parametrize("fmt", FORMATS)
 def test_fill_hancom_fields(fmt, tmp_path):
-    if not FIELD_PAIR.is_dir():
-        pytest.skip("corpus not fetched")
-    doc = pyhangeul.open(FIELD_PAIR / f"from.{fmt}")
+    doc = pyhangeul.open(fixture(NESTED, fmt))
     inner = doc.fields[1]
     inner.value = "채움\n둘째 줄"
     assert inner.value == "채움\n둘째 줄"
@@ -157,8 +152,6 @@ def test_fill_hancom_fields(fmt, tmp_path):
 
 
 def test_fill_hwp5_named_field():
-    if not CLICK_HERE.exists():
-        pytest.skip("corpus not fetched")
     doc = pyhangeul.open(CLICK_HERE)
     doc.form()["필드1"] = "홍길동"
     doc.fields["Table필드1"].value = "셀 안 값"
@@ -170,9 +163,7 @@ def test_fill_hwp5_named_field():
 
 @pytest.mark.parametrize("fmt", FORMATS)
 def test_validator_flags_unmatched_field_end(fmt):
-    if not FIELD_PAIR.is_dir():
-        pytest.skip("corpus not fetched")
-    doc = pyhangeul.open(FIELD_PAIR / f"from.{fmt}")
+    doc = pyhangeul.open(fixture(NESTED, fmt))
     if fmt == "hwpx":
         end = next(e for e in doc.sections[0].root.iter() if e.tag.endswith("}fieldEnd"))
         end.set("beginIDRef", "1")

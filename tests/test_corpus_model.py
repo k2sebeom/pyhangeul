@@ -1,8 +1,6 @@
 """Document model over the corpus: typed records round-trip, text consistency, and
 HWP5/HWPX pairs of the same document agree."""
 
-from pathlib import Path
-
 import pytest
 
 import pyhangeul
@@ -23,7 +21,8 @@ from pyhangeul.hwp5.structs import (
 )
 from pyhangeul.hwp5.tags import Tag
 
-from .corpus import REFERENCES, hwp_files, hwpx_files, params
+from .corpus import hwp_files, hwpx_files, params
+from .fixtures import pair_params
 
 pytestmark = pytest.mark.corpus
 
@@ -103,13 +102,6 @@ def test_model_text_is_subsequence_of_extracted_text(path):
             assert 0 <= c.row < max(t.rows, 1) and 0 <= c.col < max(t.cols, 1)
 
 
-def _pairs():
-    base = REFERENCES / "hwp2hwpx" / "test"
-    if not base.is_dir():
-        return []
-    return [p.parent for p in sorted(base.rglob("from.hwp")) if p.with_suffix(".hwpx").exists()]
-
-
 def _merged_runs(doc):
     out = []
     for p in doc.iter_paragraphs():
@@ -126,14 +118,10 @@ def _merged_runs(doc):
     return out
 
 
-@pytest.mark.parametrize(
-    "folder",
-    [pytest.param(p, id=p.name) for p in _pairs()]
-    or [pytest.param(None, marks=pytest.mark.skip(reason="corpus not fetched"))],
-)
-def test_hwp5_and_hwpx_versions_agree(folder: Path):
-    a = pyhangeul.open(folder / "from.hwp")
-    b = pyhangeul.open(folder / "from.hwpx")
+@pytest.mark.parametrize("pair", pair_params())
+def test_hwp5_and_hwpx_versions_agree(pair):
+    _, hwp, hwpx = pair
+    a, b = pyhangeul.open(hwp), pyhangeul.open(hwpx)
     assert a.text == b.text
     assert _merged_runs(a) == _merged_runs(b)
     assert [(t.rows, t.cols) for t in a.tables] == [(t.rows, t.cols) for t in b.tables]
@@ -144,15 +132,11 @@ def test_hwp5_and_hwpx_versions_agree(folder: Path):
         ]
 
 
-@pytest.mark.parametrize(
-    "folder",
-    [pytest.param(p, id=p.name) for p in _pairs()]
-    or [pytest.param(None, marks=pytest.mark.skip(reason="corpus not fetched"))],
-)
-def test_hwp5_and_hwpx_paragraph_formats_agree(folder: Path):
+@pytest.mark.parametrize("pair", pair_params())
+def test_hwp5_and_hwpx_paragraph_formats_agree(pair):
     """Hancom saved each pair from one document: the paragraph formats must read the same."""
-    a = pyhangeul.open(folder / "from.hwp")
-    b = pyhangeul.open(folder / "from.hwpx")
+    _, hwp, hwpx = pair
+    a, b = pyhangeul.open(hwp), pyhangeul.open(hwpx)
     fa = [p.para_format for p in a.iter_paragraphs()]
     fb = [p.para_format for p in b.iter_paragraphs()]
     assert fa == fb

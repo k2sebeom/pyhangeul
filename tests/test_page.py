@@ -9,7 +9,8 @@ from pyhangeul.hwp5.structs import ParaHeader
 from pyhangeul.page import A3, A4, B4
 from pyhangeul.units import mm
 
-from .corpus import REFERENCES, hwp_files
+from .corpus import hwp_files
+from .fixtures import fixture
 from .hancom import assert_hancom_keeps, needs_hancom
 from .independent import independent_open
 
@@ -226,13 +227,14 @@ def test_bad_page_values(fmt):
 
 
 def test_negative_header_margins_from_hancom():
-    path = (
-        REFERENCES
-        / "python-hwpx/tests/fixtures/hancom_saved/pages_margin_negative_both_one_page.hwpx"
-    )
-    if not path.exists():
-        pytest.skip("corpus not fetched")
-    d = pyhangeul.open(path)
+    """Hancom writes a negative header/footer margin (set past the paper edge) unsigned:
+    4294963296 is -4000."""
+    d = pyhangeul.open(fixture("page_setup", "hwpx"))
+    margin = d.sections[0]._page_pr().find("{*}margin")
+    margin.set("header", "4294963296")
+    margin.set("footer", "4294963696")
+    d.sections[0].dirty = True
+    d = pyhangeul.open(d.to_bytes(validate=False))
     m = d.sections[0].margins
     assert (m.header, m.footer) == (-4000, -3600)
     d.sections[0].margins = m.replace(left=mm(20))

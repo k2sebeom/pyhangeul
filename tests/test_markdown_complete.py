@@ -7,7 +7,8 @@ import pytest
 
 import pyhangeul
 
-from .corpus import REFERENCES, hwp_files, hwpx_files, needs, params
+from .corpus import hwp_files, hwpx_files, params
+from .fixtures import fixture
 from .test_examples import NAMES, _load
 from .test_render import _with_footnote, png, sample
 from .textcheck import (
@@ -22,15 +23,7 @@ from .textcheck import (
 
 FORMATS = ("hwp", "hwpx")
 
-# Known gaps, by corpus path: each names its issue (or why the file is not a real document).
-KNOWN = {
-    # hand-written XML with a <hp:tbl> straight under the section, outside any paragraph
-    "kordoc/tests/fixtures/dummy.hwpx": "table outside a paragraph (not OWPML)",
-    **{
-        f"python-hwpx/tests/fixtures/reader_robustness/irb_form_{x}.hwpx": "table outside a para"
-        for x in ("blank", "filled")
-    },
-}
+KNOWN: dict[str, str] = {}  # fixture name: why its Markdown misses text
 
 
 def check(data: bytes, md: str) -> None:
@@ -64,16 +57,19 @@ def test_text_markdown_would_swallow(fmt):
     assert "a &amp; b" in tree.text_content()
 
 
-LEVEL3 = REFERENCES / "python-hwpx/tests/fixtures/hancom_saved/list_number_level3.hwpx"
-
-
-@needs(LEVEL3)
-def test_nested_numbered_lists_stay_lists():
-    """Three "1." levels: two spaces a level put the third 4 columns in, an indented code
-    block that swallowed its text (#64). A nested item starts under its parent's text."""
-    md = pyhangeul.open(LEVEL3).to_markdown()
+@pytest.mark.parametrize("fmt", FORMATS)
+def test_nested_numbered_lists_stay_lists(fmt):
+    """Three levels (1. 가. 1)): no indented code block that swallows a third level (#64);
+    items of one level are siblings, also under a parent that is no list item (#77)."""
+    md = pyhangeul.open(fixture("lists_numbered", fmt)).to_markdown()
     tree = rendered(md)
-    assert not tree.xpath("//pre") and len(tree.xpath("//ol//ol//ol/li")) == 1
+    assert not tree.xpath("//pre")
+    assert "1. 3-2-1\n\n2. 3-2-2\n\n3. 3-2-3" in md
+    d = pyhangeul.new(fmt)
+    for level, text in ((0, "하나"), (1, "둘"), (2, "셋"), (2, "넷")):
+        d.add_paragraph(text, numbering=level)
+    d.paragraphs[2].numbering = None  # a plain paragraph ends the list: 셋 and 넷 are siblings
+    assert "1. 셋\n\n2. 넷" in d.to_markdown()
 
 
 @pytest.mark.parametrize("fmt", FORMATS)
@@ -100,9 +96,8 @@ def test_cell_objects_are_complete(fmt):
 
 @pytest.mark.parametrize("path", params(hwp_files() + hwpx_files()))
 def test_corpus_markdown_is_complete(path):
-    rel = path.relative_to(REFERENCES).as_posix()
-    if rel in KNOWN:
-        pytest.xfail(KNOWN[rel])
+    if path.name in KNOWN:
+        pytest.xfail(KNOWN[path.name])
     data = path.read_bytes()
     try:
         md = pyhangeul.open(data).to_markdown()

@@ -1,35 +1,23 @@
 """Editing API on both formats: behaviour, invariants, and independent re-reads."""
 
-import io
-import sys
-
-import olefile
 import pytest
 
 import pyhangeul
 from pyhangeul import ValidationError
-from pyhangeul.hwp5.cfb_check import check_compound_file
 from pyhangeul.hwp5.structs import ParaHeader
 from pyhangeul.model import Underline
 from pyhangeul.units import pt
 
-from .corpus import REFERENCES
+from .fixtures import fixture
+from .independent import independent_open
 
-PAIR = REFERENCES / "hwp2hwpx" / "test" / "table_numbering_bits"
-FILES = [PAIR / "from.hwp", PAIR / "from.hwpx"]
-pytestmark = pytest.mark.skipif(not PAIR.is_dir(), reason="corpus not fetched")
+# Hancom built it: a table anchored in the first paragraph, numbered paragraphs
+FILES = [fixture("edit_base", "hwp"), fixture("edit_base", "hwpx")]
 
 
 def reopen(doc):
     data = doc.to_bytes()
-    if doc.format == "hwp5":
-        assert check_compound_file(data) == []
-        olefile.OleFileIO(io.BytesIO(data))
-    else:
-        sys.path.insert(0, str(REFERENCES / "python-hwpx" / "src"))
-        from hwpx import HwpxDocument
-
-        HwpxDocument.open(io.BytesIO(data))
+    independent_open("hwp" if doc.format == "hwp5" else "hwpx", data)
     again = pyhangeul.open(data)
     assert again.validate() == []
     return again
@@ -149,14 +137,10 @@ def test_hwpx_validation_blocks_broken_save():
         d.to_bytes()
 
 
-MEMO_HWP = REFERENCES / "hwp2hwpx" / "test" / "memo" / "from.hwp"
-
-
-@pytest.mark.skipif(not MEMO_HWP.exists(), reason="corpus not fetched")
 def test_memo_list_follows_the_last_paragraph():
     from pyhangeul.hwp5.document import section_tail_start
 
-    d = pyhangeul.open(MEMO_HWP)
+    d = pyhangeul.open(fixture("memo", "hwp"))
     d.add_paragraph("뒤에 추가")
     d.add_table(1, 1)
     d = pyhangeul.open(d.to_bytes())

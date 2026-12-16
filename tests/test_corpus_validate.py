@@ -1,4 +1,4 @@
-"""Every validator rule is calibrated so that Hancom-written corpus files pass."""
+"""Every validator rule is calibrated so that Hancom-written files pass."""
 
 import pytest
 
@@ -7,8 +7,7 @@ from pyhangeul.errors import PyHangeulError
 
 from .corpus import hwp_files, hwpx_files, params
 
-# Fuzzed inputs kept by python-hwpx as regression cases are not Hancom-written.
-HANCOM_WRITTEN = [p for p in hwp_files() + hwpx_files() if "fuzz_regressions" not in p.parts]
+HANCOM_WRITTEN = hwp_files() + hwpx_files()
 
 
 @pytest.mark.parametrize("path", params(HANCOM_WRITTEN))

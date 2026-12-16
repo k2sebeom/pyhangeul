@@ -3,7 +3,7 @@ import pytest
 import pyhangeul
 from pyhangeul.units import pt
 
-from .corpus import REFERENCES
+from .fixtures import pair_params
 from .hancom import assert_hancom_keeps, needs_hancom
 from .independent import independent_open
 
@@ -118,12 +118,11 @@ def test_validator_flags_bad_styles(fmt):
     assert any("style" in p.lower() for p in doc.validate())
 
 
-@pytest.mark.parametrize("fmt", FORMATS)
-def test_corpus_pair_styles_agree(fmt):
-    pair = REFERENCES / "hwp2hwpx" / "test" / "Multi_Run"
-    if not pair.is_dir():
-        pytest.skip("corpus not fetched")
-    a, b = pyhangeul.open(pair / "from.hwp"), pyhangeul.open(pair / "from.hwpx")
+@pytest.mark.parametrize("pair", pair_params())
+def test_hancom_pair_styles_agree(pair):
+    """Hancom saved both from one document: the same styles, on the same paragraphs."""
+    _, hwp, hwpx = pair
+    a, b = pyhangeul.open(hwp), pyhangeul.open(hwpx)
     assert a.styles.names == b.styles.names
     assert [p.style.name for p in a.paragraphs] == [p.style.name for p in b.paragraphs]
 

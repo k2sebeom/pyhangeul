@@ -3,9 +3,9 @@
 import pytest
 
 import pyhangeul
-from pyhangeul.model import CharFormat, Emphasis, Fonts
+from pyhangeul.model import CharFormat, Emphasis, Fonts, Underline
 
-from .corpus import REFERENCES, needs
+from .fixtures import fixture, pairs
 from .hancom import assert_hancom_keeps, needs_hancom
 from .independent import independent_open
 from .parts import replace_in
@@ -182,20 +182,15 @@ def test_add_run_starts_from_the_paragraph_break_shape(fmt, tmp_path):
         assert again.validate() == []
 
 
-@needs(REFERENCES / "hwp2hwpx" / "test")
 def test_add_run_follows_hancom_files_alike_in_both_formats():
-    pairs = REFERENCES / "hwp2hwpx" / "test"
     compared = 0
-    for d in sorted(pairs.iterdir()):
-        try:
-            a, b = pyhangeul.open(d / "from.hwp"), pyhangeul.open(d / "from.hwpx")
-        except (pyhangeul.PyHangeulError, FileNotFoundError):
-            continue
+    for _, hwp, hwpx in pairs():
+        a, b = pyhangeul.open(hwp), pyhangeul.open(hwpx)
         if len(a.paragraphs) != len(b.paragraphs):
             continue
         for x, y in zip(a.paragraphs, b.paragraphs, strict=True):
             if x.text.strip():
-                assert x.add_run("추가").char_format == y.add_run("추가").char_format, d
+                assert x.add_run("추가").char_format == y.add_run("추가").char_format, hwp.stem
                 compared += 1
     assert compared >= 20
 
@@ -279,3 +274,34 @@ def test_save_refuses_the_other_formats_extension(tmp_path):
         pyhangeul.new("hwpx").save(tmp_path / "x.HWP")
     pyhangeul.new("hwp").save(tmp_path / "x.tmp")  # other names: as asked
     assert not (tmp_path / "x.hwpx").exists()
+
+
+@pytest.mark.parametrize("fmt", FORMATS)
+def test_strikeout_and_centre_underline_as_hancom_writes_them(fmt):
+    """Hancom writes HWP underline kind 2 with every strikeout; alone it is a centre underline
+    (tests/fixtures/hancom/runs, both formats read alike) (#75)."""
+    d = pyhangeul.open(fixture("runs", fmt))
+    runs = {r.text.strip(): r.char_format for r in d.paragraphs[0].runs if r.text.strip()}
+    assert (runs["취소선"].strike, runs["취소선"].underline) == (True, Underline.NONE)
+    assert (runs["가운데 밑줄"].strike, runs["가운데 밑줄"].underline) == (False, Underline.CENTER)
+    assert runs["밑줄"].underline == Underline.BOTTOM
+
+
+def test_hwp5_strikeout_is_written_as_hancom_writes_it():
+    hancom = pyhangeul.open(fixture("runs", "hwp"))
+    attr = {
+        r.text.strip(): hancom.docinfo.char_shapes[r.char_shape_id].attr
+        for r in hancom.paragraphs[0].runs
+    }
+    d = pyhangeul.new("hwp")
+    d.paragraphs[0].add_run("취소선", strike=True)
+
+    def last():
+        r = d.paragraphs[0].runs[-1]
+        return r, d.docinfo.char_shapes[r.char_shape_id].attr
+
+    assert last()[1] == attr["취소선"]  # 0x40008
+    last()[0].strike = False
+    assert last()[1] == attr["보통"]
+    last()[0].underline = "center"
+    assert last()[1] == attr["가운데 밑줄"]

@@ -5,12 +5,13 @@ import pytest
 
 import pyhangeul
 from pyhangeul.errors import UnsupportedFileError
+from pyhangeul.hwp5.picture import BinEntry, bin_stream_name
 from pyhangeul.hwp5.structs import parse_line_segs
 from pyhangeul.hwp5.tags import Tag
 from pyhangeul.image import fit_size, probe
 from pyhangeul.units import mm
 
-from .corpus import REFERENCES
+from .fixtures import fixture
 from .hancom import assert_hancom_keeps, needs_hancom
 from .independent import independent_open
 
@@ -144,15 +145,29 @@ def test_hwpx_stores_compressed_images_raw():
     }
 
 
-OLD_PICS = REFERENCES / "pyhwp" / "tests" / "hwp5_tests" / "fixtures" / "sample-5017.hwp"
+def _old_storage_ids():
+    """Hancom's save of two pictures, renumbered as Hancom 5.0.1.7 files are: BIN_DATA storage
+    ids (2, 3) that differ from the positions (1, 2) pictures refer to. (Hancom 2024 numbers
+    them anew on every save.)"""
+    d = pyhangeul.open(fixture("resaved_nested", "hwp"))
+    entries = [r for root in d.docinfo.roots for r in root.walk() if r.tag == Tag.BIN_DATA]
+    for rec in reversed(entries):  # BIN0002 -> BIN0003 first
+        e = BinEntry.parse(rec.payload)
+        old = bin_stream_name(e.storage_id, e.ext)
+        d.file._changes[bin_stream_name(e.storage_id + 1, e.ext)] = d.file.raw_stream(old)
+        d.file.delete_stream(old)
+        payload = bytearray(rec.payload)
+        struct.pack_into("<H", payload, 2, e.storage_id + 1)
+        rec.payload = bytes(payload)
+    d.docinfo.dirty = True
+    return pyhangeul.open(d.to_bytes())
 
 
-@pytest.mark.skipif(not OLD_PICS.exists(), reason="corpus not fetched")
 def test_bin_reference_is_a_position_not_a_storage_id():
-    # In this Hancom 5.0.1.7 file BIN_DATA storage ids (2, 3) differ from positions (1, 2).
-    d = pyhangeul.open(OLD_PICS)
+    d = _old_storage_ids()
+    assert [e.storage_id for e in d.docinfo.bin_data()] == [2, 3]
     before = [(p.bin_id, p.data) for p in d.pictures]
-    assert all(data is not None for _, data in before)
+    assert [b for b, _ in before] == [1, 2] and all(data is not None for _, data in before)
     d.add_picture(png(4, 4))
     d = pyhangeul.open(d.to_bytes())
     assert d.validate() == []

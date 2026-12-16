@@ -12,16 +12,22 @@ records what each holds and the Hancom version that wrote it. Tests read them wi
 
 from __future__ import annotations
 
+import copy
 import fnmatch
+import io
 import json
+import re
 import sys
 import tempfile
+import zipfile
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+
+import olefile  # noqa: E402
 
 import pyhangeul  # noqa: E402
 from tests.hancom import Hancom  # noqa: E402
@@ -164,6 +170,20 @@ def _table(h: Hancom) -> None:
     h.type("표 뒤 문단")
 
 
+@recipe("placed_tables", "자리 차지(위아래) 표 18개: 행 수·문단 간격·글자 크기가 다른 문단 사이")
+def _placed_tables(h: Hancom) -> None:
+    for i in range(18):
+        if i % 3 == 1:
+            para(h, PrevSpacing=600 * (i % 4))
+        if i % 4 == 2:
+            char(h, Height=1400)
+        elif i % 4 == 3:
+            char(h, Height=1000)
+        h.type(f"{i + 1}번째 표 위 문단\n")
+        table(h, 1 + i % 3, 2 + i % 2, [f"표{i + 1}"])
+    h.type("끝 문단")
+
+
 def _merge_recipe(name: str, rows: int, cols: int, area: tuple[int, int, int, int]) -> None:
     @recipe(name, f"{rows}x{cols} 표(셀 글 'R0C0' …)의 {area} 칸을 한컴이 병합")
     def build(h: Hancom) -> None:
@@ -175,6 +195,16 @@ def _merge_recipe(name: str, rows: int, cols: int, area: tuple[int, int, int, in
 
 _merge_recipe("table_merge_3x3_a1c2", 3, 3, (0, 0, 1, 2))
 _merge_recipe("table_merge_2x2_whole", 2, 2, (0, 0, 1, 1))
+
+
+@recipe("edit_base", "첫 문단에 매인 2x2 표, 본문 문단, 번호 문단 둘, 끝 문단: 편집 테스트의 바탕")
+def _edit_base(h: Hancom) -> None:
+    table(h, 2, 2, ["가", "나", "다", "라"])
+    h.type("본문 다음 문단\n")
+    h.run("PutParaNumber")
+    h.type("번호 하나\n번호 둘\n")
+    h.run("PutParaNumber")
+    h.type("끝 문단")
 
 
 @recipe(
@@ -235,6 +265,49 @@ def _fields(h: Hancom) -> None:
     h.run("MoveDocEnd")
 
 
+@recipe(
+    "fields_nested", "누름틀 안의 누름틀: '가나[다라마[바사]아자]카타', 안내 '필드_out', '필드_in'"
+)
+def _fields_nested(h: Hancom) -> None:
+    h.type("가나")
+    h.app.CreateField("필드_out", "", "")
+    h.type("다라마")
+    h.app.CreateField("필드_in", "", "")
+    h.type("바사")
+    h.run("MoveRight")  # past the inner field's end
+    h.type("아자")
+    h.run("MoveRight")  # past the outer one's
+    h.type("카타")
+
+
+@recipe(
+    "fields_named",
+    "이름 있는 누름틀: 필드1 '테스트 누름틀', 필드2 '1234567', 표 칸의 Table필드1 '테이블안', "
+    "여러 문단 값의 멀티라인누름틀, 긴 값의 long",
+)
+def _fields_named(h: Hancom) -> None:
+    guide = "이곳을 마우스로 누르고 내용을 입력하세요."
+    for name, value in (("필드1", "테스트 누름틀"), ("필드2", "1234567")):
+        h.type(f"{name}: ")
+        h.app.CreateField(guide, "", name)
+        h.type(value)
+        h.run("MoveDocEnd")
+        h.type("\n")
+    table(h, 1, 2, ["표 안"])
+    cell(h, 0, 1)
+    h.app.CreateField(guide, "", "Table필드1")
+    h.type("테이블안")
+    leave_object(h)
+    h.type("여러 줄: ")
+    h.app.CreateField(guide, "", "멀티라인누름틀")
+    h.type("여러줄 문자열1\n여러줄 문자열2\n여러줄 문자열3")
+    h.run("MoveDocEnd")
+    h.type("\n긴 값: ")
+    h.app.CreateField(guide, "", "long")
+    h.type("가나다라마바사아자차카타파하 " * 8)
+    h.run("MoveDocEnd")
+
+
 @recipe("equation", "수식 셋: 'a over b', 'sqrt {x^2 + 1}', 'sum from {k=1} to n k'")
 def _equation(h: Hancom) -> None:
     h.type("수식 앞 ")
@@ -243,6 +316,21 @@ def _equation(h: Hancom) -> None:
             h.type("\n")
         h.execute("EquationCreate", "HEqEdit", String=script, BaseUnit=1000)
         leave_object(h)
+
+
+@recipe("captions", "아래 캡션('표 캡션')이 달린 1x2 표, 아래 캡션('A')이 달린 수식")
+def _captions(h: Hancom) -> None:
+    table(h, 1, 2, ["칸 글"])
+    h.app.SetPosBySet(tables(h)[0].GetAnchorPos(0))
+    h.app.FindCtrl()
+    h.run("ShapeObjAttachCaption")  # "표 1" and the cursor after it
+    h.type("표 캡션")
+    leave_object(h)
+    h.type("\n")
+    h.execute("EquationCreate", "HEqEdit", String="(a+b) ^{2} =a ^{2} +2ab+b ^{2}", BaseUnit=1000)
+    h.run("ShapeObjAttachCaption")
+    h.type("A")
+    leave_object(h)
 
 
 @recipe("shapes", "글상자('상자 글'), 사각형, 선, 타원: 모두 글자처럼 취급, 80 x 40 mm 안팎")
@@ -265,14 +353,18 @@ def _chart(h: Hancom) -> None:
     leave_object(h)
 
 
-@recipe("runs", "한 문단 안의 여러 글자 모양: 보통, 굵게, 기울임, 14 pt 빨강, 밑줄")
+@recipe(
+    "runs", "한 문단 안의 여러 글자 모양: 보통, 굵게, 기울임, 14 pt 빨강, 밑줄, 취소선, 가운데 밑줄"
+)
 def _runs(h: Hancom) -> None:
     h.type("보통 ")
     for values, text in (
         ({"Bold": 1}, "굵게 "),
         ({"Bold": 0, "Italic": 1}, "기울임 "),
         ({"Italic": 0, "Height": 1400, "TextColor": rgb("#FF0000")}, "크고 빨강 "),
-        ({"Height": 1000, "TextColor": 0, "UnderlineType": 1}, "밑줄"),
+        ({"Height": 1000, "TextColor": 0, "UnderlineType": 1}, "밑줄 "),
+        ({"UnderlineType": 0, "StrikeOutType": 1}, "취소선 "),
+        ({"StrikeOutType": 0, "UnderlineType": 2}, "가운데 밑줄"),
     ):
         char(h, **values)
         h.type(text)
@@ -293,6 +385,36 @@ def _lists(h: Hancom) -> None:
     h.run("PutParaNumber")  # off
     h.run("PutOutlineNumber")
     h.type("개요 문단")
+
+
+@recipe(
+    "lists_numbered",
+    "문단 번호 세 수준: 각 문단의 글이 한컴이 그리는 번호(1, 2, 2-1, 3-2-1 …), 보통 문단 뒤 "
+    "이어지는 5, 글머리표 셋",
+)
+def _lists_numbered(h: Hancom) -> None:
+    h.type("번호 목록\n")
+    h.run("PutParaNumber")
+    level = 0
+    for text in ("1", "2", "2-1", "3", "3-1", "3-2", "3-2-1", "3-2-2", "3-2-3", "4"):
+        want = text.count("-")
+        while level < want:
+            h.run("ParaNumberBulletLevelDown")
+            level += 1
+        while level > want:
+            h.run("ParaNumberBulletLevelUp")
+            level -= 1
+        h.type(text + "\n")
+    while level:
+        h.run("ParaNumberBulletLevelUp")
+        level -= 1
+    h.run("PutParaNumber")  # off
+    h.type("사이 문단\n")
+    h.run("PutParaNumber")
+    h.type("5\n")
+    h.run("PutParaNumber")
+    h.run("PutBullet")
+    h.type("글머리 1\n글머리 2\n글머리 3")
 
 
 @recipe("page_setup", "B4 가로, 여백 20/20/15/15/10/10 mm, 쪽 번호 아래 가운데, 2쪽")
@@ -332,22 +454,29 @@ LINES = (
     "바꾸어 국민 누구나 무료 프로그램으로 열람할 수 있도록 할 계획이다. ",
     "이번 조치는 특정 소프트웨어에 대한 의존을 줄이고 문서의 장기 보존성을 높이기 위한 것으로, "
     "Open Document Format and HWPX 2024 standards will apply to 1,234 agencies. ",
+    "□ 추진 배경: 「전자정부법」 제18조에 따라 행정기관은 전자문서를 표준 형식으로 작성·보관해야 "
+    "하며(2025. 3. 1. 시행), 위반 시 개선을 권고한다. ",
+    "○ 점검 대상은 중앙행정기관 45곳과 지방자치단체 243곳(광역 17, 기초 226)이며 점검 기간은 "
+    "2026년 1월부터 6월까지이다. ",
+    "The quick brown fox jumps over the lazy dog; 1234567890 — a short Latin paragraph with "
+    "punctuation, numbers (12.5%) and e-mail addresses like office@example.go.kr. ",
 )
 
 
-@recipe("linebreak", "여러 줄로 나뉘는 문단들: 본문 10 pt, 12 pt 굵게, 양쪽/왼쪽 정렬, 들여쓰기")
+@recipe("linebreak", "여러 줄로 나뉘는 문단 40개: 글자 크기 9-14 pt, 굵게, 정렬·들여쓰기·왼쪽 여백")
 def _linebreak(h: Hancom) -> None:
-    for i in range(8):
+    sizes = (1000, 1200, 900, 1400, 1100)
+    for i in range(40):
         if i:
             h.type("\n")
-        if i % 4 == 1:
-            char(h, Height=1200, Bold=1)
-        elif i % 4 == 2:
-            char(h, Height=1000, Bold=0)
-            para(h, AlignType=1, Indentation=2000)
-        elif i % 4 == 3:
-            para(h, AlignType=0, Indentation=0, LeftMargin=4000)
-        h.type(LINES[i % 2] * (1 + i % 3))
+        char(h, Height=sizes[i % 5], Bold=int(i % 7 == 3))
+        para(
+            h,
+            AlignType=(1, 0, 1, 3)[i % 4],  # Hancom's codes: 0 justify, 1 left, 3 centre
+            Indentation=(0, 2000, -2000, 0, 1000)[i % 5],
+            LeftMargin=(0, 0, 4000, 0, 8000, 0)[i % 6],
+        )
+        h.type(LINES[i % 5] * (1 + i % 3))
 
 
 # -- recipes: rows and columns Hancom inserts (tests/test_table_rows.py) --------------------
@@ -448,6 +577,42 @@ def _resaved_recipes() -> None:
 _resaved_recipes()
 
 
+# -- personal data --------------------------------------------------------------------------
+
+_META = re.compile(
+    r'(<opf:meta name="(?:creator|lastsaveby|CreatedDate|ModifiedDate|date)" content="text")'
+    r">([^<]*)</opf:meta>"
+)
+
+
+def scrub(hwpx: Path, hwp: Path) -> None:
+    """Take the author (Hancom's user name) and the dates out of a saved pair, leaving the
+    rest as Hancom wrote it: HWPX content.hpf metadata emptied (other parts byte for byte),
+    the name overwritten in place in the HWP summary stream (same length, the compound file
+    is not rewritten)."""
+    src = zipfile.ZipFile(hwpx)
+    hpf = src.read("Contents/content.hpf").decode("utf-8")
+    names = {v for k, v in re.findall(r'name="(creator|lastsaveby)" content="text">([^<]*)<', hpf)}
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as z:
+        for info in src.infolist():
+            data = src.read(info)
+            if info.filename == "Contents/content.hpf":
+                data = _META.sub(r"\1/>", hpf).encode("utf-8")
+            z.writestr(copy.copy(info), data)
+    src.close()
+    hwpx.write_bytes(out.getvalue())
+    ole = olefile.OleFileIO(str(hwp), write_mode=True)
+    stream = "\x05HwpSummaryInformation"
+    if ole.exists(stream):
+        data = ole.openstream(stream).read()
+        for name in filter(None, names):
+            raw = name.encode("utf-16-le")
+            data = data.replace(raw, ("x" * len(name)).encode("utf-16-le"))
+        ole.write_stream(stream, data)
+    ole.close()
+
+
 # -- main -------------------------------------------------------------------------------------
 
 
@@ -474,9 +639,11 @@ def main(patterns: list[str]) -> None:
                 if not h.open(seed):
                     sys.exit(f"{name}: Hancom did not open its seed")
             r.build(h)
+            h.layout()
             for ext in (".hwp", ".hwpx"):
                 if not h.save(OUT / f"{name}{ext}"):
                     sys.exit(f"{name}: Hancom did not save {ext}")
+            scrub(OUT / f"{name}.hwpx", OUT / f"{name}.hwp")
             manifest[name] = {"about": r.about, "hancom": h.version}
             print(f"{name}: {h.pages} page(s)")
     finally:

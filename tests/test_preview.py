@@ -104,10 +104,9 @@ def _build_in(fmt):
 _CORPUS = hwpx_files()
 
 
-@pytest.mark.skipif(not _CORPUS, reason="corpus not fetched")
 def test_preview_matches_hancom_on_the_corpus():
-    """Calibration: our preview equals the one Hancom saved for most corpus files (91% when
-    written; the rest differ in how Hancom drops some empty paragraphs)."""
+    """Calibration: our preview equals the one Hancom saved for most fixtures (80 of 81; 91%
+    of the old corpus: the rest differ in how Hancom drops some empty paragraphs)."""
     same = total = 0
     for path in _CORPUS:
         try:
@@ -118,13 +117,12 @@ def test_preview_matches_hancom_on_the_corpus():
             continue
         total += 1
         same += mine == saved
-    assert total > 1000
-    assert same / total > 0.88
+    assert total == len(_CORPUS)
+    assert same / total > 0.95
 
 
-@pytest.mark.skipif(not hwp_files(), reason="corpus not fetched")
 def test_hwp5_preview_matches_hancom_on_the_corpus():
-    """Calibration for HWP 5 (92% exact when written)."""
+    """Calibration for HWP 5 (80 of 81 fixtures; 92% of the old corpus)."""
     from pyhangeul.hwp5.preview import preview_text as hwp5_preview
 
     same = total = 0
@@ -139,8 +137,8 @@ def test_hwp5_preview_matches_hancom_on_the_corpus():
             continue
         total += 1
         same += mine == saved
-    assert total > 100
-    assert same / total > 0.88
+    assert total == len(hwp_files())
+    assert same / total > 0.95
 
 
 @pytest.mark.parametrize("fmt", ["hwp", "hwpx"])

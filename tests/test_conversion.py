@@ -1,4 +1,5 @@
-"""HWP 5 → HWPX conversion: Hancom pairs, the whole corpus, independent readers, the API."""
+"""HWP 5 → HWPX conversion: Hancom pairs (fixtures Hancom saved in both formats), all fixtures,
+Hancom's reading, the API."""
 
 import difflib
 import io
@@ -20,14 +21,14 @@ from pyhangeul.errors import PyHangeulError, UnsupportedFileError
 from pyhangeul.hwp5.file import Hwp5File
 from pyhangeul.hwp5.tags import Tag
 
-from .corpus import REFERENCES, hwp_files, params
+from .corpus import hwp_files, params
+from .fixtures import fixture, pair_params, pairs
 from .hancom import needs_hancom, resave, summary
 from .independent import independent_open
 from .test_corpus_edit import _edit
 from .test_picture import png
 
 HP = "{http://www.hancom.co.kr/hwpml/2011/paragraph}"
-PAIRS = REFERENCES / "hwp2hwpx" / "test"
 _SINGLE = frozenset((0, 10, 13, 24, 25, 26, 27, 28, 29, 30, 31))
 
 
@@ -113,24 +114,15 @@ def _score(a, b, tot: list[int]) -> None:
             tot[1] += (i2 - i1) + (j2 - j1)
 
 
-def _pairs() -> list:
-    if not PAIRS.is_dir():
-        return []
-    return sorted(
-        p for p in PAIRS.iterdir() if (p / "from.hwp").exists() and (p / "from.hwpx").exists()
-    )
-
-
-@pytest.mark.parametrize("pair", params(_pairs()))
+@pytest.mark.parametrize("pair", pair_params())
 def test_hancom_pair(pair):
     """Same text as Hancom's own HWPX in every part; attributes close to Hancom's."""
-    got = convert(pair / "from.hwp")
+    _, hwp, hwpx = pair
+    got = convert(hwp)
     assert got.warnings == []
-    expected = (pair / "from.hwpx").read_bytes()
+    expected = hwpx.read_bytes()
     assert _part_texts(got.data) == _part_texts(expected)
     exp_zip, got_zip = zipfile.ZipFile(io.BytesIO(expected)), zipfile.ZipFile(io.BytesIO(got.data))
-    # The pairs were saved by Hancom 2014 (xml 1.4); we write the 2022+ form (secPr in its
-    # own run, ten numbering levels, textDir), so a few attributes differ by design.
     for part, floor in (("Contents/header.xml", 0.9), ("Contents/section0.xml", 0.8)):
         tot = [0, 0]
         _score(
@@ -142,13 +134,10 @@ def test_hancom_pair(pair):
 
 
 def test_hancom_pairs_overall_attribute_match():
-    pairs = _pairs()
-    if not pairs:
-        pytest.skip("corpus not fetched")
     tot = [0, 0]
-    for pair in pairs:
-        exp = zipfile.ZipFile(pair / "from.hwpx")
-        got = zipfile.ZipFile(io.BytesIO(convert(pair / "from.hwp").data))
+    for _, hwp, hwpx in pairs():
+        exp = zipfile.ZipFile(hwpx)
+        got = zipfile.ZipFile(io.BytesIO(convert(hwp).data))
         for name in exp.namelist():
             if name.startswith("Contents/") and name.endswith(".xml") and name in got.namelist():
                 _score(
@@ -159,19 +148,23 @@ def test_hancom_pairs_overall_attribute_match():
     assert tot[0] / tot[1] >= 0.98, tot
 
 
-def test_text_art_and_picture_effects_as_hancom_writes_them():
-    if not PAIRS.is_dir():
-        pytest.skip("corpus not fetched")
+def test_objects_as_hancom_writes_them():
+    """Whole pictures (effects, border, child order), shapes and equations converted from
+    Hancom's HWP are the elements of Hancom's HWPX of the same document (#41)."""
 
     def element(data: bytes, tag: str) -> list[bytes]:
         root = etree.fromstring(zipfile.ZipFile(io.BytesIO(data)).read("Contents/section0.xml"))
         return [etree.tostring(e) for e in root.iter(HP + tag)]
 
-    # whole pictures (colour inversion, border, child order) and the shear-shadowed
-    # rectangle's outer margin (#41)
-    for name, tag in (("textart", "textart"), ("picture", "pic"), ("rectangle", "rect")):
-        exp = element((PAIRS / name / "from.hwpx").read_bytes(), tag)
-        assert exp and element(convert(PAIRS / name / "from.hwp").data, tag) == exp
+    for name, tag in (
+        ("resaved_picture", "pic"),
+        ("shapes", "rect"),
+        ("shapes", "line"),
+        ("shapes", "ellipse"),
+        ("equation", "equation"),
+    ):
+        exp = element(fixture(name, "hwpx").read_bytes(), tag)
+        assert exp and element(convert(fixture(name, "hwp")).data, tag) == exp, (name, tag)
 
 
 # -- the whole corpus ---------------------------------------------------------------
@@ -185,9 +178,8 @@ def test_corpus_converts_without_loss(path):
         pytest.skip("unsupported")
     result = convert(path.read_bytes())  # validates
     assert result.warnings == []
-    largest = max(i.file_size for i in zipfile.ZipFile(io.BytesIO(result.data)).infolist())
-    if largest < 64 * 2**20:  # python-hwpx refuses bigger XML parts (a security limit)
-        independent_open("hwpx", result.data)
+    # an HWP chart is converted as the OLE object it is stored as; Hancom makes it hp:chart (#76)
+    independent_open("hwpx", result.data, ignore=("shapes",) if path.stem == "chart" else ())
     missing = _hwp5_chars(f) - _hwpx_chars(result.data)
     assert not missing, "".join(chr(c) for c in list(missing)[:40])
     if path.stat().st_size > 2_000_000:

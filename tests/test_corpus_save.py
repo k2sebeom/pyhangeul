@@ -1,7 +1,6 @@
 """Open → save → reopen over the whole corpus (tier-1 write verification)."""
 
 import io
-import sys
 import zipfile
 
 import olefile
@@ -12,7 +11,9 @@ from pyhangeul.hwp5.cfb_check import check_compound_file
 from pyhangeul.hwp5.file import Hwp5File
 from pyhangeul.hwpx.package import HwpxPackage
 
-from .corpus import REFERENCES, hwp_files, hwpx_files, params, skip_read_only
+from .corpus import hwp_files, hwpx_files, params, skip_read_only
+from .hancom import needs_hancom
+from .independent import independent_open
 
 pytestmark = pytest.mark.corpus
 
@@ -69,23 +70,10 @@ def test_hwpx_save_preserves_parts(path):
         assert z.read(name) == src.read(name), name
 
 
-def _python_hwpx():
-    pytest.importorskip("lxml")
-    sys.path.insert(0, str(REFERENCES / "python-hwpx" / "src"))
-    try:
-        from hwpx import HwpxDocument
-    except ImportError:
-        pytest.skip("python-hwpx submodule not available")
-    return HwpxDocument
-
-
-@pytest.mark.parametrize("path", params(hwpx_files()[:200]))
-def test_hwpx_saved_file_opens_in_python_hwpx(path):
-    """Cross-check with an independent implementation (only if the original opens)."""
-    doc_cls = _python_hwpx()
+@needs_hancom
+@pytest.mark.parametrize("path", params(hwpx_files()))
+def test_hwpx_saved_file_opens_in_hancom(path):
+    """The package pyhangeul writes back is one Hancom opens and reads alike."""
     pkg = _open(HwpxPackage, path)
-    try:
-        doc_cls.open(str(path))
-    except Exception:
-        pytest.skip("python-hwpx cannot open the original either")
-    doc_cls.open(io.BytesIO(pkg.to_bytes()))
+    # pyhangeul reads the chart in Hancom's HWP save as an OLE object (#76)
+    independent_open("hwpx", pkg.to_bytes(), ignore=("shapes",) if path.stem == "chart" else ())

@@ -1,16 +1,12 @@
-import importlib.util
-import io
 import sys
-import zipfile
 
-import olefile
 import pytest
 
 import pyhangeul
-from pyhangeul.hwp5.cfb_check import check_compound_file
 from pyhangeul.units import pt
 
-from .corpus import REFERENCES, ROOT
+from .corpus import ROOT
+from .independent import independent_open
 
 
 @pytest.mark.parametrize("fmt", ["hwp", "hwpx"])
@@ -48,18 +44,7 @@ def _build(fmt):
 @pytest.mark.parametrize("fmt", ["hwp", "hwpx"])
 def test_build_from_blank_and_reread(fmt):
     data = _build(fmt).to_bytes()
-    if fmt == "hwp":
-        assert check_compound_file(data) == []
-        olefile.OleFileIO(io.BytesIO(data))
-    else:
-        z = zipfile.ZipFile(io.BytesIO(data))
-        assert z.infolist()[0].filename == "mimetype"
-        src = REFERENCES / "python-hwpx" / "src"
-        if src.is_dir() and importlib.util.find_spec("lxml"):
-            sys.path.insert(0, str(src))
-            from hwpx import HwpxDocument
-
-            HwpxDocument.open(io.BytesIO(data))
+    independent_open(fmt, data)
     d = pyhangeul.open(data)
     assert d.validate() == []
     assert d.text.split("\n") == [
@@ -83,11 +68,12 @@ def test_both_formats_build_the_same_document():
         ]
 
 
-@pytest.mark.skipif(not (REFERENCES / "hwp2hwpx" / "test").is_dir(), reason="corpus not fetched")
 def test_templates_are_reproducible():
     sys.path.insert(0, str(ROOT / "scripts"))
     import make_templates
 
+    if not make_templates.SRC.is_dir():
+        pytest.skip("template source not here (the templates move to Hancom's blank: #73)")
     tdir = ROOT / "src" / "pyhangeul" / "templates"
     assert make_templates.build_hwp() == (tdir / "blank.hwp").read_bytes()
     assert make_templates.build_hwpx() == (tdir / "blank.hwpx").read_bytes()

@@ -29,3 +29,12 @@ def all_files() -> list[Path]:
 def params(paths: list[Path] | None = None) -> list:
     """Fixture files as pytest params with readable ids."""
     return [pytest.param(p, id=p.name) for p in (all_files() if paths is None else paths)]
+
+
+def pairs() -> list[tuple[str, Path, Path]]:
+    """(name, .hwp, .hwpx) of every fixture: Hancom saved both from one document."""
+    return [(n, DIR / f"{n}.hwp", DIR / f"{n}.hwpx") for n in MANIFEST]
+
+
+def pair_params() -> list:
+    return [pytest.param(p, id=p[0]) for p in pairs()]

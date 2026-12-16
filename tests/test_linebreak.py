@@ -4,8 +4,6 @@ some files as they are, so a long paragraph must be cached as several lines."""
 import copy
 import itertools
 
-import pytest
-
 import pyhangeul
 from pyhangeul._linebreak import Metrics, Unit, soft_breaks
 from pyhangeul.hwp5.document import _metrics
@@ -140,11 +138,10 @@ def _corpus_paragraphs():
             yield d, p, tokens, segs
 
 
-@pytest.mark.skipif(not hwp_files(), reason="corpus not fetched")
 def test_estimate_is_close_to_hancoms_breaks():
-    """Re-wrapping text paragraphs Hancom laid out: the line count is never more than one
-    off (51 corpus paragraphs; government files: 54% of 6,248 paragraphs break exactly
-    where Hancom did, 80% of the lines)."""
+    """Re-wrapping text paragraphs Hancom laid out (43 in the fixtures, most from
+    ``linebreak``): the line count is at most one off for 95% (government files: 54% of
+    6,248 paragraphs break exactly where Hancom did, 80% of the lines)."""
     total = near = 0
     for d, p, tokens, segs in _corpus_paragraphs():
         rec, fmt, info = copy.deepcopy(p.record), p.para_format, d.docinfo

@@ -44,6 +44,11 @@ pyhangeul의 쓰기 경로와 `hwp5/validate.py`는 이 규칙을 지킨다.
 보도자료 HWPX 77건 중 66건). 한컴 뷰어(2024)는 3D 모양에 선을 그리지 않는다(`make-hancom-check.py`의 `strike_3d`, 두 포맷
 PDF 확인). pyhangeul은 3D 계열(13–16)을 취소선 없음으로 읽고, 취소선을 켤 때 3D 모양을 실선(0)으로 바꾼다(#45).
 
+취소선과 밑줄 종류 2: 한컴은 밑줄 없이 취소선을 켠 글자 모양에 밑줄 종류(bit 2–3) 2를 함께 쓴다(`0x40008`). 같은 문서의
+HWPX는 `underline type="NONE"`, `strikeout shape="SOLID"`다. 취소선 비트 없이 밑줄 종류만 2이면(`0x8`) HWPX는
+`underline type="CENTER"`다(한컴 2024, COM으로 만든 `tests/fixtures/hancom/runs`). pyhangeul은 취소선 비트가 켜진 밑줄
+종류 2를 밑줄 없음으로 읽고 변환하며, 밑줄 없는 글에 취소선을 켤 때 2를 함께 쓴다(#75).
+
 pyhangeul은 비율 값을 쓸 때 일곱 언어에 같은 값을 넣는다(보도자료 세 건이 모두 그렇다). 읽을 때는 한글 값을 돌려준다.
 hwp2hwpx 41쌍(한컴이 같은 문서를 두 포맷으로 저장)에서 모든 런의 값이 두 포맷 사이에 같다(테스트).
 
@@ -310,8 +315,9 @@ HWP5 `PrvImage`는 그대로 둔다: 코퍼스의 한컴 저장본은 `PrvText`�
 | 선 종류 | 12번부터 `WAVE`, `DOUBLEWAVE`, `THICK3D`, `THICKREV3D`, `3D`, `REV3D` | OWPML XSD(앞 둘), 한컴 HWPX(나머지) |
 | BinData | 스트림 `BinData/BIN%04X.<ext>`를 확장자까지 맞춰 찾는다(번호가 같은 낡은 스트림이 있음). 압축 여부는 속성 bit 4-5. 연결 파일(종류 0)은 href = 절대 경로, `isEmbeded="0"`인 manifest 항목. 이름은 처음 참조된 순서로 image1…, ole1… | 코퍼스(basicsReport, etc) |
 | 그림 효과 | 플래그 bit 0 그림자, 1 네온, 2 부드러운 가장자리, 3 반사. 블록 길이가 바뀌므로 다 읽어야 `imgDim`이 맞는다. 실수는 float32의 가장 짧은 표기 | hwplib, 한컴 HWPX와 바이트 동일 |
-| 그림 | `hp:pic` 자식 순서: … renderingInfo [lineShape] imgRect imgClip inMargin imgDim img effects. 색 반전 `reverse` = `SHAPE_COMPONENT` 속성 bit 24(그림만; 글상자는 같은 비트를 다른 뜻으로 쓴다). 테두리 `lineShape`는 늘 `outlineStyle="OUTER"`, `alpha` = 그림 정보 뒤 1바이트(테두리 투명도) | 한컴 HWPX(`picture` 쌍), 한컴 뷰어 PDF가 원본과 같다(#41) |
+| 그림 | `hp:pic` 자식 순서: … renderingInfo img [lineShape] imgRect imgClip inMargin imgDim effects(한컴 2024; 한컴 2014의 hwp2hwpx 쌍은 img를 imgDim 뒤에 썼다). 색 반전 `reverse` = `SHAPE_COMPONENT` 속성 bit 24(그림만; 글상자는 같은 비트를 다른 뜻으로 쓴다). 테두리 `lineShape`는 늘 `outlineStyle="OUTER"`, `alpha` = 그림 정보 뒤 1바이트(테두리 투명도) | 한컴 HWPX(`picture` 쌍, 한컴 2024가 다시 저장한 `picture` 쌍과 `resaved_picture`), 한컴 뷰어 PDF가 원본과 같다(#41) |
 | 그림자와 바깥 여백 | HWP5 바깥 여백에는 그림자 폭이 들어가고 HWPX에는 없다. 평행 그림자(1-4): 그림자 쪽 여백에서 오프셋 ± 600을 뺀다. 기울인 그림자(5-10): 왼쪽·오른쪽 여백을 0으로(쌍 하나뿐: `rectangle`, HWP 2749/1133 → HWPX 0/0) | 한컴 HWPX, 한컴 뷰어 PDF(#41) |
+| 변환 행렬의 NaN | 높이 0인 선의 `scaMatrix`처럼 0/0인 값: 한컴은 C 런타임 표기 그대로 `-nan(ind)`(부호 있음) / `nan`으로 쓴다 | 한컴 2024가 COM으로 그린 선(`tests/fixtures/hancom/shapes`) |
 | 글맵시 | `$tat` → `hp:textart`(모양·정렬·글꼴 종류 이름표) | 한컴 HWPX와 바이트 동일 |
 | 글자 겹치기 | 원 모양(circleType≠0)이거나 U+3000으로 시작하면 첫 글자를 뺀다 | 한컴 HWPX, hwp2hwpx |
 | 양식 단추 | `hp:btn`에는 value·backStyle이 없다 | 한컴 HWPX |

@@ -124,6 +124,28 @@ class Hancom:
             shutil.copyfile(target, path)
         return True
 
+    def layout(self, timeout: float = 30.0) -> None:
+        """Wait until Hancom has laid the whole document out. The hidden Hancom lays text out
+        lazily, in the background, and a save holds what is done: an HWP saved too early
+        lacks line segments (PARA_LINE_SEG) and keeps the heights the document came with.
+        Throwaway HWP saves show when every body paragraph has its lines."""
+        from pyhangeul.hwp5.file import Hwp5File
+        from pyhangeul.hwp5.tags import Tag
+
+        end = time.monotonic() + timeout
+        while True:
+            self.app.PageCount  # noqa: B018 - asks Hancom to paginate
+            probe = self._staging(".hwp")
+            if not self.save(probe):
+                raise RuntimeError("Hancom did not save")
+            f = Hwp5File(probe.read_bytes())
+            body = [r for roots in f.sections() for r in roots if r.tag == Tag.PARA_HEADER]
+            if all(r.child(Tag.PARA_LINE_SEG) is not None for r in body):
+                return
+            if time.monotonic() > end:
+                raise RuntimeError("Hancom did not lay the document out in time")
+            time.sleep(0.3)
+
     def new(self) -> None:
         """Close the current document without saving; start a blank one."""
         self.app.Clear(1)
@@ -301,6 +323,7 @@ def resave(path: Path, out_dir: Path) -> Resaved:
         assert h.open(path), f"Hancom does not open {path.name}"
         text, pages = h.text(), h.pages
         out = {}
+        h.layout()
         for ext in (".hwp", ".hwpx"):
             out[ext] = Path(out_dir) / f"{path.stem}.hancom{ext}"
             assert h.save(out[ext]), f"Hancom does not save {path.name} as {ext}"

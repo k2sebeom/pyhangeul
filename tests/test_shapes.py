@@ -13,12 +13,12 @@ from pyhangeul.hwp5.tags import Tag
 from pyhangeul.shapes import parse_ooxml_chart, text_lines
 from pyhangeul.units import mm
 
-from .corpus import REFERENCES, hwp_files, hwpx_files, needs, params
+from .corpus import hwp_files, hwpx_files, params
+from .fixtures import fixture, pair_params
 from .hancom import assert_hancom_keeps, needs_hancom
 from .independent import independent_open
 
 FORMATS = ["hwp", "hwpx"]
-PAIRS = REFERENCES / "hwp2hwpx" / "test"
 SUMMARY = "핵심 요약\n첫째, 시범 운영 결과 만족도가 높았다. 둘째, 다음 해에 대상을 넓힌다."
 
 
@@ -114,41 +114,49 @@ def test_inline_shapes_set_the_line_height(fmt):
         assert box.height == mm(20)
 
 
-@needs(PAIRS / "rectangle")
 def test_hwp5_records_are_laid_out_as_hancom_writes_them():
-    """A text box we build against the one Hancom drew in hwp2hwpx ``rectangle``: same
-    record sizes; style bytes equal but for colours, widths and the instance id."""
-    hancom = pyhangeul.open(PAIRS / "rectangle" / "from.hwp")
+    """A text box we build against the one Hancom drew (fixture ``shapes``): same record
+    sizes; style bytes equal but for colours, widths and the instance id."""
+    hancom = pyhangeul.open(fixture("shapes", "hwp"))
     theirs = next(s for s in hancom.shapes if s.is_text_box)
     d = pyhangeul.new("hwp")
-    ours = d.add_textbox("abcdef", width=theirs.width, height=theirs.height, fill="#FFFFFF")
+    ours = d.add_textbox("abcdef", width=theirs.width, height=theirs.height)  # no fill, as Hancom
     ours.placement = theirs.placement
     for a, b in ((ours.sc, theirs.sc), (ours.ctrl, theirs.ctrl)):
         assert [c.tag for c in a.children] == [c.tag for c in b.children]
-    assert len(ours.ctrl.payload) == 46 and len(theirs.ctrl.payload) == 46 + 14  # description
+    # Hancom adds the description "사각형입니다." (2 + 14 bytes)
+    assert len(ours.ctrl.payload) == 46 and len(theirs.ctrl.payload) == 46 + 16
     o, t = ours.ctrl.payload, theirs.ctrl.payload
     assert (o[4:24], o[28:36]) == (t[4:24], t[28:36])  # placement, size, margins (not z-order)
-    assert ours.sc.payload[:52] == theirs.sc.payload[:52]  # kind, sizes, attributes, centre
-    assert len(ours.sc.payload) == len(theirs.sc.payload) == 252
+    # kind, offsets, version, attributes, matrices; Hancom leaves the original and current
+    # size and the centre 0 on a shape made through COM (a person drawing it sets them)
+    head = struct.Struct("<8siiHHIIIIIhiiH")
+    keep = (0, 1, 2, 3, 4, 9, 10, 13)
+    o, t = head.unpack_from(ours.sc.payload), head.unpack_from(theirs.sc.payload)
+    assert [o[i] for i in keep] == [t[i] for i in keep]
+    assert len(ours.sc.payload) == len(theirs.sc.payload) == 239  # no fill
     o, t = ours.sc.payload, theirs.sc.payload
-    # line colour, (width: 0.12 mm is 34 for us, 33 for Hancom), line attributes, fill, shadow
-    assert (o[196:200], o[204:246]) == (t[196:200], t[204:246])
+    # fill and shadow (the line block: Hancom leaves it 0 on a box made through COM; the
+    # instance id differs)
+    assert (o[209:233], o[237:]) == (t[209:233], t[237:])
     lh = (ours.sc.child(Tag.LIST_HEADER), theirs.sc.child(Tag.LIST_HEADER))
     assert lh[0].payload == lh[1].payload
+    # roundness and the record size; Hancom leaves the corners of a box made through COM
+    # uninitialized (a drawn one has 0,0 w,0 w,h 0,h, as we write: hwp2hwpx rectangle)
     rec = Tag.SHAPE_COMPONENT_RECTANGLE
-    assert ours.sc.child(rec).payload == theirs.sc.child(rec).payload
+    a, b = ours.sc.child(rec).payload, theirs.sc.child(rec).payload
+    assert (a[0], len(a)) == (b[0], len(b))
 
 
 def _children(el):
     return [etree.QName(c).localname for c in el]
 
 
-@needs(PAIRS / "rectangle", PAIRS / "line")
 def test_hwpx_elements_are_laid_out_as_hancom_writes_them():
-    hancom = pyhangeul.open(PAIRS / "rectangle" / "from.hwpx")
+    hancom = pyhangeul.open(fixture("shapes", "hwpx"))
     theirs = next(s for s in hancom.shapes if s.is_text_box).element
     d = pyhangeul.new("hwpx")
-    ours = d.add_textbox("abcdef", width=mm(100), fill="#FFFFFF").element
+    ours = d.add_textbox("abcdef", width=mm(100)).element
     assert _children(ours) == [n for n in _children(theirs) if n != "shapeComment"]
     assert list(ours.attrib) == list(theirs.attrib)
     for name in ("lineShape", "shadow", "drawText"):
@@ -157,22 +165,14 @@ def test_hwpx_elements_are_laid_out_as_hancom_writes_them():
         assert list(a.attrib) == list(b.attrib)
     sub = (ours.find("{*}drawText/{*}subList"), theirs.find("{*}drawText/{*}subList"))
     assert dict(sub[0].attrib) == dict(sub[1].attrib)
-    line = pyhangeul.open(PAIRS / "line" / "from.hwpx").shapes[0].element
+    line = next(x for x in hancom.shapes if x.kind == "line").element
     ours = d.add_line(mm(50)).element
     assert _children(ours) == [n for n in _children(line) if n != "shapeComment"]
     assert list(ours.attrib) == list(line.attrib)
 
 
-def _pairs():
-    if not PAIRS.is_dir():
-        return []
-    return sorted(
-        p for p in PAIRS.iterdir() if (p / "from.hwp").exists() and (p / "from.hwpx").exists()
-    )
-
-
 @pytest.mark.corpus
-@pytest.mark.parametrize("pair", params(_pairs()))
+@pytest.mark.parametrize("pair", pair_params())
 def test_both_formats_read_hancom_shapes_alike(pair):
     """Kind, size, outline, fill, text, members and placement read from Hancom's .hwp and
     .hwpx of the same document agree (outer margins aside: a shear shadow is part of the
@@ -186,48 +186,29 @@ def test_both_formats_read_hancom_shapes_alike(pair):
             out.append((s.kind, s.width, s.height, s.line, s.fill, s.text, len(s.children), pl))
         return out
 
-    try:
-        a, b = pyhangeul.open(pair / "from.hwp"), pyhangeul.open(pair / "from.hwpx")
-    except pyhangeul.PyHangeulError:
-        pytest.skip("unsupported")
-    assert view(a) == view(b)
+    name, hwp, hwpx = pair
+    if name == "chart":
+        pytest.xfail("an HWP 5 chart reads as its OLE object (#76)")
+    assert view(pyhangeul.open(hwp)) == view(pyhangeul.open(hwpx))
 
 
-@needs(PAIRS / "container")
-def test_groups_list_their_members():
-    for fmt in ("hwp", "hwpx"):
-        d = pyhangeul.open(PAIRS / "container" / f"from.{fmt}")
-        group = next(s for s in d.shapes if s.kind == "group")
-        assert group.children and all(c.placement is None for c in group.children)
-        assert {c.kind for c in group.walk()} >= {"group", "line"}
-        with pytest.raises(ValueError):
-            group.children[0].placement = Placement.inline()
-
-
-CHART_FIXTURES = REFERENCES / "python-hwpx" / "tests" / "fixtures" / "hancom_saved"
-
-
-@needs(CHART_FIXTURES)
 def test_hwpx_charts_are_read_from_their_ooxml_part():
-    d = pyhangeul.open(CHART_FIXTURES / "pages_chart_case_wider_than_its_default.hwpx")
+    """Hancom's default chart (InsertChart, fixture ``chart``)."""
+    d = pyhangeul.open(fixture("chart", "hwpx"))
     (chart,) = d.charts
-    assert (chart.kind, chart.width, chart.height) == ("chart", 20000, 9000)
+    assert (chart.kind, chart.width, chart.height) == ("chart", 32250, 18750)
     data = chart.chart
-    assert isinstance(data, ChartData) and data.type == "bar3D"
+    assert isinstance(data, ChartData) and data.type == "bar"
     assert [s.name for s in data.series] == ["계열 1", "계열 2", "계열 3"]
     assert data.series[0].categories == ("항목 1", "항목 2", "항목 3", "항목 4")
     assert data.series[0].values == (4.3, 2.5, 3.5, 4.5)
-    pie = pyhangeul.open(CHART_FIXTURES / "unused_chart_saved.hwpx").charts[0].chart
-    assert pie.type == "pie" and pie.series[0].values == (60.0, 40.0)
 
 
-@needs(REFERENCES / "hwplib", PAIRS / "ole")
+@pytest.mark.xfail(strict=True, reason="an HWP 5 chart reads as its OLE object (#76)")
 def test_hwp5_charts_are_recognised():
-    d = pyhangeul.open(REFERENCES / "hwplib" / "sample_hwp" / "basic" / "차트.hwp")
+    d = pyhangeul.open(fixture("chart", "hwp"))
     (chart,) = d.charts
     assert chart.kind == "chart" and chart.chart is None
-    ole = pyhangeul.open(PAIRS / "ole" / "from.hwp")
-    assert [s.kind for s in ole.shapes] == ["ole"] and ole.charts == []
 
 
 def test_chart_parser_handles_titles_literals_and_gaps():

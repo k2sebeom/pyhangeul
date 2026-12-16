@@ -1,4 +1,4 @@
-"""Run the HWP 5 reader over every sample in references/."""
+"""Run the HWP 5 reader over every Hancom-written fixture."""
 
 import re
 from collections import Counter
@@ -64,3 +64,31 @@ def test_text_covers_preview(path):
     want = _chars(preview)
     covered = sum((want & _chars(text)).values()) / sum(want.values())
     assert covered >= 0.99
+
+
+def _broken(data: bytes, how: str) -> bytes:
+    """A Hancom-written HWP 5 file damaged in one way."""
+    import random
+
+    if how.startswith("cut"):
+        return data[: len(data) * int(how[3:]) // 100]
+    rng = random.Random(len(data))
+    b = bytearray(data)
+    start = 512 if how == "flip-body" else 0  # past the compound file header
+    for _ in range(64):
+        b[rng.randrange(start, len(b))] ^= 0xFF
+    return bytes(b)
+
+
+@pytest.mark.parametrize("how", ["cut10", "cut50", "cut90", "flip", "flip-body"])
+@pytest.mark.parametrize("path", params(hwp_files()[::5]))
+def test_broken_inputs_fail_cleanly(path, how, tmp_path):
+    """Damaged files must either read or raise a pyhangeul error — never crash."""
+    import contextlib
+
+    from pyhangeul.errors import PyHangeulError
+
+    bad = tmp_path / "bad.hwp"
+    bad.write_bytes(_broken(path.read_bytes(), how))
+    with contextlib.suppress(PyHangeulError):
+        pyhangeul.extract_text(bad)

@@ -10,12 +10,11 @@ from pyhangeul.hwp5.tags import Tag, ctrl_id_str
 from pyhangeul.hwp5.text import Kind, decode_para_text
 from pyhangeul.model import PageType
 
-from .corpus import REFERENCES
+from .fixtures import fixture
 from .hancom import assert_hancom_keeps, needs_hancom
 from .independent import independent_open
 
 FORMATS = ["hwp", "hwpx"]
-HANCOM = REFERENCES / "hwp2hwpx" / "test" / "header_footer"
 
 
 def _build(fmt):
@@ -197,10 +196,9 @@ def test_hwpx_validator_catches_broken_headers():
     assert "footer has no paragraphs" in str(e.value)
 
 
-@pytest.mark.skipif(not HANCOM.is_dir(), reason="corpus not fetched")
 @pytest.mark.parametrize("fmt", FORMATS)
 def test_edit_hancom_headers(fmt):
-    d = pyhangeul.open(HANCOM / f"from.{fmt}")
+    d = pyhangeul.open(fixture("header_footer", fmt))
     assert _summary(d) == [
         ("header", PageType.BOTH, "Header"),
         ("header", PageType.ODD, "header2"),
