@@ -8,6 +8,7 @@ from pyhangeul.model import CharFormat, Emphasis, Fonts
 from .corpus import REFERENCES, needs
 from .independent import independent_open
 from .oracles import java_available, java_read_results
+from .parts import replace_in
 
 FORMATS = ["hwp", "hwpx"]
 NEW = dict(
@@ -199,3 +200,38 @@ def test_add_run_follows_hancom_files_alike_in_both_formats():
                 assert x.add_run("추가").char_format == y.add_run("추가").char_format, d
                 compared += 1
     assert compared >= 20
+
+
+def test_hwp5_3d_strike_shape_is_no_strikeout():
+    """Hancom keeps strikeout bits 18-20 set with the 3D line shape (15) on char shapes
+    that show no strikeout (#45): that reads as no strike; turning strike on makes the line
+    solid, so it is drawn."""
+    d = pyhangeul.new("hwp")
+    d.add_paragraph("자리 표시")
+    run = _run(d)
+    cs = d.docinfo.char_shapes[run.char_shape_id]
+    cs.set_field(18, 20, 1)
+    cs.set_field(26, 29, 15)
+    assert not run.char_format.strike
+    run.strike = True
+    back = pyhangeul.open(d.to_bytes())
+    run = _run(back)
+    assert run.char_format.strike
+    assert back.docinfo.char_shapes[run.char_shape_id].field(26, 29) == 0
+
+
+def test_hwpx_3d_strike_shape_is_no_strikeout():
+    """HWPX: Hancom writes <hh:strikeout shape="3D"> on char shapes with no strikeout."""
+    d = pyhangeul.new("hwpx")
+    d.add_paragraph("자리 표시")
+    data = replace_in(
+        d.to_bytes(),
+        "Contents/header.xml",
+        b'<hh:strikeout shape="NONE"',
+        b'<hh:strikeout shape="3D"',
+    )
+    back = pyhangeul.open(data)
+    run = _run(back)
+    assert not run.char_format.strike
+    run.strike = True
+    assert _run(pyhangeul.open(back.to_bytes())).char_format.strike

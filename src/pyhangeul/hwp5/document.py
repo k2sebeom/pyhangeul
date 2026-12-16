@@ -127,6 +127,10 @@ _DEFINITION_CTRLS = frozenset(
     make_ctrl_id(n) for n in ("secd", "cold", "pgnp", "head", "foot", "nwno", "pghd", "pgct")
 )
 _UNDERLINE = {0: Underline.NONE, 1: Underline.BOTTOM, 2: Underline.CENTER, 3: Underline.TOP}
+# CHAR_SHAPE strikeout line shape (attr bits 26-29): 0-12 are lines (solid … double wave);
+# 13-16 are the 3D shapes, which Hancom keeps on char shapes that have no strikeout (#45).
+_STRIKE_SHAPE = (26, 29)
+_LAST_STRIKE_LINE = 12
 
 
 class DocInfo:
@@ -227,6 +231,8 @@ class DocInfo:
                 cs.set_field(2, 3, {v: k for k, v in _UNDERLINE.items()}[u])
             elif key == "strike":
                 cs.set_field(18, 20, 1 if value else 0)
+                if value and cs.field(*_STRIKE_SHAPE) > _LAST_STRIKE_LINE:
+                    cs.set_field(*_STRIKE_SHAPE, 0)  # solid
             elif key == "superscript":
                 cs.set_bit(CharShape.SUPERSCRIPT, bool(value))
                 if value:
@@ -524,7 +530,7 @@ class DocInfo:
             bold=cs.bit(CharShape.BOLD),
             italic=cs.bit(CharShape.ITALIC),
             underline=_UNDERLINE[cs.field(2, 3)],
-            strike=cs.field(18, 20) != 0,
+            strike=cs.field(18, 20) != 0 and cs.field(*_STRIKE_SHAPE) <= _LAST_STRIKE_LINE,
             superscript=cs.bit(CharShape.SUPERSCRIPT),
             subscript=cs.bit(CharShape.SUBSCRIPT),
             color=color_from_colorref(cs.text_color) or "#000000",

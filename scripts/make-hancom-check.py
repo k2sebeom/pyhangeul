@@ -281,6 +281,30 @@ def char_format_doc(fmt):
     )
 
 
+def strike_3d_doc(fmt):
+    """Hancom keeps the 3D strikeout shape on char shapes that show no strikeout (#45)."""
+    from pyhangeul._xml import child
+
+    d = pyhangeul.new(fmt)
+    d.paragraphs[0].text = "취소선 3D 자리 표시 확인 문서"
+    d.add_paragraph("이 문단의 글자 모양은 취소선 모양이 3D(자리 표시)다: 선이 없어야 한다")
+    run = d.paragraphs[-1].runs[0]
+    if fmt == "hwp":
+        cs = d.docinfo.char_shapes[run.char_shape_id]
+        cs.set_field(18, 20, 1)
+        cs.set_field(26, 29, 15)
+    else:
+        el = d.header._char_pr(run.element.get("charPrIDRef"))
+        child(el, "strikeout").set("shape", "3D")
+    p = d.add_paragraph("같은 모양에서 ")
+    p.add_run("취소선을 켠 글", strike=True)
+    p.add_run("과 켜지 않은 글")
+    return d, (
+        "둘째 문단에는 취소선이 없다. 셋째 문단은 '취소선을 켠 글'에만 실선 취소선이 있다. "
+        "pyhangeul은 둘째 문단을 취소선 없음으로 읽는다."
+    )
+
+
 def table_format_doc(fmt):
     from pyhangeul import Border, Margins
 
@@ -798,6 +822,7 @@ def main() -> None:
         ("page_setup", page_setup_doc),
         ("landscape", landscape_doc),
         ("char_format", char_format_doc),
+        ("strike_3d", strike_3d_doc),
         ("table_format", table_format_doc),
         ("table_merge", table_merge_doc),
         ("table_rows", table_rows_doc),

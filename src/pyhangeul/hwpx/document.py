@@ -111,6 +111,12 @@ _BULLET_HEAD = {
 }
 _LANG_ATTRS = ("hangul", "latin", "hanja", "japanese", "other", "symbol", "user")
 _UNDERLINE = {u.value: u for u in Underline}
+# strikeout shapes that draw a line; Hancom puts shape="3D" on char shapes with no strikeout
+# (#45). DOUBLE_WAVE is the OWPML schema's spelling, DOUBLEWAVE Hancom's.
+_STRIKE_LINES = frozenset(
+    ("SOLID", "DOT", "DASH", "DASH_DOT", "DASH_DOT_DOT", "LONG_DASH", "CIRCLE", "DOUBLE_SLIM",
+     "SLIM_THICK", "THICK_SLIM", "SLIM_THICK_SLIM", "WAVE", "DOUBLEWAVE", "DOUBLE_WAVE")
+)  # fmt: skip
 # OWPML CharShapeType child order.
 _CHARPR_ORDER = (
     "fontRef", "ratio", "spacing", "relSz", "offset", "italic", "bold", "underline",
@@ -245,7 +251,7 @@ class Header:
                 underline.get("type", "NONE") if underline is not None else "NONE",
                 Underline.NONE,
             ),
-            strike=strike is not None and strike.get("shape", "NONE") != "NONE",
+            strike=strike is not None and strike.get("shape", "NONE") in _STRIKE_LINES,
             superscript=child(el, "supscript") is not None,
             subscript=child(el, "subscript") is not None,
             color=color,

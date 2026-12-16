@@ -37,6 +37,11 @@ pyhangeul의 쓰기 경로와 `hwp5/validate.py`는 이 규칙을 지킨다.
 | 음영 | `shade_color`, 없으면 `0xFFFFFFFF` | `shadeColor`, 없으면 `"none"` |
 | 강조점 | 속성 bit 21–24, 0 없음 … 12 아래 점(hwplib `EmphasisSort`) | `symMark` 이름(`DOT_ABOVE` …), 같은 순서 |
 | 글꼴 | 언어별 FACE_NAME 순번 7개 | `hh:fontRef`의 언어별 `hh:font` id |
+| 취소선 | 속성 bit 18–20 ≠ 0 **이고** 선 모양(bit 26–29)이 0–12(실선 … 이중 물결) | `hh:strikeout shape`가 `SOLID` … `DOUBLEWAVE` |
+
+취소선 자리 표시: 한컴은 취소선 없는 글자 모양에도 bit 18–20을 켜고 선 모양 15(3D)를 둔다(HWPX `shape="3D"`, 2026년
+보도자료 HWPX 77건 중 66건). 한컴 뷰어(2024)는 3D 모양에 선을 그리지 않는다(`make-hancom-check.py`의 `strike_3d`, 두 포맷
+PDF 확인). pyhangeul은 3D 계열(13–16)을 취소선 없음으로 읽고, 취소선을 켤 때 3D 모양을 실선(0)으로 바꾼다(#45).
 
 pyhangeul은 비율 값을 쓸 때 일곱 언어에 같은 값을 넣는다(보도자료 세 건이 모두 그렇다). 읽을 때는 한글 값을 돌려준다.
 hwp2hwpx 41쌍(한컴이 같은 문서를 두 포맷으로 저장)에서 모든 런의 값이 두 포맷 사이에 같다(테스트).

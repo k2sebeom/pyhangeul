@@ -9,6 +9,7 @@ from pyhangeul.units import mm
 
 from .independent import independent_open
 from .oracles import java_available, java_read_results
+from .parts import rewrite_hwpx
 
 FORMATS = ["hwp", "hwpx"]
 WIDTHS = [mm(20), mm(43), mm(21), mm(20), mm(20), mm(24)]
@@ -194,18 +195,6 @@ def test_validator_flags_missing_border_fill(fmt):
     assert any("999" in p for p in d.validate())
 
 
-def _rewrite_hwpx(data: bytes, name: str, edit) -> bytes:
-    import io
-    import zipfile
-
-    src, out = zipfile.ZipFile(io.BytesIO(data)), io.BytesIO()
-    with zipfile.ZipFile(out, "w") as z:
-        for info in src.infolist():
-            body = src.read(info)
-            z.writestr(info, edit(body) if info.filename == name else body)
-    return out.getvalue()
-
-
 @pytest.mark.parametrize("alpha", ["#FF000000", "#A10FCA0"])
 def test_hwpx_colours_with_an_alpha_byte_read_as_none(alpha):
     """Hancom puts a non-zero alpha byte in front of a COLORREF (#44): such a colour reads
@@ -225,7 +214,7 @@ def test_hwpx_colours_with_an_alpha_byte_read_as_none(alpha):
             xml = xml.replace(c, alpha.encode())
         return xml
 
-    back = pyhangeul.open(_rewrite_hwpx(data, "Contents/header.xml", edit))
+    back = pyhangeul.open(rewrite_hwpx(data, "Contents/header.xml", edit))
     cell = back.tables[0].cell(0, 0)
     assert cell.fill is None
     assert cell.borders.top.color == "#000000"
