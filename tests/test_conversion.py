@@ -386,3 +386,20 @@ def test_java_oracle_reads_converted_document(tmp_path):
     assert [t[:5] for t in a.tables] == [t[:5] for t in b.tables]
     assert a.paras == b.paras and a.chars == b.chars
     assert [hf[2] for hf in a.headers_footers] == [hf[2] for hf in b.headers_footers]
+
+
+def test_odd_negative_margin_in_char_units():
+    """An odd margin converts to CHAR units, case value floored as Hancom writes it (a
+    default of -399 is case -200): truncating made -945 fail validation (#61)."""
+    d = pyhangeul.new("hwp")
+    p = d.add_paragraph("내어쓰기", indent=-1000)
+    rec = d.docinfo._para_shape_records()[p.para_shape_id]
+    payload = bytearray(rec.payload)
+    struct.pack_into("<i", payload, 12, -945)  # an odd raw value, as Hancom may store it
+    rec.payload = bytes(payload)
+    d.docinfo.__dict__.pop("_pf_cache", None)
+    src = d.to_bytes(validate=False)
+    out = pyhangeul.open(convert(src).data)
+    assert out.validate() == []
+    want = pyhangeul.open(src).paragraphs[-1].para_format.indent
+    assert out.paragraphs[-1].para_format.indent == want == -473  # -945 / 2, floored

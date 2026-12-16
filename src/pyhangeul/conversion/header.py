@@ -483,7 +483,8 @@ def _para_pr(r: Record, pid: int) -> str:
             return el(
                 tag,
                 [
-                    ("value", x if div == 1 else int(x / div)),
+                    # floor, as Hancom: default -399 is case -200 (2·case + 1, #61)
+                    ("value", x if div == 1 else x // div),
                     ("unit", "CHAR" if div != 1 and x % 2 else "HWPUNIT"),
                 ],
             )
