@@ -2613,6 +2613,11 @@ class HwpxShape(ShapeMixin, _SubList, _Placed):
         return id(self.element)
 
     @property
+    def picture(self) -> HwpxPicture | None:
+        """For a picture (a member of a group), the picture with its image; else None."""
+        return HwpxPicture(self.doc, self.element) if self.kind == "picture" else None
+
+    @property
     def kind(self) -> str:
         """ "line", "rect", "ellipse", "arc", "polygon", "curve", "connector", "group",
         "picture", "ole", "chart", "textart" … (see ``shapes.KINDS``)."""

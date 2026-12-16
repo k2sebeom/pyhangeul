@@ -27,7 +27,7 @@ from .model import Align, Underline
 
 _HEADING = re.compile(r"^(?:개요|Outline)\s*(\d+)$")
 _ORDERED = re.compile(r"^\d+[.)]$")
-_MD_SPECIAL = re.compile(r"([\\`*_\[\]<>|])")
+_MD_SPECIAL = re.compile(r"([\\`*_\[\]<>|~])")
 _IMAGE_TYPES = {"png": "png", "jpg": "jpeg", "jpeg": "jpeg", "gif": "gif", "bmp": "bmp"}
 
 
@@ -234,7 +234,9 @@ class _Markdown:
     def shape(self, shape) -> str:
         blocks = []
         for s in shape.walk():
-            if s.is_text_box:
+            if s.kind == "picture" and s.picture is not None:  # a picture in a group
+                blocks.append(self.picture(s.picture))
+            elif s.is_text_box:
                 inner = "\n\n".join(b for b in self.paragraphs(s.paragraphs) if b)
                 if inner.strip():
                     blocks.append(
@@ -246,7 +248,7 @@ class _Markdown:
         cells = t.cells
         simple = all(c.row_span == 1 and c.col_span == 1 and not c.tables for c in cells)
         if not simple or not cells:
-            return self.html_table(t)
+            return self.html_table(t, caption=False)  # object() writes the caption
         grid = [[""] * t.cols for _ in range(t.rows)]
         for c in cells:
             grid[c.row][c.col] = self.cell_text(c)  # | is escaped with the text
@@ -276,22 +278,22 @@ class _Markdown:
                 if kind.endswith("Picture"):
                     parts.append(html.escape(self.picture(o)))
                 else:
-                    parts += [
-                        inner
-                        for s in o.walk()
-                        if s.is_text_box and (inner := self.html_paragraphs(s.paragraphs))
-                    ]
+                    for s in o.walk():
+                        if s.kind == "picture" and s.picture is not None:
+                            parts.append(html.escape(self.picture(s.picture)))
+                        elif s.is_text_box and (inner := self.html_paragraphs(s.paragraphs)):
+                            parts.append(inner)
                 cap = o.caption
                 if cap is not None and (inner := self.html_paragraphs(cap.paragraphs)):
                     parts.append(inner)
         return "<br>".join(parts)
 
-    def html_table(self, t) -> str:
+    def html_table(self, t, *, caption: bool = True) -> str:
         rows: dict[int, list] = {}
         for c in t.cells:
             rows.setdefault(c.row, []).append(c)
         out = ["<table>"]
-        cap = t.caption
+        cap = t.caption if caption else None
         if cap is not None and (text := self.html_paragraphs(cap.paragraphs)):
             out.append(f"<caption>{text}</caption>")
         for r in sorted(rows):
@@ -540,6 +542,8 @@ class _Html:
 
     def shape(self, s) -> str:
         size = f"width:{_pt(s.width)};height:{_pt(s.height)}"
+        if s.kind == "picture" and s.picture is not None:  # a picture in a group
+            return self.picture(s.picture)
         if s.kind == "group":
             inner = "".join(self.shape(c) for c in s.children)
             return f'<span class="obj" style="{size};position:relative">{inner}</span>'

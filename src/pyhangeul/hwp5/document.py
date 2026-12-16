@@ -2968,21 +2968,31 @@ def _line_has_text(para: Record, line: int) -> bool:
 
 
 class Hwp5Picture(_Placed):
-    """An embedded picture ('gso ' control with a picture component)."""
+    """An embedded picture ('gso ' control with a picture component), or a picture member
+    of a group (``member``: its shape, which has no control of its own)."""
 
-    def __init__(self, doc: Hwp5Document, ctrl: Record):
-        self.doc, self.ctrl = doc, ctrl
+    def __init__(self, doc: Hwp5Document, ctrl: Record | None, member: Hwp5Shape | None = None):
+        self.doc, self.ctrl, self.member = doc, ctrl, member
 
     @property
     def width(self) -> int:
+        if self.member is not None:
+            return self.member.width
         return struct.unpack_from("<I", self.ctrl.payload, 16)[0]
 
     @property
     def height(self) -> int:
+        if self.member is not None:
+            return self.member.height
         return struct.unpack_from("<I", self.ctrl.payload, 20)[0]
 
     @property
-    def bin_id(self) -> int:
+    def bin_id(self) -> int | None:
+        if self.member is not None:
+            found = self.member.sc.child(Tag.SHAPE_COMPONENT_PICTURE)
+            if found is None or len(found.payload) < 73:
+                return None
+            return struct.unpack_from("<H", found.payload, 71)[0]
         return pic.picture_bin_id(self.ctrl)
 
     @property
@@ -3013,6 +3023,17 @@ class Hwp5Shape(ShapeMixin, _SubList, _Placed):
 
     def __eq__(self, other) -> bool:
         return isinstance(other, Hwp5Shape) and other.sc is self.sc
+
+    @property
+    def picture(self) -> Hwp5Picture | None:
+        """For a picture (a member of a group), the picture with its image; else None."""
+        if self.kind != "picture":
+            return None
+        return (
+            Hwp5Picture(self.doc, self.ctrl)
+            if self.ctrl is not None
+            else Hwp5Picture(self.doc, None, self)
+        )
 
     def __hash__(self) -> int:
         return id(self.sc)
