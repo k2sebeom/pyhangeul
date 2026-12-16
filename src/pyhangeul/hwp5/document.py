@@ -904,7 +904,8 @@ class Hwp5Document(ListDocumentMixin, StyleDocumentMixin, FormDocumentMixin, Ren
             return None
         mode = (e.attr >> 4) & 3  # 0: follow the document, 1: compressed, 2: stored
         compressed = mode == 1 or (mode == 0 and self.file.header.compressed)
-        return e.ext, self.file.stream(name, decompress=compressed)
+        data = self.file.stream(name, decompress=compressed)
+        return e.ext or img.sniff_ext(data) or "", data
 
     def _ole_bytes(self, ref: int) -> bytes | None:
         """Contents of an OLE object's BinData stream (BIN_DATA kind 2, ``BINxxxx.OLE``)."""

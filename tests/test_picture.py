@@ -177,3 +177,36 @@ def test_java_oracle_sees_the_pictures(tmp_path):
         assert sorted((w, h, n) for _, w, h, n in pics) == sorted(
             (x.width, x.height, len(x.data)) for x in ours
         )
+
+
+def test_hwp5_item_without_an_extension():
+    """Hancom can store an image item with no extension, its stream named ``BIN005D`` with
+    no dot (a government press release, #55): it reads, saves and converts."""
+    import io
+    import zipfile
+
+    from pyhangeul.hwp5.picture import BIN_EMBEDDED
+    from pyhangeul.hwp5.tags import Tag
+
+    d = pyhangeul.new("hwp")
+    image = png(3, 2)
+    d.add_picture(image)
+    d = pyhangeul.open(d.to_bytes())
+    (rec,) = [r for root in d.docinfo.roots for r in root.walk() if r.tag == Tag.BIN_DATA]
+    (entry,) = d.docinfo.bin_data()
+    old = f"BinData/BIN{entry.storage_id:04X}.png"
+    data = d.file.raw_stream(old)
+    rec.payload = struct.pack("<HHH", BIN_EMBEDDED | 0x20, entry.storage_id, 0)  # stored raw
+    d.docinfo.dirty = True
+    d.file.delete_stream(old)
+    d.file.set_stream(old[:-4], data, compress=False)
+    d = pyhangeul.open(d.to_bytes())
+    assert d.docinfo.bin_data()[0].ext == ""
+    assert d.validate() == []
+    assert d.pictures[0].data == image and d.pictures[0].ext == "png"  # sniffed
+    again = pyhangeul.open(d.to_bytes())
+    assert again.validate() == [] and again.pictures[0].data == image
+    hwpx = pyhangeul.convert(d.to_bytes()).data
+    names = zipfile.ZipFile(io.BytesIO(hwpx)).namelist()
+    assert "BinData/image1.png" in names
+    assert pyhangeul.open(hwpx).pictures[0].data == image

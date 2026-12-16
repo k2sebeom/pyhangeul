@@ -58,7 +58,8 @@ def bin_data_payload(bin_id: int, ext: str, *, compress: bool) -> bytes:
 
 
 def bin_stream_name(bin_id: int, ext: str) -> str:
-    return f"BinData/BIN{bin_id:04X}.{ext}"
+    # an item without an extension has a stream without one (seen in Hancom files, #55)
+    return f"BinData/BIN{bin_id:04X}" + (f".{ext}" if ext else "")
 
 
 def ctrl_header(level: int, width: int, height: int, inst: int) -> Record:

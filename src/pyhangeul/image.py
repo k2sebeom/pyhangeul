@@ -46,6 +46,24 @@ def load(image: bytes | bytearray | str | PathLike) -> bytes:
     return bytes(image) if isinstance(image, (bytes, bytearray)) else Path(image).read_bytes()
 
 
+def sniff_ext(data: bytes) -> str | None:
+    """The file type of an image from its first bytes (``png``, ``jpg``, ``gif``, ``bmp``,
+    ``wmf``, ``emf``), for a binary item stored without an extension (#55)."""
+    if data[:8] == b"\x89PNG\r\n\x1a\n":
+        return "png"
+    if data[:2] == b"\xff\xd8":
+        return "jpg"
+    if data[:6] in (b"GIF87a", b"GIF89a"):
+        return "gif"
+    if data[:2] == b"BM":
+        return "bmp"
+    if data[:4] == b"\xd7\xcd\xc6\x9a":
+        return "wmf"
+    if data[:4] == b"\x01\x00\x00\x00" and data[40:44] == b" EMF":
+        return "emf"
+    return None
+
+
 def probe(data: bytes) -> ImageInfo:
     if data[:8] == b"\x89PNG\r\n\x1a\n" and data[12:16] == b"IHDR":
         w, h = struct.unpack_from(">II", data, 16)

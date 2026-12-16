@@ -27,6 +27,7 @@ from pathlib import Path
 from ..hwp5.file import Hwp5File, inflate
 from ..hwp5.records import Record
 from ..hwp5.tags import Tag
+from ..image import sniff_ext
 from ._util import NS, XML_DECL, Cur, el, esc
 from .header import doc_props, flat_docinfo, header_xml, para_shape_ids
 from .section import Context, section_xml
@@ -260,7 +261,7 @@ def hwp5_to_hwpx(f: Hwp5File) -> Conversion:
             continue
         stream_name, data = found
         m = re.search(r"\.([^./]+)$", stream_name)
-        ext = "ole" if kind == "ole" else (m.group(1) if m else b.ext)
+        ext = "ole" if kind == "ole" else (m.group(1) if m else b.ext) or sniff_ext(data) or ""
         if not _SAFE_EXT.match(ext):
             ext = "bin"
         href = f"BinData/{rid}.{ext}"
