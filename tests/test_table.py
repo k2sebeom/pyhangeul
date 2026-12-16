@@ -4,8 +4,9 @@ import pytest
 
 import pyhangeul
 
+from .fixtures import fixture
+from .hancom import assert_hancom_keeps, needs_hancom, summary
 from .independent import independent_open
-from .oracles import java_available, java_read
 
 FORMATS = ["hwp", "hwpx"]
 
@@ -105,20 +106,33 @@ def test_random_tables(fmt):
     assert [(t.rows, t.cols, [c.text for c in t.cells]) for t in d.tables] == shapes
 
 
-@pytest.mark.skipif(not java_available(), reason="oracles not built (scripts/build-oracles.sh)")
-def test_java_oracle_reads_tables(tmp_path):
-    paths = []
-    for fmt in FORMATS:
-        p = tmp_path / f"table.{fmt}"
-        _build(fmt).save(p)
-        paths.append(p)
-    res = java_read(paths)
-    for p in paths:
-        ok, text = res[str(p)]
-        assert ok, text
-        for r in range(3):
-            for c in range(4):
-                assert f"{r}-{c}" in text
+@needs_hancom
+@pytest.mark.parametrize("fmt", FORMATS)
+def test_hancom_keeps_tables(fmt, tmp_path):
+    p = tmp_path / f"table.{fmt}"
+    _build(fmt).save(p)
+    got = assert_hancom_keeps(p, tmp_path)
+    assert got.pages == 1
+    for r in range(3):
+        for c in range(4):
+            assert f"{r}-{c}" in got.text
+
+
+@pytest.mark.parametrize("fmt", FORMATS)
+def test_table_like_hancom_builds_it(fmt):
+    """A table Hancom inserted (tests/fixtures/hancom/table) and the same one from add_table:
+    the same cells, cell margins, borders and alignment. Left apart on purpose: add_table
+    makes a table treated as a character, as wide as the column with its outer margins
+    (Hancom: floating, top and bottom, 0.1 mm narrower per side), sizes cell heights for one
+    line (Hancom: 282 and lays them out) and keeps the empty paragraph below the table."""
+    hancom = summary(pyhangeul.open(fixture("table", fmt)))["tables"][0]
+    ours = summary(pyhangeul.open(_build(fmt).to_bytes()))["tables"][0]
+    assert hancom["shape"] == ours["shape"]
+    assert hancom["repeat_header"] == ours["repeat_header"]
+    keys = ("at", "text", "margin", "v_align", "header", "borders", "fill")
+    assert [{k: c[k] for k in keys} for c in hancom["cells"]] == [
+        {k: c[k] for k in keys} for c in ours["cells"]
+    ]
 
 
 def _width(fmt, obj):
@@ -177,54 +191,34 @@ def test_hwpx_cell_with_own_margins():
     assert cell_inner_width(tc) == 42238 - 300
 
 
-@pytest.mark.skipif(not java_available(), reason="oracles not built (scripts/build-oracles.sh)")
-def test_java_oracle_reads_nested_objects(tmp_path):
-    from .oracles import java_read_full
+def _nested(fmt):
     from .test_picture import png
 
-    paths = []
-    for fmt in FORMATS:
-        d = pyhangeul.new(fmt)
-        t = d.add_table(1, 2)
-        t.cell(0, 0).text = "바깥"
-        inner = t.cell(0, 0).paragraphs[0].insert_table_after(2, 2)
-        inner.cell(1, 1).text = "안쪽"
-        inner.cell(0, 0).paragraphs[0].insert_table_after(1, 1).cell(0, 0).text = "더안쪽"
-        t.cell(0, 1).paragraphs[0].add_picture(png(800, 200))
-        p = tmp_path / f"nested.{fmt}"
-        d.save(p)
-        paths.append(p)
-    res = java_read_full(paths)
-    for p in paths:
-        ok, text, pics = res[str(p)]
-        assert ok, text
-        for word in ("바깥", "안쪽", "더안쪽"):
-            assert word in text
-        assert [(w, h) for _, w, h, _ in pics] == [(20099, 5025)]
+    d = pyhangeul.new(fmt)
+    t = d.add_table(1, 2)
+    t.cell(0, 0).text = "바깥"
+    inner = t.cell(0, 0).paragraphs[0].insert_table_after(2, 2)
+    inner.cell(1, 1).text = "안쪽"
+    inner.cell(0, 0).paragraphs[0].insert_table_after(1, 1).cell(0, 0).text = "더안쪽"
+    t.cell(0, 1).paragraphs[0].add_picture(png(800, 200))
+    return d
 
 
-@pytest.mark.skipif(not java_available(), reason="oracles not built (scripts/build-oracles.sh)")
-def test_java_oracle_sees_nested_table_widths(tmp_path):
-    from .oracles import java_read_results
-
-    paths = []
-    for fmt in FORMATS:
-        d = pyhangeul.new(fmt)
-        t = d.add_table(2, 2)
-        inner = t.cell(0, 0).paragraphs[0].insert_table_after(2, 2)
-        inner.cell(0, 0).paragraphs[0].insert_table_after(1, 1)
-        p = tmp_path / f"nested.{fmt}"
-        d.save(p)
-        paths.append(p)
-    res = java_read_results(paths)
-    for p in paths:
-        r = res[str(p)]
-        assert r.ok, r.text
-        assert [(x.depth, x.rows, x.cols, x.width) for x in r.tables] == [
-            (0, 2, 2, 42238),
-            (1, 2, 2, 19817),
-            (2, 1, 1, 8606),
-        ]
-        outer, mid, _ = r.tables
+@needs_hancom
+@pytest.mark.parametrize("fmt", FORMATS)
+def test_hancom_keeps_nested_objects(fmt, tmp_path):
+    p = tmp_path / f"nested.{fmt}"
+    _nested(fmt).save(p)
+    got = assert_hancom_keeps(p, tmp_path)
+    for word in ("바깥", "안쪽", "더안쪽"):
+        assert word in got.text
+    for doc in (got.hwp, got.hwpx):
+        assert [(x.width, x.height) for x in doc.iter_pictures()] == [(20099, 5025)]
         # every nested table fits its cell's inner width (cell width - 510 - 510)
-        assert mid.width + 282 <= outer.cells[0][4] - 1020
+        outer, mid, deeper = doc.iter_tables()
+        assert [(t.rows, t.cols, t.width) for t in (outer, mid, deeper)] == [
+            (1, 2, 42238),
+            (2, 2, 19817),
+            (1, 1, 8606),
+        ]
+        assert mid.width + 282 <= outer.cell(0, 0).width - 1020

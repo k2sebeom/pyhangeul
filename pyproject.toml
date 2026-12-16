@@ -19,6 +19,7 @@ dev = [
     "olefile>=0.47",
     "pytest>=8",
     "pytest-xdist>=3.9.0",
+    "pywin32>=308 ; sys_platform == 'win32'",
     "ruff>=0.6",
 ]
 # rasterize and compare PDFs printed by the Hancom viewer (scripts/pdf_compare.py)
@@ -38,6 +39,7 @@ norecursedirs = ["references"]
 addopts = "-ra"
 markers = [
     "corpus: tests that iterate over the sample corpus in references/",
+    "hancom: tests that drive Hancom Office over COM (skipped without it)",
 ]
 
 [tool.ruff]
