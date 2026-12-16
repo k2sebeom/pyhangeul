@@ -1,10 +1,10 @@
-"""Download HWP/HWPX files published by the Korean government into golden/gov/.
+"""Download HWP/HWPX files published by the Korean government into benchmark/gov/.
 
 The files are public documents but their licenses vary (KOGL types), so they stay out of
-git: golden/ is ignored. golden/gov/manifest.jsonl records where every file came from so
+git: benchmark/gov/ is ignored. benchmark/gov/manifest.jsonl records where every file came from so
 the set can be fetched again.
 
-    uv run python scripts/fetch-gov-corpus.py korea-kr --years 2010-2026 --months 3,9 --pages 1
+    uv run python benchmark/fetch.py korea-kr --years 2010-2026 --months 3,9 --pages 1
 
 Sources:
   korea-kr  press releases of every ministry on www.korea.kr (정책브리핑); --ministry takes
@@ -26,7 +26,7 @@ import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-OUT = ROOT / "golden" / "gov"
+OUT = ROOT / "benchmark" / "gov"
 MANIFEST = OUT / "manifest.jsonl"
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) pyhangeul-corpus"
 DELAY = 0.5

@@ -206,5 +206,5 @@ pyrightconfig.json
 .oracles/
 hancom-check/
 
-# Government documents collected by scripts/fetch-gov-corpus.py (not redistributed)
-golden/
+# Government documents collected by benchmark/fetch.py (not redistributed)
+benchmark/gov/

@@ -56,19 +56,8 @@ uv run --group render python scripts/pdf_compare.py a.pdf b.pdf --diff out/
 
 ## 정부 문서 정답 PDF
 
-`golden/gov/`(git 제외, 공공누리 유형이 섞여 있어 배포하지 않는다)에 korea.kr 보도자료 첨부 HWP/HWPX를 모으고,
-기능이 고르게 퍼진 100개를 골라 PDF로 찍는다.
-
-```sh
-uv run python scripts/fetch-gov-corpus.py korea-kr --years 2010-2026 --months 2,6,10
-uv run python scripts/fetch-gov-corpus.py korea-kr --ministry A00038 --years 2015,2021,2026  # 부처 필터
-uv run python -I scripts/gov-corpus-features.py           # features.jsonl, 기능별 파일 수
-uv run python -I scripts/gov-corpus-golden.py select --size 100
-uv run python -I scripts/gov-corpus-golden.py pdf
-```
-
-부처 필터(`--ministry`, korea.kr repCode)는 드문 기능을 찾을 때 쓴다: 국가데이터처(A00038)는 차트·배포용,
-교육부(A00002)는 수식, 법제처(A00011)는 각주가 많다.
+`benchmark/gov/`(git 제외, 공공누리 유형이 섞여 있어 배포하지 않는다)에 korea.kr 보도자료 첨부 HWP/HWPX를
+모으고, 기능이 고르게 퍼진 100개를 골라 PDF로 찍는다. 만드는 법은 [benchmark/README.md](../benchmark/README.md).
 
 ## 뷰어가 하는 일, 알아 둘 점
 

@@ -1,7 +1,7 @@
-"""Pick a feature-diverse golden set from golden/gov/ and print it to PDF with the Hancom viewer.
+"""Pick a feature-diverse benchmark set from benchmark/gov/ and print it with the Hancom viewer.
 
-    uv run python -I scripts/gov-corpus-golden.py select --size 80  # golden/gov/golden.jsonl
-    uv run python -I scripts/gov-corpus-golden.py pdf               # golden/gov/pdf/*.pdf
+    uv run python -I benchmark/pick.py select --size 80  # benchmark/gov/selected.jsonl
+    uv run python -I benchmark/pick.py pdf               # benchmark/gov/pdf/*.pdf
 
 `pdf` prints with the Hancom viewer; see scripts/hancom_print.py for the setup it needs.
 """
@@ -15,12 +15,12 @@ import re
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))  # -I leaves the script dir out
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))  # hancom_print
 from hancom_print import print_pdf
 
 ROOT = Path(__file__).resolve().parent.parent
-OUT = ROOT / "golden" / "gov"
-GOLDEN = OUT / "golden.jsonl"
+OUT = ROOT / "benchmark" / "gov"
+SELECTED = OUT / "selected.jsonl"
 
 # present in (nearly) every Hancom file, so they say nothing about diversity
 COMMON = {"preview_image", "scripts", "columns", "drawing_object"}
@@ -32,7 +32,7 @@ def read_jsonl(path: Path) -> list[dict]:
 
 
 def buckets(r: dict) -> set[str]:
-    """Traits besides features that the golden set should spread over."""
+    """Traits besides features that the benchmark set should spread over."""
     version = r.get("version", "")
     if r["format"] == "hwpx":
         major = re.match(r"\d+", version)
@@ -76,14 +76,14 @@ def select(size: int) -> None:
         pool.remove(best)
         chosen.append(best)
         have.update(traits(best))
-    with GOLDEN.open("w", encoding="utf-8") as fh:
+    with SELECTED.open("w", encoding="utf-8") as fh:
         for r in chosen:
             fh.write(
                 json.dumps({"path": r["path"], "traits": sorted(traits(r))}, ensure_ascii=False)
             )
             fh.write("\n")
     everything = collections.Counter(t for r in rows for t in traits(r))
-    print(f"chose {len(chosen)} of {len(rows)} files -> {GOLDEN.relative_to(ROOT)}")
+    print(f"chose {len(chosen)} of {len(rows)} files -> {SELECTED.relative_to(ROOT)}")
     for t in sorted(everything, key=lambda t: (t.split(":")[0], -everything[t])):
         print(f"  {t:22} {have[t]:3} / {everything[t]}")
 
@@ -91,7 +91,7 @@ def select(size: int) -> None:
 def pdf(timeout: int, force: bool) -> None:
     status_path = OUT / "pdf" / "status.json"
     status = json.loads(status_path.read_text("utf-8")) if status_path.exists() else {}
-    for entry in read_jsonl(GOLDEN):
+    for entry in read_jsonl(SELECTED):
         source = OUT / entry["path"]
         target = OUT / "pdf" / (Path(entry["path"]).name + ".pdf")
         if target.exists() and not force:

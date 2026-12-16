@@ -1,9 +1,9 @@
-"""Tag every file in golden/gov/manifest.jsonl with the features it uses.
+"""Tag every file in benchmark/gov/manifest.jsonl with the features it uses.
 
 Reads the files with olefile/zipfile/lxml only (not pyhangeul), so a pyhangeul bug cannot hide a
-feature. Writes golden/gov/features.jsonl (one line per file) and prints a coverage table.
+feature. Writes benchmark/gov/features.jsonl (one line per file) and prints a coverage table.
 
-    uv run python -I scripts/gov-corpus-features.py
+    uv run python -I benchmark/features.py
 """
 
 from __future__ import annotations
@@ -20,7 +20,7 @@ import olefile
 from lxml import etree
 
 ROOT = Path(__file__).resolve().parent.parent
-OUT = ROOT / "golden" / "gov"
+OUT = ROOT / "benchmark" / "gov"
 MAX_PART = 200 * 1024 * 1024  # refuse zip members that inflate beyond this
 
 # HWP5 tags (HWPTAG_BEGIN = 0x10)
