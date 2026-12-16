@@ -48,6 +48,7 @@ from ..model import (
     add_para_props,
     check_char_value,
     check_para_changes,
+    color_from_hwpx,
     parse_color,
     split_format,
 )
@@ -231,8 +232,8 @@ class Header:
         font_ref = child(el, "fontRef")
         underline = child(el, "underline")
         strike = child(el, "strikeout")
-        color = el.get("textColor", "#000000")
-        shade = el.get("shadeColor", "none")
+        color = color_from_hwpx(el.get("textColor", "#000000")) or "#000000"
+        shade = color_from_hwpx(el.get("shadeColor"))
         refs = font_ref if font_ref is not None else {}
         fonts = Fonts(**{lang: self.face(lang, refs.get(lang)) for lang in _LANG_ATTRS})
         return CharFormat(
@@ -247,12 +248,12 @@ class Header:
             strike=strike is not None and strike.get("shape", "NONE") != "NONE",
             superscript=child(el, "supscript") is not None,
             subscript=child(el, "subscript") is not None,
-            color=parse_color(color) if color.startswith("#") else "#000000",
+            color=color,
             spacing=_lang_value(el, "spacing", 0),
             ratio=_lang_value(el, "ratio", 100),
             relative_size=_lang_value(el, "relSz", 100),
             offset=_lang_value(el, "offset", 0),
-            shade_color=parse_color(shade) if shade.startswith("#") else None,
+            shade_color=shade,
             emphasis=_EMPHASIS.get(el.get("symMark", "NONE"), Emphasis.NONE),
             fonts=fonts,
         )

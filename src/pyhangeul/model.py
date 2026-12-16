@@ -49,6 +49,18 @@ def color_from_colorref(v: int) -> str | None:
     return f"#{v & 0xFF:02X}{(v >> 8) & 0xFF:02X}{(v >> 16) & 0xFF:02X}"
 
 
+def color_from_hwpx(value: str | None) -> str | None:
+    """HWPX colour attribute (``#RRGGBB``) → ``"#RRGGBB"``; ``none``, a missing value and a
+    colour with an alpha byte in front (Hancom writes ``#FF000000``, unpadded ``#A10FCA0``)
+    mean 'none', as in ``color_from_colorref``."""
+    if not value or not value.startswith("#"):
+        return None
+    s = value[1:]
+    if len(s) != 6 or any(ch not in "0123456789abcdefABCDEF" for ch in s):
+        return None
+    return "#" + s.upper()
+
+
 def colorref_from_color(c: str | None) -> int:
     if c is None:
         return 0xFFFFFFFF

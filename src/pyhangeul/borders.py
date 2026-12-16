@@ -11,7 +11,7 @@ from __future__ import annotations
 import struct
 from dataclasses import dataclass, field
 
-from .model import color_from_colorref, colorref_from_color, parse_color
+from .model import color_from_colorref, color_from_hwpx, colorref_from_color, parse_color
 from .units import mm
 
 LINE_TYPES = (
@@ -158,8 +158,8 @@ class BorderFill:
             sides.append(_hwpx_border(b) if b is not None else None)
         fill = None
         brush = next((e for e in el.iter() if localname(e.tag) == "winBrush"), None)
-        if brush is not None and brush.get("faceColor", "none").startswith("#"):
-            fill = parse_color(brush.get("faceColor"))
+        if brush is not None:
+            fill = color_from_hwpx(brush.get("faceColor"))
         return cls(Borders(*sides), fill, ("hwpx", el))
 
     def to_hwpx(self) -> str:
@@ -227,9 +227,7 @@ def _hwpx_border(el) -> Border | None:
         width = mm(float(w))
     except ValueError:
         width = mm(0.12)
-    color = el.get("color", "#000000")
-    if not color.startswith("#"):
-        color = "#000000"
+    color = color_from_hwpx(el.get("color", "#000000")) or "#000000"
     return Border(LINE_TYPES[_HWPX_TYPES.index(t)], width, color)
 
 

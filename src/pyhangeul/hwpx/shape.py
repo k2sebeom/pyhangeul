@@ -21,6 +21,7 @@ from lxml import etree
 
 from .._xml import Element, child, localname
 from ..borders import _HWPX_TYPES, LINE_TYPES, Border
+from ..model import color_from_hwpx
 from ..shapes import DEFAULT_LINE_WIDTH
 from .picture import _IDENTITY, HC
 
@@ -145,8 +146,7 @@ def outline(el: Element) -> Border | None:
     width = int(ls.get("width", "0") or 0)
     if style not in _HWPX_TYPES or style == "NONE" or width <= 0:
         return None
-    color = ls.get("color", "#000000")
-    color = color if color.startswith("#") and len(color) == 7 else "#000000"
+    color = color_from_hwpx(ls.get("color", "#000000")) or "#000000"
     return Border(LINE_TYPES[_HWPX_TYPES.index(style)], width, color)
 
 
@@ -154,7 +154,7 @@ def fill_color(el: Element) -> str | None:
     brush = child(el, "fillBrush")
     win = child(brush, "winBrush") if brush is not None else None
     face = win.get("faceColor") if win is not None else None
-    return face.upper() if face and face.startswith("#") and len(face) == 7 else None
+    return color_from_hwpx(face)
 
 
 def set_size(el: Element, width: int, height: int) -> None:

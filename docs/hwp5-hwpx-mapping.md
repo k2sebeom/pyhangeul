@@ -45,7 +45,9 @@ HWP→HWPX 변환은 `src/pyhangeul/conversion/`에 있다(kordoc `src/hwp5/to-h
 ## 값 변환에서 주의할 점
 
 - 열거값: HWP5는 비트필드 정수를 쓰고 HWPX는 문자열 열거(`"BOTH"`, `"HWPUNIT"` 등)를 쓴다 → `util/ValueConvertor.java`.
-- 색: HWP5의 `COLORREF(0x00BBGGRR)`가 HWPX에서는 `"#RRGGBB"`가 되고, 없음은 `"none"`이다.
+- 색: HWP5의 `COLORREF(0x00BBGGRR)`가 HWPX에서는 `"#RRGGBB"`가 되고, 없음은 `"none"`이다. 알파 바이트가 0이 아니면
+  한컴은 그것을 0 채움 없이 앞에 붙여 쓴다(`#FF000000`, `#A10FCA0`). pyhangeul은 두 포맷 모두 이런 값을 색 없음으로
+  읽는다(글자색·선 색은 검정).
 - 길이 단위는 둘 다 HWPUNIT이다. 일부 HWPX 속성은 `hwpunitchar` 확장을 쓴다.
 - ID 참조: HWP5 CharShape ID는 0부터 시작하는 인덱스이고, HWPX `charPrIDRef`도 사실상 위치 인덱스다(hwpx/overview.md §3).
   단, HWP5 BinData ID는 **1부터 시작**하고 HWPX에서는 manifest item id(문자열)다.

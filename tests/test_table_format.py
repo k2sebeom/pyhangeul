@@ -192,3 +192,42 @@ def test_validator_flags_missing_border_fill(fmt):
     else:
         c.element.set("borderFillIDRef", "999")
     assert any("999" in p for p in d.validate())
+
+
+def _rewrite_hwpx(data: bytes, name: str, edit) -> bytes:
+    import io
+    import zipfile
+
+    src, out = zipfile.ZipFile(io.BytesIO(data)), io.BytesIO()
+    with zipfile.ZipFile(out, "w") as z:
+        for info in src.infolist():
+            body = src.read(info)
+            z.writestr(info, edit(body) if info.filename == name else body)
+    return out.getvalue()
+
+
+@pytest.mark.parametrize("alpha", ["#FF000000", "#A10FCA0"])
+def test_hwpx_colours_with_an_alpha_byte_read_as_none(alpha):
+    """Hancom puts a non-zero alpha byte in front of a COLORREF (#44): such a colour reads
+    as 'none' (black for text and lines), as the same COLORREF does in HWP 5."""
+    d = pyhangeul.new("hwpx")
+    t = d.add_table(1, 1)
+    t.cell(0, 0).text = "칸"
+    t.set_borders(outer=Border("solid", mm(0.4), "#123456"))
+    t.set_fill("#ABCDEF")
+    p = d.add_paragraph("")
+    p.add_run("글자", color="#654321", shade_color="#FEDCBA")
+    data = d.to_bytes()
+
+    def edit(xml: bytes) -> bytes:
+        for c in (b"#123456", b"#ABCDEF", b"#654321", b"#FEDCBA"):
+            assert c in xml
+            xml = xml.replace(c, alpha.encode())
+        return xml
+
+    back = pyhangeul.open(_rewrite_hwpx(data, "Contents/header.xml", edit))
+    cell = back.tables[0].cell(0, 0)
+    assert cell.fill is None
+    assert cell.borders.top.color == "#000000"
+    fmt = back.paragraphs[-1].runs[-1].char_format
+    assert (fmt.color, fmt.shade_color) == ("#000000", None)
