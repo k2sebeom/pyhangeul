@@ -14,6 +14,8 @@ Windows 기계가 필요하다(`docs/render-check.md`).
 | `fetch.py` | ✅ | korea.kr 보도자료 첨부 HWP/HWPX 내려받기 |
 | `features.py` | ✅ | 파일마다 쓰는 기능 태그 |
 | `pick.py` | ✅ | 기능이 고르게 퍼진 벤치마크 집합 고르기, 한컴 뷰어로 PDF 찍기 |
+| `run.py` | ✅ | 벤치마크 집합 점수 매기기, 보고서 |
+| `gov/REPORT.md`, `gov/results/` | ❌ | `run.py` 결과(실행마다 JSON, `latest.json`) |
 | `gov/` | ❌ | 내려받은 문서와 결과. 공공누리 유형이 섞여 있어 배포하지 않는다 |
 | `gov/manifest.jsonl` | ❌ | 파일마다 출처 URL, 제목, 날짜, sha256 |
 | `gov/features.jsonl` | ❌ | 파일마다 형식, 버전, 기능 태그 |
@@ -33,6 +35,22 @@ uv run python -I benchmark/pick.py pdf          # 한컴 뷰어 필요
 
 부처 필터(`--ministry`, korea.kr repCode)는 드문 기능을 찾을 때 쓴다: 국가데이터처(A00038)는 차트·배포용,
 교육부(A00002)는 수식, 법제처(A00011)는 각주가 많다.
+
+## 점수 매기기
+
+```sh
+uv run --group render python -I benchmark/run.py   # gov/REPORT.md, gov/results/latest.json
+```
+
+문서마다 본다:
+
+- 열기, 저장(저장한 파일이 검사기를 통과하고 다시 열리는지), HWP 5 → HWPX 변환(변환본의 Markdown이 같은지)
+- Markdown 완전성: pyhangeul을 거치지 않고 파일에서 바로 읽은 문단·표·그림(`tests/textcheck.py`)이 다 있는지
+- 한컴 PDF 글자 중 Markdown에 없는 것(`pdf_letter_gap`). 한컴 PDF의 글 레이어는 일부 글꼴의 글자가 빠지고 표
+  행의 낱말 순서가 바뀌어서 줄 단위가 아니라 글자 수로 비교한다. 쪽마다 나오는 머리말·꼬리말·반복되는 표 제목 줄은
+  뺀다. 남는 차이는 대개 수식(#52), EMF/WMF 그림·OLE 미리보기 안의 글이다.
+
+`REPORT.md`는 직전 실행과 비교해 나아진·나빠진 문서를 적는다. 픽셀 비교는 렌더 테스트 모음(#48)이 들어오면 더한다.
 
 ## 글꼴
 

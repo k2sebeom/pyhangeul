@@ -142,6 +142,8 @@ def int_list(text: str) -> list[int]:
 
 
 def main() -> None:
+    sys.stdout.reconfigure(encoding="utf-8")  # before --help: Korean text, cp1252 console
+    sys.stderr.reconfigure(encoding="utf-8")
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
     sub = ap.add_subparsers(dest="source", required=True)
     k = sub.add_parser("korea-kr")
@@ -151,8 +153,6 @@ def main() -> None:
     k.add_argument("--per-release", type=int, default=2)
     k.add_argument("--ministry", default="", help="korea.kr repCode, e.g. A00038 (통계청)")
     args = ap.parse_args()
-    sys.stdout.reconfigure(encoding="utf-8")
-    sys.stderr.reconfigure(encoding="utf-8")
     OUT.mkdir(parents=True, exist_ok=True)
     if args.source == "korea-kr":
         korea_kr(args.years, args.months, args.pages, args.per_release, args.ministry)
