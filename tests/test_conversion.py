@@ -403,3 +403,19 @@ def test_odd_negative_margin_in_char_units():
     assert out.validate() == []
     want = pyhangeul.open(src).paragraphs[-1].para_format.indent
     assert out.paragraphs[-1].para_format.indent == want == -473  # -945 / 2, floored
+
+
+def test_cell_without_border_fill():
+    """Hancom 5.0.1.6 writes cells with border fill 0 (none; the viewer draws no border or
+    fill of their own): such a file validates, saves and converts (#66)."""
+    d = pyhangeul.new("hwp")
+    t = d.add_table(2, 2)
+    c = t.cell(0, 1)
+    props = c.props
+    props.border_fill_id = 0
+    c._write(props)
+    d = pyhangeul.open(d.to_bytes())
+    assert d.validate() == [] and d.tables[0].cell(0, 1).props.border_fill_id == 0
+    out = pyhangeul.open(convert(d.to_bytes()).data)
+    assert out.validate() == []
+    assert out.tables[0].cell(0, 1).element.get("borderFillIDRef") == "1"  # the empty one

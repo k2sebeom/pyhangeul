@@ -442,8 +442,9 @@ _REF = re.compile(rb'(\s)borderFillIDRef="(\d+)"')
 
 
 def _shift_zero_border_fill(parts: dict[str, bytes]) -> None:
-    """Documents written by non-Hancom tools refer to border fill 0 (ids start at 1). Like
-    Hancom, put an empty border fill at 1 and shift every id and reference by one."""
+    """Some documents refer to border fill 0, none (ids start at 1): non-Hancom tools, and
+    Hancom 5.0.1.6 for table cells (#66). Like Hancom, put an empty border fill at 1 and
+    shift every id and reference by one."""
     if not any(_ZERO_BORDER_REF.search(x) for x in parts.values()):
         return
 

@@ -132,7 +132,7 @@ pyhangeul은 새 런(`add_run`)을 두 포맷 모두 이 문단 나눔 모양에
 | 셀 속성 비트 (HWP5 셀 `LIST_HEADER`) | bit 5~6 세로 정렬(0 위, 1 가운데, 2 아래), bit 16 셀 자체 안 여백, bit 18 제목 셀. HWPX는 `hp:subList@vertAlign`, `tc@hasMargin`+`hp:cellMargin`, `tc@header` |
 | 셀 크기 | 셀 `LIST_HEADER` 꼬리의 첫 4바이트는 글 너비 = 셀 너비. 셀 너비를 바꾸면 같이 바꾼다. 행 높이를 바꾸면 표 `CTRL_HEADER` 높이(오프셋 20)와 표 문단의 줄 높이(표 높이 + 바깥 위·아래 여백)도 바꾸고 아래 문단을 다시 잇는다 |
 | 제목 줄 반복 | `TABLE` 속성 bit 2 (HWPX `tbl@repeatHeader`) |
-| 테두리 참조 | 셀·표의 `BORDER_FILL` id는 1부터 DocInfo 개수까지(HWPX `borderFillIDRef`는 있는 id). 한컴이 쓴 코퍼스 1569개 모두 지킨다(검증기) |
+| 테두리 참조 | 셀·표의 `BORDER_FILL` id는 1부터 DocInfo 개수까지(HWPX `borderFillIDRef`는 있는 id). 한컴이 쓴 코퍼스 1569개 모두 지킨다(검증기). 다만 셀은 0(없음)일 수 있다: 한컴 5.0.1.6이 쓴 정부 보도자료가 표 열 전체에 0을 쓰고, 뷰어는 그 셀을 제 테두리·채우기 없이 그린다(#66). 변환은 한컴처럼 빈 테두리를 1에 넣고 id를 하나씩 민다 |
 | 인터닝 | 같은 테두리/채우기는 기존 `BORDER_FILL`을 재사용한다(HWP5는 payload 바이트, HWPX는 구조 비교) |
 
 ## 셀 안 개체

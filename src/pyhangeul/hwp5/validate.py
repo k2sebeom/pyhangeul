@@ -238,10 +238,12 @@ def _check_table(ctrl: Record, ctx: str, limits, problems: list[str]) -> None:
         problems.append(f"{ctx}: cells are not in row-major order")
     spans = [(c.row, c.col, c.row_span, c.col_span) for c in cells]
     problems += [f"{ctx}: {p}" for p in grid_problems(rows, cols, spans)]
-    # Border fill ids are 1-based positions in DocInfo's BORDER_FILL list.
+    # Border fill ids are 1-based positions in DocInfo's BORDER_FILL list. A cell may have
+    # 0, no border fill: Hancom 5.0.1.6 wrote it for whole columns of a government table,
+    # and the viewer draws those cells with no border or fill of their own (#66).
     n = limits["border_fill"]
     for c in cells:
-        if not 1 <= c.border_fill_id <= n:
+        if not 0 <= c.border_fill_id <= n:
             problems.append(
                 f"{ctx}: cell ({c.row},{c.col}) border fill {c.border_fill_id} out of range"
             )
