@@ -88,6 +88,11 @@ class Chromium:
         try:
             page.goto(page_file.as_uri())
             page.evaluate("document.fonts.ready")
+            failed = page.evaluate(
+                "[...document.fonts].filter(f => f.status == 'error').map(f => f.family)"
+            )
+            if failed:  # Chromium would draw a system font: the scores mean nothing
+                raise RuntimeError(f"fonts did not load: {sorted(set(failed))}")
             page.pdf(path=str(out), prefer_css_page_size=True, print_background=True)
         finally:
             page.close()

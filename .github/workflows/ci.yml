@@ -81,3 +81,4 @@ jobs:
           name: render-test
           path: .render-test/
           if-no-files-found: ignore
+          include-hidden-files: true
