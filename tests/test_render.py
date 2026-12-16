@@ -240,7 +240,7 @@ def test_objects_in_merged_table_cells_are_kept(fmt):
     t.cell(1, 1).paragraphs[0].add_picture(png())
     md = d.to_markdown()
     table = md[md.index("<table>") : md.index("</table>")]
-    assert "상자 안 글" in table and "![그림 1]()" in table
+    assert "상자 안 글" in table and '<img alt="그림 1" src="">' in table  # #65
 
 
 _EQUATION = (
@@ -336,3 +336,26 @@ def test_pipe_in_an_equation_keeps_the_gfm_table():
     md = pyhangeul.open(data).to_markdown()
     (row,) = rendered(md).xpath("//table//tr")
     assert [c.text_content() for c in row] == ["절댓값LEFT | x RIGHT | = 1", "오른쪽 | 글"]
+
+
+def test_html_table_cells_keep_markers_and_notes():
+    """A merged-cell table is HTML in Markdown: cell paragraphs keep their list numbers,
+    and a note referenced there gets an HTML link and a definition that shows (#65)."""
+    from .textcheck import rendered
+
+    d = pyhangeul.new("hwpx")
+    t = d.add_table(2, 2)
+    t.merge(0, 0, 1, 0)
+    t.cell(0, 1).text = "XQ"
+    t.cell(1, 1).add_paragraph("셀 번호", numbering=0)
+    data = replace_in(
+        d.to_bytes(), "Contents/section0.xml", b"<hp:t>XQ</hp:t>",
+        f"<hp:t>앞</hp:t>{_FOOTNOTE}<hp:t>뒤</hp:t>".encode(),
+    )  # fmt: skip
+    md = pyhangeul.open(data).to_markdown()
+    tree = rendered(md)
+    cells = [c.text_content() for c in tree.xpath("//td")]
+    assert "앞1)뒤" in cells and any(c.endswith("1. 셀 번호") for c in cells)
+    (ref,) = tree.xpath("//td//a")
+    (target,) = tree.xpath(f"//a[@id='{ref.get('href')[1:]}']")
+    assert "각주" in target.getparent().text_content()

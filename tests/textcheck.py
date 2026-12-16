@@ -352,11 +352,9 @@ def _hwp5_count(records: list[_Rec]) -> tuple[int, int, int]:
 
 
 def markdown_objects(md: str) -> Objects:
-    """Tables (GFM and HTML), pictures (``![그림 N]``; in an HTML cell it is text) and
-    equations (code) as a reader sees the Markdown."""
+    """Tables (GFM and HTML), pictures and equations (code) as a reader sees the Markdown."""
     tree = rendered(md)
-    pictures = len(tree.xpath("//img")) + len(re.findall(r"!\[그림 \d+", tree.text_content()))
-    return Objects(len(tree.xpath("//table")), pictures, len(tree.xpath("//code")))
+    return Objects(len(tree.xpath("//table")), len(tree.xpath("//img")), len(tree.xpath("//code")))
 
 
 # -- a Hancom PDF's text layer ------------------------------------------------------------

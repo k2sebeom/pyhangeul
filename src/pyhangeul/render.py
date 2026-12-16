@@ -76,6 +76,7 @@ class _Notes:
     def __init__(self):
         self.found: list[tuple[str, object]] = []
         self.count = {"footnote": 0, "endnote": 0}
+        self.in_html: set[str] = set()  # labels referenced from an HTML table cell
 
     def label(self, note) -> str:
         self.count[note.kind] += 1
@@ -170,7 +171,12 @@ class _Markdown:
             blocks = [b for b in self.paragraphs(note.paragraphs) if b.strip()]
             self.list_level, self.list_columns = saved
             body = "\n\n".join(blocks).strip() or " "
-            out.append(f"[^{label}]: " + body.replace("\n", "\n    "))
+            if label in self.notes.in_html:
+                # Markdown is not read in an HTML block, so "[^1]" there links nowhere and
+                # a footnote nothing links to is not shown: an anchored paragraph (#65)
+                out.append(f'<a id="note-{label}"></a>{label}) ' + body)
+            else:
+                out.append(f"[^{label}]: " + body.replace("\n", "\n    "))
         return out
 
     def paragraphs(self, paras) -> list[str]:
@@ -255,22 +261,32 @@ class _Markdown:
         return "\n\n".join(x for x in parts if x)
 
     def picture(self, pic) -> str:
+        alt, src = self.picture_source(pic)
+        return f"![{alt}]({src})"
+
+    def picture_html(self, pic) -> str:
+        """A picture in an HTML table cell (Markdown is not read there)."""
+        alt, src = self.picture_source(pic)
+        return f'<img alt="{html.escape(alt)}" src="{html.escape(src)}">'
+
+    def picture_source(self, pic) -> tuple[str, str]:
+        """(alt text, link) of the next picture; writes its file when ``images`` is a folder."""
         self.n_images += 1
         alt = f"그림 {self.n_images}"
         if self.images == "omit" or pic.data is None:  # None: the image is not in the file
-            return f"![{alt}]()"
+            return alt, ""
         ext = (pic.ext or "bin").lower()
         if self.images == "inline":
             mime = _IMAGE_TYPES.get(ext)
             if mime is None:
-                return f"![{alt} ({ext})]()"
+                return f"{alt} ({ext})", ""
             data = base64.b64encode(pic.data).decode()
-            return f"![{alt}](data:image/{mime};base64,{data})"
+            return alt, f"data:image/{mime};base64,{data}"
         folder = Path(self.images)
         folder.mkdir(parents=True, exist_ok=True)
         name = f"image{self.n_images}.{ext}"
         (folder / name).write_bytes(pic.data)
-        return f"![{alt}]({(folder / name).as_posix()})"
+        return alt, (folder / name).as_posix()
 
     def shape(self, shape) -> str:
         blocks = []
@@ -310,21 +326,21 @@ class _Markdown:
         parts = []
         for q in paras:
             text = self.plain(q).replace("\n", "<br>")
-            if text:
-                parts.append(text)
+            if text.strip():
+                parts.append(self.html_marker(q) + text)
             for o in _objects(q):
                 kind = type(o).__name__
                 if kind.endswith("Table"):
                     parts.append(self.html_table(o))  # with its caption
                     continue
                 if kind.endswith("Picture"):
-                    parts.append(html.escape(self.picture(o)))
+                    parts.append(self.picture_html(o))
                 elif kind.endswith("Equation"):
                     parts.append(_html_code(o.script))
                 else:
                     for s in o.walk():
                         if s.kind == "picture" and s.picture is not None:
-                            parts.append(html.escape(self.picture(s.picture)))
+                            parts.append(self.picture_html(s.picture))
                         elif s.is_text_box and (inner := self.html_paragraphs(s.paragraphs)):
                             parts.append(inner)
                 cap = o.caption
@@ -358,9 +374,19 @@ class _Markdown:
             if run is not None
             else _html_code(t.script)
             if type(t).__name__.endswith("Equation")
-            else f"[^{self.notes.label(t)}]"
+            else self.html_note_ref(t)
             for run, t in _pieces(p)
         )
+
+    def html_note_ref(self, note) -> str:
+        label = self.notes.label(note)
+        self.notes.in_html.add(label)
+        return f'<sup><a href="#note-{label}">{label})</a></sup>'
+
+    def html_marker(self, p) -> str:
+        """``p``'s list marker as HTML (a cell of an HTML table: no Markdown list there)."""
+        marker = self.markers.get(p._list_key) if p._heading() is not None else None
+        return html.escape(marker.text) + " " if marker is not None else ""
 
 
 # -- HTML ----------------------------------------------------------------------------------
