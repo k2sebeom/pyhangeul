@@ -1000,6 +1000,9 @@ class HwpxDocument(ListDocumentMixin, StyleDocumentMixin, FormDocumentMixin, Ren
         return self.pkg.to_bytes()
 
     def save(self, path: str | Path, *, validate: bool = True) -> None:
+        """Write this HWPX document to ``path``."""
+        if Path(path).suffix.lower() == ".hwp":  # a ZIP named .hwp (#68)
+            raise ValueError("save writes HWPX: converting HWPX to HWP 5 is not supported yet")
         Path(path).write_bytes(self.to_bytes(validate=validate))
 
     #: What a conversion from HWP 5 could not carry over (see ``Hwp5Document.to_hwpx``).

@@ -972,6 +972,9 @@ class Hwp5Document(ListDocumentMixin, StyleDocumentMixin, FormDocumentMixin, Ren
         return self.file.to_bytes()
 
     def save(self, path: str | Path, *, validate: bool = True) -> None:
+        """Write this HWP 5 document to ``path`` (``save_as`` converts by file name)."""
+        if Path(path).suffix.lower() == ".hwpx":  # an HWP 5 file named .hwpx (#68)
+            raise ValueError("save writes HWP 5: use save_as to convert to .hwpx")
         Path(path).write_bytes(self.to_bytes(validate=validate))
 
     def to_hwpx(self, *, validate: bool = True):

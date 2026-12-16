@@ -253,3 +253,31 @@ def test_hwp5_new_face_is_a_truetype_face():
     rec.payload = bytes([0]) + rec.payload[1:]
     d.docinfo.face_names = type(d.docinfo)(d.docinfo.roots).face_names
     assert any("has no font type" in p for p in d.validate())
+
+
+@pytest.mark.parametrize("fmt", ["hwp", "hwpx"])
+def test_underline_takes_any_case(fmt):
+    """Like the other options, underline takes its name in lower case (#68)."""
+    from pyhangeul.model import Underline
+
+    d = pyhangeul.new(fmt)
+    p = d.add_paragraph("")
+    for name, want in (
+        ("bottom", Underline.BOTTOM),
+        ("Center", Underline.CENTER),
+        ("TOP", Underline.TOP),
+    ):
+        assert p.add_run("x", underline=name).char_format.underline is want
+    with pytest.raises(ValueError, match="underline must be"):
+        p.add_run("x", underline="wavy")
+
+
+def test_save_refuses_the_other_formats_extension(tmp_path):
+    """save writes the document's own format: an HWP 5 file named .hwpx (or a ZIP named
+    .hwp) would not open; save_as converts (#68)."""
+    with pytest.raises(ValueError, match="save_as"):
+        pyhangeul.new("hwp").save(tmp_path / "x.hwpx")
+    with pytest.raises(ValueError, match="not supported"):
+        pyhangeul.new("hwpx").save(tmp_path / "x.HWP")
+    pyhangeul.new("hwp").save(tmp_path / "x.tmp")  # other names: as asked
+    assert not (tmp_path / "x.hwpx").exists()

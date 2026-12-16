@@ -14,10 +14,18 @@ class Underline(Enum):
 
     @classmethod
     def coerce(cls, value) -> Underline:
-        """Underline, its value, or a bool (True: underline below the text)."""
+        """Underline, its name in any case ('bottom', 'center', 'top', 'none'), or a bool
+        (True: underline below the text)."""
         if isinstance(value, bool):
             return cls.BOTTOM if value else cls.NONE
-        return value if isinstance(value, cls) else cls(value)
+        if isinstance(value, cls):
+            return value
+        try:
+            return cls(str(value).upper())
+        except ValueError:
+            raise ValueError(
+                f"underline must be True/False or 'bottom', 'center', 'top', 'none', not {value!r}"
+            ) from None
 
 
 class PageType(Enum):

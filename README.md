@@ -20,7 +20,7 @@ for t in doc.tables:
 # 새 문서
 new = pyhangeul.new("hwpx")  # 또는 "hwp"
 new.paragraphs[0].text = "첫 문단"
-new.save("새문서.hwpx")
+new.save("새문서.hwpx")  # save는 제 형식으로 쓴다(다른 확장자는 오류). 변환은 save_as
 
 # 편집
 from pyhangeul.units import mm, pt
