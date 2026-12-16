@@ -203,7 +203,6 @@ poetry.toml
 pyrightconfig.json
 
 # End of https://www.toptal.com/developers/gitignore/api/python,osx
-.oracles/
 hancom-check/
 
 # Government documents collected by benchmark/fetch.py (not redistributed)

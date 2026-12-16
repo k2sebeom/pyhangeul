@@ -3,12 +3,14 @@
 ## 개발 환경
 
 ```bash
-git submodule update --init --depth 1   # 참조 구현과 샘플 코퍼스
 scripts/setup-hooks.sh                  # core.hooksPath = .githooks
 uv sync
-uv run pytest
+uv run pytest -n auto                   # 한컴 오피스가 있으면 한컴 판정도 한다
 uv run ruff check .
 ```
+
+테스트 코퍼스는 한컴 오피스로 만든 `tests/fixtures/hancom/`이다. 만들고 바꾸는 법은
+[docs/hancom-fixtures.md](docs/hancom-fixtures.md)에 있다.
 
 ## 작업 방식
 

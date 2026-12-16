@@ -208,7 +208,7 @@ HWP 5 → HWPX로 바꿔도 Markdown이 같다(코퍼스 테스트). Markdown이
 ### 예제: 보도자료·개조식 보고서·기안문
 
 `scripts/examples/`에 공무원 문서 세 가지를 공개 API만으로 만드는 예제가 있다(XML·레코드를 직접 고치지 않는다).
-두 포맷 모두 검증기와 독립 구현(olefile, python-hwpx, hwplib/hwpxlib)을 통과하는지 `tests/test_examples.py`가 확인한다.
+두 포맷 모두 검증기와 한컴 판정을 통과하는지 `tests/test_examples.py`가 확인한다.
 
 ```sh
 uv run python scripts/examples/press_release.py out/  # 보도자료: 보도일시 표, 핵심 요약 글상자, □ ○ - 본문, 자료·담당 부서 표
@@ -216,14 +216,14 @@ uv run python scripts/examples/report.py out/         # 개조식 보고서: 제
 uv run python scripts/examples/draft.py out/          # 기안문(별지 제1호서식): 수신·제목, 1. 가. 1) 항목, 붙임, 발신명의, 결재 칸
 ```
 
-### 한글 호환성 검증 (1단계)
+### 한글 호환성 검증
 
-한컴 오피스 없이 돌리는 검사다. 최종 확인은 한글로 직접 열어 보는 것이다.
+정답은 한컴 오피스다. 한컴 오피스 2024가 있는 Windows에서 COM으로 한컴을 움직인다([docs/hancom-fixtures.md](docs/hancom-fixtures.md)).
 
-- 저장할 때마다 `doc.validate()`를 실행한다. 규칙은 한컴이 저장한 코퍼스로 보정했다(원본은 모두 통과).
-- 테스트에서는 코퍼스 전체에 무작위 편집을 적용하고 저장한 뒤, 독립 구현(olefile, python-hwpx)으로 다시 읽어 확인한다.
-- `scripts/build-oracles.sh`로 hwplib·hwpxlib(Java)을 빌드해 두면, 원본을 읽을 수 있었던 파일은 편집 후에도 읽히는지와 편집한 글이 보이는지까지 확인한다(JDK 필요, 없으면 건너뜀).
-- 마지막 확인은 사람이 한다: `uv run python scripts/make-hancom-check.py`가 기능별 샘플(두 포맷)과 코퍼스 편집본을 `hancom-check/`에 만들고, 파일마다 볼 것을 `CHECKLIST.md`에 적는다. 파일마다 pyhangeul이 읽은 모습(`<파일>.html`)도 쓴다. 한컴 뷰어로 열어 확인한다. 뷰어가 있는 Windows에서는 `scripts/render-check.py`가 PDF로 찍어 비교한다([docs/render-check.md](docs/render-check.md)).
+- 저장할 때마다 `doc.validate()`를 실행한다. 규칙은 한컴이 만든 fixture(`tests/fixtures/hancom/`, 82쌍)로 보정했다(모두 통과).
+- 테스트는 한컴이 직접 만든 문서(표, 병합, 행 넣기, 누름틀, 머리말, 각주, 수식, 도형, 차트 …)와 pyhangeul이 만든 문서를 비교한다. 한컴이 같은 문서를 두 형식으로 저장한 쌍으로 변환도 확인한다.
+- 한컴이 있으면 pyhangeul이 쓴 파일을 한컴이 열고 두 형식으로 다시 저장한 결과를 다시 읽어, 쓴 내용이 그대로인지 확인한다. 한컴은 틀린 참조도 말없이 열 때가 있어서 여는 것만으로는 판정하지 않는다. 한컴이 없는 곳(CI)에서는 이 검사를 건너뛴다.
+- 한컴 뷰어로 보는 확인도 있다: `uv run python scripts/make-hancom-check.py`가 기능별 샘플(두 포맷)과 fixture 편집본을 `hancom-check/`에 만들고, 파일마다 볼 것을 `CHECKLIST.md`에 적는다. `scripts/render-check.py`가 PDF로 찍어 비교한다([docs/render-check.md](docs/render-check.md)).
 - 한글이 실제로 검사하는 규칙과 근거는 [docs/hwp5/hancom-verified-rules.md](docs/hwp5/hancom-verified-rules.md)에 정리했다.
 - 줄 배치 캐시: HWPX는 편집한 문단의 `linesegarray`를 지운다(한글이 다시 배치함). HWP5는 한컴이 캐시를 그대로 그리는 파일이 있어서, 글자 폭을 어림해 줄을 나눠 `PARA_LINE_SEG`에 쓴다(#43).
 

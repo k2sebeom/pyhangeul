@@ -43,12 +43,10 @@ def _load(name: str):
 
 
 def _pdf_name(source: Path, out: Path) -> str:
-    """PDF file name of a sample (its own name) or of a corpus original (prefixed)."""
+    """PDF file name of a sample (its own name) or of a fixture original (prefixed)."""
     if source.parent == out:
         return source.name + ".pdf"
-    parts = source.parts
-    rel = parts[parts.index("references") + 1 :] if "references" in parts else (source.name,)
-    return "original_" + "_".join(rel) + ".pdf"
+    return "original_" + source.name + ".pdf"
 
 
 def main() -> None:

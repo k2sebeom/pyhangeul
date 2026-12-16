@@ -27,8 +27,8 @@ import pyhangeul
 from pyhangeul.units import mm, pt
 
 ROOT = Path(__file__).resolve().parents[1]
-REFERENCES = ROOT / "references"
-# id(document) -> the corpus file it was opened from; main() pops each entry as it saves the
+FIXTURES = ROOT / "tests" / "fixtures" / "hancom"  # what Hancom made (scripts/make-fixtures.py)
+# id(document) -> the fixture it was opened from; main() pops each entry as it saves the
 # document, so an id reused by a later document cannot match
 SOURCES: dict[int, Path] = {}
 
@@ -562,22 +562,19 @@ def form_doc(fmt):
 
 def field_edits():
     picks = [
-        ("hwp2hwpx/test/field/from.hwp", "안쪽 누름틀(필드_in) 값이 '채운 값'"),
-        ("hwp2hwpx/test/field/from.hwpx", "HWPX 안쪽 누름틀 값이 '채운 값'"),
-        ("hwplib/sample_hwp/getting_clickhere_text.hwp",
+        ("fields_nested.hwp", "안쪽 누름틀(필드_in) 값이 '채운 값'"),
+        ("fields_nested.hwpx", "HWPX 안쪽 누름틀 값이 '채운 값'"),
+        ("fields_named.hwp",
          "누름틀 '필드1'이 '홍길동', 표 안 누름틀이 '셀 안 값', 나머지 누름틀 그대로"),
     ]  # fmt: skip
-    for rel, what in picks:
-        src = REFERENCES / rel
-        if not src.exists():
-            continue
-        d = open_corpus(src)
+    for name, what in picks:
+        d = open_corpus(FIXTURES / name)
         if "필드1" in d.fields:
             d.fields["필드1"].value = "홍길동"
             d.fields["Table필드1"].value = "셀 안 값"
         else:
             d.fields[1].value = "채운 값"
-        yield "fields_" + rel.replace("/", "_"), d, what
+        yield "fields_" + name.replace(".", "_"), d, what
 
 
 def section_start_doc(fmt):
@@ -604,22 +601,11 @@ def section_start_doc(fmt):
 
 
 def section_start_edits():
-    for fmt in ("hwp",):  # Hancom files whose first paragraph holds a table
-        for name in ("table", "table_line"):
-            rel = f"hwp2hwpx/test/{name}/from.{fmt}"
-            if not (REFERENCES / rel).exists():
-                continue
-            d = open_corpus(REFERENCES / rel)
-            d.paragraphs[0].insert_paragraph_before("pyhangeul이 표 위에 넣은 문단", bold=True)
-            what = "표 문서: 첫 표 위에 굵은 'pyhangeul이 표 위에 넣은 문단', 표와 쪽 설정은 그대로"
-            yield "section_start_" + rel.replace("/", "_"), d, what
-
-
-LONG_PARAGRAPH = (
-    "pyhangeul이 넣은 긴 문단입니다. 한컴 뷰어가 줄 캐시를 그대로 그리는 파일에서도 이 문단은 "
-    "여러 줄로 나뉘어 읽을 수 있어야 합니다. 줄 나눔은 글꼴 없이 글자 폭을 어림해 정하므로 "
-    "한컴이 직접 나눈 자리와 한두 어절 다를 수 있지만 글자가 겹치거나 뭉개지면 안 됩니다. "
-) * 2
+    for fmt in ("hwp",):  # a Hancom file whose first paragraph holds a table
+        d = open_corpus(FIXTURES / f"edit_base.{fmt}")
+        d.paragraphs[0].insert_paragraph_before("pyhangeul이 표 위에 넣은 문단", bold=True)
+        what = "표 문서: 첫 표 위에 굵은 'pyhangeul이 표 위에 넣은 문단', 표와 쪽 설정은 그대로"
+        yield f"section_start_edit_base_{fmt}", d, what
 
 
 def corpus_edits():
@@ -629,18 +615,15 @@ def corpus_edits():
         "'pyhangeul이 추가한 짝수 쪽 꼬리말', 1·3쪽은 홀수 쪽 머리말·꼬리말"
     )
     picks = [
-        ("hwp2hwpx/test/memo/from.hwp", f"메모 문서: 메모가 그대로 있고 {added}"),
-        ("hwp2hwpx/test/table/from.hwp", f"표 문서: 첫 셀 글자 변경, {added}"),
-        ("hwp2hwpx/test/header_footer/from.hwp", f"머리말/꼬리말 문서: {headers}, {added}"),
-        ("hwp2hwpx/test/header_footer/from.hwpx", f"HWPX 머리말/꼬리말 문서: {headers}, {added}"),
-        ("hwp2hwpx/test/memo/from.hwpx", f"HWPX 메모 문서: 메모가 그대로 있고 {added}"),
-        ("hwp2hwpx/test/table/from.hwpx", f"HWPX 표 문서: 첫 셀 글자 변경, {added}"),
+        ("memo.hwp", f"메모 문서: 메모가 그대로 있고 {added}"),
+        ("table.hwp", f"표 문서: 첫 셀 글자 변경, {added}"),
+        ("header_footer.hwp", f"머리말/꼬리말 문서: {headers}, {added}"),
+        ("header_footer.hwpx", f"HWPX 머리말/꼬리말 문서: {headers}, {added}"),
+        ("memo.hwpx", f"HWPX 메모 문서: 메모가 그대로 있고 {added}"),
+        ("table.hwpx", f"HWPX 표 문서: 첫 셀 글자 변경, {added}"),
     ]
-    for rel, what in picks:
-        src = REFERENCES / rel
-        if not src.exists():
-            continue
-        d = open_corpus(src)
+    for name, what in picks:
+        d = open_corpus(FIXTURES / name)
         if d.tables:
             d.tables[0].cells[0].text = "pyhangeul이 바꾼 셀"
         d.add_paragraph("pyhangeul이 추가한 문단 ").add_run("굵게", bold=True)
@@ -651,35 +634,16 @@ def corpus_edits():
             d.add_footer("pyhangeul이 추가한 짝수 쪽 꼬리말", page="even")
             d.add_paragraph("둘째 쪽: 짝수 쪽 머리말·꼬리말 확인", page_break=True)
             d.add_paragraph("셋째 쪽: 홀수 쪽 머리말·꼬리말 확인", page_break=True)
-        yield rel.replace("/", "_"), d, what
-    # A Hancom 5.0.2.4 file whose cached lines the viewer draws as they are (#43)
-    rel = "hwp.js/packages/parser/src/__tests__/data/basicsReport.hwp"
-    if (REFERENCES / rel).exists():
-        d = open_corpus(REFERENCES / rel)
-        d.paragraphs[0].insert_paragraph_after(LONG_PARAGRAPH)
-        yield (
-            "line_cache_" + rel.replace("/", "_"),
-            d,
-            (
-                "한컴이 줄 캐시를 그대로 그리는 옛 파일(5.0.2.4): 첫 문단('리포트의 제목') 아래 "
-                "넣은 긴 문단이 한 줄에 뭉개지지 않고 여러 줄로 읽힌다(줄 나눔 자리는 한컴과 "
-                "한두 어절 다를 수 있다). 그 아래 문단과 겹치지 않는다"
-            ),
-        )
-    for fmt in ("hwp", "hwpx"):  # text boxes Hancom drew
-        rel = f"hwp2hwpx/test/rectangle/from.{fmt}"
-        if not (REFERENCES / rel).exists():
-            continue
-        d = open_corpus(REFERENCES / rel)
+        yield name.replace(".", "_"), d, what
+    for fmt in ("hwp", "hwpx"):  # the text box Hancom drew
+        d = open_corpus(FIXTURES / f"shapes.{fmt}")
         box = next(s for s in d.shapes if s.is_text_box)
         box.text = "pyhangeul이 바꾼\n글상자 글"
         yield (
-            rel.replace("/", "_"),
+            f"shapes_{fmt}",
             d,
-            (
-                "사각형 문서: 맨 아래 글상자의 글이 두 줄(pyhangeul이 바꾼 / 글상자 글)로 바뀌고 "
-                "다른 사각형은 그대로"
-            ),
+            "도형 문서: 글상자의 글이 두 줄(pyhangeul이 바꾼 / 글상자 글)로 바뀌고 "
+            "사각형·선·타원은 그대로",
         )
 
 
@@ -715,7 +679,7 @@ def press_release_hwp5():
 
 
 def conversions():
-    """HWP 5 → HWPX: documents built here, then Hancom-saved corpus documents."""
+    """HWP 5 → HWPX: documents built here, then Hancom-made fixtures."""
     yield (
         "press_release",
         press_release_hwp5(),
@@ -727,32 +691,24 @@ def conversions():
     )
     yield "form", form_doc("hwp")[0], "서식 채우기 문서(form.hwp)를 변환. form.hwp와 똑같아야 함"
     picks = [
-        ("hwp.js/website/static/files/noori.hwp", "실제 보도자료(누리호): 원본 .hwp와 같은 모양"),
-        (
-            "hwp.js/packages/parser/src/__tests__/data/basicsReport.hwp",
-            "리포트 양식: 표지 그림·차례·각주",
-        ),
-        ("hwp2hwpx/test/table/from.hwp", "표: 병합 셀·테두리"),
-        ("hwp2hwpx/test/picture/from.hwp", "그림: 그림자·네온·반사 효과"),
-        ("hwp2hwpx/test/header_footer/from.hwp", "머리말/꼬리말"),
-        ("hwp2hwpx/test/footnote_endnote/from.hwp", "각주·미주"),
-        ("hwp2hwpx/test/여러섹션/from.hwp", "구역 다섯 개, 구역마다 바탕쪽"),
-        ("hwp2hwpx/test/page_num/from.hwp", "쪽 번호"),
-        ("hwp2hwpx/test/field/from.hwp", "누름틀(안쪽 누름틀 포함)"),
-        ("hwp2hwpx/test/equation/from.hwp", "수식"),
-        ("hwp2hwpx/test/rectangle/from.hwp", "사각형·글상자"),
-        ("hwp2hwpx/test/textart/from.hwp", "글맵시"),
-        ("hwp2hwpx/test/memo/from.hwp", "메모"),
-        ("hwp2hwpx/test/compose/from.hwp", "글자 겹치기"),
+        ("table", "표"),
+        ("table_merge_3x3_a1c2", "병합 셀"),
+        ("resaved_picture", "그림"),
+        ("header_footer", "머리말/꼬리말"),
+        ("notes", "각주·미주"),
+        ("captions", "표·수식 캡션"),
+        ("sections", "구역 둘(둘째 가로)"),
+        ("page_setup", "B4 가로·여백·쪽 번호"),
+        ("fields_nested", "누름틀(안쪽 누름틀 포함)"),
+        ("equation", "수식"),
+        ("shapes", "글상자·사각형·선·타원"),
+        ("memo", "메모"),
+        ("lists_numbered", "문단 번호·글머리표"),
+        ("resaved_example_press_release", "보도자료 예제(한컴 저장본)"),
     ]
-    for rel, what in picks:
-        src = REFERENCES / rel
-        if src.exists():
-            yield (
-                rel.replace("/", "_").removesuffix(".hwp"),
-                open_corpus(src),
-                (f"{what}. 원본 {rel}와 나란히 열어 비교"),
-            )
+    for name, what in picks:
+        what = f"{what}. 원본 {name}.hwp와 나란히 열어 비교"
+        yield name, open_corpus(FIXTURES / f"{name}.hwp"), what
 
 
 EXAMPLES = {

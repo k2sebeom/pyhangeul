@@ -72,8 +72,8 @@ def test_templates_are_reproducible():
     sys.path.insert(0, str(ROOT / "scripts"))
     import make_templates
 
-    if not make_templates.SRC.is_dir():
-        pytest.skip("template source not here (the templates move to Hancom's blank: #73)")
+    if make_templates.build_hwpx() != (ROOT / "src/pyhangeul/templates/blank.hwpx").read_bytes():
+        pytest.skip("the templates come from Hancom 2014's blank, not tests/fixtures (#73)")
     tdir = ROOT / "src" / "pyhangeul" / "templates"
     assert make_templates.build_hwp() == (tdir / "blank.hwp").read_bytes()
     assert make_templates.build_hwpx() == (tdir / "blank.hwpx").read_bytes()

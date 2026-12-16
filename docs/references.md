@@ -1,11 +1,8 @@
 # 선행 프로젝트 조사
 
-`references/` 아래에 git submodule(**shallow, depth 1**)로 추가한 프로젝트들이다. 별점과 갱신일은 2026-12-10 기준.
-
-```bash
-git submodule update --init --depth 1           # 처음 받을 때
-git submodule update --remote --depth 1         # 최신으로 갱신
-```
+pyhangeul을 만들며 읽은 프로젝트들이다. 별점과 갱신일은 2026-12-10 기준. 예전에는 `references/` 아래 git submodule로 두고
+샘플 파일을 테스트 코퍼스로 썼지만, 2026-12-17에 뺐다(#73). 지금 테스트는 한컴 오피스로 만든 fixture를 쓴다
+([hancom-fixtures.md](hancom-fixtures.md)). 아래의 `references/…` 경로는 각 저장소 안의 경로로 읽는다.
 
 ## 한눈에 보기
 

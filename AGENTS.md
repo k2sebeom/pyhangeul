@@ -9,33 +9,35 @@ Notes for coding agents working on pyhangeul.
   enforces this (`sh scripts/setup-hooks.sh` installs it) and rejects AI attribution trailers.
 - Scope: HWP 5.0 and HWPX only. Runtime dependency: lxml.
 - Hard requirement: anything pyhangeul writes must open cleanly in Hancom Office / the Hancom viewer.
-  No Hancom is available in CI, so every write feature needs:
+  Hancom Office 2024 runs on the maintainer's Windows machine and is driven over COM
+  (`tests/hancom.py`, `docs/hancom-fixtures.md`); CI has none. Every write feature needs:
   1. validator rules (`hwp5/validate.py`, `hwpx/validate.py`) calibrated so that every
-     Hancom-written corpus file still passes;
-  2. tests that re-read the output with independent readers (olefile, python-hwpx, and the
-     hwplib/hwpxlib oracle from `scripts/build-oracles.sh`, needs a JDK);
-  3. a sample in `scripts/make-hancom-check.py` for the manual check in the Hancom viewer.
-     On a Windows machine with the Hancom viewer (RDP session), `scripts/render-check.py` prints
-     the samples to PDF and compares them (HWP vs HWPX, converted vs original): see
-     `docs/render-check.md`.
-- Build new structures the way Hancom writes them (look the layout up in Hancom-saved corpus files)
-  and record anything non-obvious in `docs/hwp5/hancom-verified-rules.md`.
-- Corpus: sample files inside the `references/` submodules (`git submodule update --init --depth 1`).
-  Don't copy them into the repo. pyhwp is AGPL: read it, never copy from it.
+     Hancom-made fixture still passes;
+  2. tests that re-read the output: `independent_open` (olefile, zip/XML checks, and, where Hancom
+     is installed, Hancom opens it and its saves in both formats read back the same:
+     `assert_hancom_keeps`), plus a `@needs_hancom` test on what Hancom wrote back;
+  3. a Hancom-made fixture to compare with when the feature builds a structure Hancom also builds
+     (a recipe in `scripts/make-fixtures.py`), and a sample in `scripts/make-hancom-check.py` for
+     the look in the Hancom viewer (`scripts/render-check.py` prints and compares them:
+     `docs/render-check.md`).
+- Build new structures the way Hancom writes them (make it in Hancom with a fixture recipe and
+  look at what it saved) and record anything non-obvious in `docs/hwp5/hancom-verified-rules.md`.
+- Corpus: the Hancom-made fixtures in `tests/fixtures/hancom/` (`tests/corpus.py`). Regenerate
+  them with `uv run python scripts/make-fixtures.py [names]` on the Hancom machine and commit
+  them with `manifest.json`; the script empties the author and dates Hancom writes. Don't add
+  files made by other tools or other people. pyhwp is AGPL: read it, never copy from it.
 - Run `uv run ruff check . && uv run ruff format --check . && uv run pytest -q -n auto` before committing.
-- CI (`.github/workflows/ci.yml`): `fast` runs lint and the suite without submodules on Linux,
-  Windows and macOS (corpus tests skip themselves); `corpus` runs the whole suite with the
-  submodules and the Java oracles, after `fast`, on pushes, PRs and nightly. The test suite must
-  pass anywhere without the Hancom viewer. A test that reads corpus files guards itself with
-  `tests.corpus.needs(...)` or `params(...)` so that it skips when they are missing.
+- CI (`.github/workflows/ci.yml`): `fast` runs lint and the whole suite over the fixtures on Linux,
+  Windows and macOS (the Hancom tests skip); `render` compares `to_html` with the Hancom viewer's
+  PDFs. The suite must pass anywhere without Hancom: a test that drives Hancom is `@needs_hancom`.
 
 ## Next milestones
 
 1. **Adding sections.** `doc.add_section()` with its own page setup (the page setup of existing
    sections, page numbers and page breaks are done).
 2. **HWPX → HWP5 conversion.** HWP5 → HWPX is done (`pyhangeul.conversion`, rules in
-   `docs/hwp5/hancom-verified-rules.md`); the reverse direction remains. The hwp2hwpx corpus
-   pairs give expected output.
+   `docs/hwp5/hancom-verified-rules.md`); the reverse direction remains. Every fixture pair
+   (`tests.fixtures.pairs()`, one document Hancom saved in both formats) gives expected output.
 3. **Document metadata.** Title, author and dates (HWP5 `\x05HwpSummaryInformation`, HWPX OPF
    metadata), and refreshing PrvText.
 
@@ -57,5 +59,9 @@ Notes for coding agents working on pyhangeul.
   (kordoc `일반기안문_서식.hwpx`) puts phone, fax, e-mail and 공개 구분 on one full-width line;
   a filled number does not fit a narrow term cell (#40). Check `table_rows` and
   `example_draft_form` from `scripts/make-hancom-check.py`.
-- No output has been opened in real Hancom yet. Results of the manual check should feed back into
-  validator rules and `docs/hwp5/hancom-verified-rules.md`.
+- Hancom checks run only on the maintainer's machine (`@needs_hancom`); CI checks structure and
+  the fixtures. What Hancom tolerates silently (a dangling ID reference opens without a word) only
+  shows when its saves are compared, so keep `summary` (`tests/hancom.py`) covering what a
+  feature writes.
+- Fixtures cannot hold groups, OLE objects or files of old Hancom versions (COM cannot make them);
+  the old-version line cache cases of #43 are no longer tested.

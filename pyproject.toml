@@ -36,17 +36,15 @@ build-backend = "hatchling.build"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-norecursedirs = ["references"]
 addopts = "-ra"
 markers = [
-    "corpus: tests that iterate over the sample corpus in references/",
+    "corpus: tests that run over every Hancom-made fixture in tests/fixtures/hancom/",
     "hancom: tests that drive Hancom Office over COM (skipped without it)",
 ]
 
 [tool.ruff]
 line-length = 100
 target-version = "py313"
-extend-exclude = ["references"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF"]

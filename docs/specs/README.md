@@ -28,12 +28,12 @@
 - **국가표준 KS X 6101** (개방형 워드프로세서 마크업 언어, OWPML). 최신 개정은 2024년판으로 추정되며,
   원문은 유료로 [e나라표준인증](https://standard.go.kr) / 한국표준협회(KSA)에서 구매해야 함. 무료 공개본 없음.
 - 무료로 구할 수 있는 대체 자료:
-  - **OWPML 2024 XSD** – `references/python-hwpx/DevDoc/OWPML SCHEMA/*.xml`
+  - **OWPML 2024 XSD** – [python-hwpx](https://github.com/airmang/python-hwpx)의 `DevDoc/OWPML SCHEMA/*.xml`
     (Core / Header / Body / ParaList / MasterPage / Version / Document History). 요소·속성·열거값과 한국어 `xs:documentation` 주석이 들어 있다.
     네임스페이스가 `http://www.owpml.org/owpml/2024/...`로 되어 있지만, **실제 한컴 저장본은 `http://www.hancom.co.kr/hwpml/2011/...`를 쓴다** ([`../hwpx/overview.md`](../hwpx/overview.md) 참고).
-  - **한컴 공식 OWPML C++ 모델** – `references/hwpx-owpml-model` (Apache-2.0). 모든 요소가 클래스(`OWPML/Class/**`)로 구현되어 있어 스키마 대용으로 쓸 수 있음.
-  - **한컴 DVC (HWPX validation checker)** – `references/dvc`.
-  - python-hwpx의 [`docs/owpml-deviations.md`](../../references/python-hwpx/docs/owpml-deviations.md): 스키마와 실제 한컴 저장본이 다른 지점 모음.
+  - **한컴 공식 OWPML C++ 모델** – [hancom-io/hwpx-owpml-model](https://github.com/hancom-io/hwpx-owpml-model) (Apache-2.0). 모든 요소가 클래스(`OWPML/Class/**`)로 구현되어 있어 스키마 대용으로 쓸 수 있음.
+  - **한컴 DVC (HWPX validation checker)** – [hancom-io/dvc](https://github.com/hancom-io/dvc).
+  - python-hwpx의 [`docs/owpml-deviations.md`](https://github.com/airmang/python-hwpx/blob/main/docs/owpml-deviations.md): 스키마와 실제 한컴 저장본이 다른 지점 모음.
 - HWPML 2.x 명세(위 3.0 문서 후반부)는 OWPML 요소 대부분과 1:1로 대응하므로 속성 의미를 찾을 때 함께 본다.
 
 ## 3. 텍스트 추출본
