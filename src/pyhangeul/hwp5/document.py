@@ -132,6 +132,10 @@ _DEFINITION_CTRLS = frozenset(
     make_ctrl_id(n) for n in ("secd", "cold", "pgnp", "head", "foot", "nwno", "pghd", "pgct")
 )
 _UNDERLINE = {0: Underline.NONE, 1: Underline.BOTTOM, 2: Underline.CENTER, 3: Underline.TOP}
+# CHAR_SHAPE underline kind (attr bits 2-3) 2 is a centre underline, but Hancom also writes it
+# with every strikeout (bits 18-20): no underline then; its HWPX says NONE (#75).
+_UNDERLINE_KIND, _STRIKE = (2, 3), (18, 20)
+_STRUCK = 2
 # CHAR_SHAPE strikeout line shape (attr bits 26-29): 0-12 are lines (solid … double wave);
 # 13-16 are the 3D shapes, which Hancom keeps on char shapes that have no strikeout (#45).
 _STRIKE_SHAPE = (26, 29)
@@ -234,11 +238,19 @@ class DocInfo:
                 cs.set_bit(CharShape.ITALIC, bool(value))
             elif key == "underline":
                 u = Underline.coerce(value)
-                cs.set_field(2, 3, {v: k for k, v in _UNDERLINE.items()}[u])
+                kind = {v: k for k, v in _UNDERLINE.items()}[u]
+                if u is Underline.NONE and cs.field(*_STRIKE):
+                    kind = _STRUCK  # as Hancom writes a strikeout without underline
+                cs.set_field(*_UNDERLINE_KIND, kind)
             elif key == "strike":
-                cs.set_field(18, 20, 1 if value else 0)
+                struck = cs.field(*_STRIKE) and cs.field(*_UNDERLINE_KIND) == _STRUCK
+                cs.set_field(*_STRIKE, 1 if value else 0)
                 if value and cs.field(*_STRIKE_SHAPE) > _LAST_STRIKE_LINE:
                     cs.set_field(*_STRIKE_SHAPE, 0)  # solid
+                if value and cs.field(*_UNDERLINE_KIND) == 0:
+                    cs.set_field(*_UNDERLINE_KIND, _STRUCK)
+                elif not value and struck:
+                    cs.set_field(*_UNDERLINE_KIND, 0)
             elif key == "superscript":
                 cs.set_bit(CharShape.SUPERSCRIPT, bool(value))
                 if value:
@@ -543,7 +555,11 @@ class DocInfo:
             size=cs.base_size,
             bold=cs.bit(CharShape.BOLD),
             italic=cs.bit(CharShape.ITALIC),
-            underline=_UNDERLINE[cs.field(2, 3)],
+            underline=(
+                Underline.NONE
+                if cs.field(*_UNDERLINE_KIND) == _STRUCK and cs.field(*_STRIKE)
+                else _UNDERLINE[cs.field(*_UNDERLINE_KIND)]
+            ),
             strike=cs.field(18, 20) != 0 and cs.field(*_STRIKE_SHAPE) <= _LAST_STRIKE_LINE,
             superscript=cs.bit(CharShape.SUPERSCRIPT),
             subscript=cs.bit(CharShape.SUBSCRIPT),

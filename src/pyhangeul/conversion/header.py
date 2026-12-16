@@ -299,8 +299,10 @@ def _char_pr(r: Record, cid: int) -> str:
     text_color, under_color, shade_color, shadow_color = c.u32(), c.u32(), c.u32(), c.u32()
     border_fill_id = c.u16() if len(r.payload) >= 70 else 0
     strike_color = c.u32() if len(r.payload) >= 74 else 0
-    # Underline kind 2 (centre) is a strikeout to Hancom: it writes no underline then.
+    # Hancom writes underline kind 2 (centre) with every strikeout: no underline then. Kind 2
+    # alone is a centre underline (#75).
     under = bits(a, 2, 2)
+    struck = under == 2 and bits(a, 18, 3) != 0
     parts = [
         el("hh:fontRef", font_ref),
         el("hh:ratio", ratio),
@@ -316,9 +318,9 @@ def _char_pr(r: Record, cid: int) -> str:
         el(
             "hh:underline",
             [
-                ("type", "NONE" if under == 2 else pick(UNDERLINE_TYPES, under)),
-                ("shape", "SOLID" if under == 2 else pick(LINE_SHAPES, bits(a, 4, 4))),
-                ("color", "#000000" if under == 2 else color(under_color)),
+                ("type", "NONE" if struck else pick(UNDERLINE_TYPES, under)),
+                ("shape", "SOLID" if struck else pick(LINE_SHAPES, bits(a, 4, 4))),
+                ("color", "#000000" if struck else color(under_color)),
             ],
         )
     )
