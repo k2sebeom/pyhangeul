@@ -22,6 +22,7 @@ dev = [
 # rasterize and compare PDFs printed by the Hancom viewer (scripts/pdf_compare.py)
 render = [
     "pillow>=11",
+    "playwright>=1.49",
     "pypdfium2>=4.30",
 ]
 

@@ -1509,6 +1509,15 @@ class Hwp5Paragraph(te.TextEditMixin, ListParagraphMixin, StyleParagraphMixin):
     def runs(self) -> list[Hwp5Run]:
         return [Hwp5Run(self, i) for i in range(len(_visible_groups(self._tokens())))]
 
+    @property
+    def mark_format(self) -> CharFormat:
+        """The character format of the paragraph mark: what an empty paragraph shows, and
+        the least a line of it is sized for."""
+        tokens = self._tokens()
+        end = tokens[-1] if tokens and tokens[-1].code == PARA_BREAK else None
+        cs = end.cs if end else next((t.cs for t in tokens if t.is_text), 0)
+        return self.doc.docinfo.char_format(cs)
+
     def add_run(self, text: str, **fmt) -> Hwp5Run:
         tokens = self._tokens()
         end = tokens.pop() if tokens and tokens[-1].code == PARA_BREAK else None

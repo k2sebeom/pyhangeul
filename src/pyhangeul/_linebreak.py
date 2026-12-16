@@ -13,7 +13,8 @@ early just leaves a short line; breaking late squeezes the text when Hancom trus
 
 With fonts (``pyhangeul.use_fonts``), a character is measured in the face of its script slot
 (``fonts.script_slot``): 98% of the cached lines in installed fonts break where Hancom broke
-them (함초롬바탕 69% → 97%, 맑은 고딕 93% → 98%).
+them (함초롬바탕 69% → 97%, 맑은 고딕 93% → 98%). A space is half the font size whatever the font
+says (Hancom's PDFs; 98.3% of the lines against 97.9% with the font's own space).
 """
 
 from __future__ import annotations
@@ -22,7 +23,7 @@ import unicodedata
 from collections.abc import Iterable
 from dataclasses import dataclass
 
-from .fonts import measuring_face, script_slot
+from .fonts import active_fonts, measuring_face, script_slot
 
 # em per character class (see the module docstring)
 _EM = {
@@ -75,7 +76,9 @@ class Metrics:
 
     def em(self, ch: str) -> float:
         """``ch``'s advance in em: measured in its slot's face, else guessed by class."""
-        if self.fonts is not None:
+        if self.fonts is not None and active_fonts() is not None:
+            if ch == " ":
+                return 0.5  # Hancom's space: half the size in every font (#48)
             name = getattr(self.fonts, script_slot(ch), None) or self.fonts.hangul
             face = measuring_face(name, self.bold)
             if face is not None and face.has(ch):

@@ -1447,6 +1447,14 @@ class HwpxParagraph(te.TextEditMixin, ListParagraphMixin, StyleParagraphMixin):
         self._touched()
         return HwpxRun(self, run)
 
+    @property
+    def mark_format(self) -> CharFormat:
+        """The character format of the paragraph mark (Hancom keeps it on the last run):
+        what an empty paragraph shows, and the least a line of it is sized for."""
+        runs = children(self.element, "run")
+        ref = runs[-1].get("charPrIDRef", "0") if runs else "0"
+        return self.doc.header.char_format(ref)
+
     def _base_char_pr(self) -> str:
         runs = children(self.element, "run")
         with_text = next((r for r in runs if child(r, "t") is not None), None)

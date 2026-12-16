@@ -3,6 +3,7 @@ using measured widths for line breaks, text box heights and HTML ``@font-face`` 
 The fonts are written by the test (``fontfile.make_font``), so this runs anywhere."""
 
 import itertools
+import re
 
 import pytest
 
@@ -112,10 +113,19 @@ def test_html_font_faces(fonts):
     p.add_run("나", font="넓은글꼴", bold=True)
     plain = to_html(d)
     assert "@font-face" not in plain and "'휴먼명조'" in plain
+    wide = dict.fromkeys(("hangul", "hanja", "japanese", "other", "symbol", "user"), "넓은글꼴")
+    p.add_run("다b", fonts=Fonts(**wide, latin="Narrow"))
     page = to_html(d, fonts=fonts)
-    assert page.count("unicode-range:U+1100-11FF") == 2  # one family per char format
-    assert "narrow.ttf" in page and "wide-bold.ttf" in page
-    assert "font-family:'pyhangeul-f0','휴먼명조',serif" in page
+    rules = re.findall(r"@font-face\{([^}]*)\}", page)
+    assert len(rules) == 4  # one family per char format, one rule per face in it
+    f0, f1, f2a, f2b = rules
+    assert "narrow.ttf" in f0 and "unicode-range" not in f0  # every slot the same face
+    assert "wide-bold.ttf" in f1 and "font-weight:bold" in f1
+    assert "wide.ttf" in f2a and "unicode-range" not in f2a  # the other slots: first
+    assert "narrow.ttf" in f2b and f2b.endswith("unicode-range:U+0000-024F, U+1E00-1EFF")
+    assert "font-family:'pyhangeul-f1','휴먼명조',serif" in page
+    assert "font-family:'함초롬바탕',serif" in page  # no face for it: no family of ours
+    assert "@page { size: 595.28pt 841.88pt; margin: 0; }" in page  # A4, for printing
     embedded = to_html(d, fonts=fonts, embed_fonts=True)
     assert "data:font/truetype;base64," in embedded and "file:" not in embedded
 

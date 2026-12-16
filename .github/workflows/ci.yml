@@ -61,3 +61,23 @@ jobs:
         run: sh scripts/build-oracles.sh
       - run: uv sync --locked
       - run: uv run pytest -q -n auto -ra
+
+  # to_html against the Hancom viewer's PDFs of tests/render/cases.py, drawn by Chromium
+  # with the bundled Nanum fonts (docs/render-check.md).
+  render:
+    needs: fast
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2  # no moving major tag after v7
+        with:
+          enable-cache: true
+      - run: uv sync --locked --group render
+      - run: uv run playwright install --with-deps chromium
+      - run: uv run pytest -q -ra tests/test_render_pixels.py
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: render-test
+          path: .render-test/
+          if-no-files-found: ignore

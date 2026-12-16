@@ -361,12 +361,17 @@ body { background: #e8e8e8; margin: 0; padding: 16px; font-family: "함초롬바
 .hf { position: absolute; overflow: hidden; }
 table.t { border-collapse: collapse; display: inline-table; vertical-align: top; }
 table.t td { box-sizing: border-box; overflow: hidden; }
-.obj { display: inline-block; vertical-align: bottom; box-sizing: border-box; }
+.obj { display: inline-block; vertical-align: baseline; box-sizing: border-box; overflow: hidden; }
 .missing { border: 1px dashed #999; color: #666; font-size: 8pt; }
 .notes { border-top: 0.5pt solid #000; width: 33%; margin-top: 8pt; padding-top: 2pt; }
 .notes .note { width: 300%; }
 .note .num { float: left; margin-right: 2pt; }
 sup.ref { font-size: 70%; }
+@media print {
+  body { background: none; padding: 0; }
+  .page { margin: 0; box-shadow: none; break-after: page; }
+  .page:last-child { break-after: auto; }
+}
 .eq { overflow: hidden; white-space: nowrap; font-style: italic; text-align: center; }
 """
 _LINE_CSS = {
@@ -413,6 +418,11 @@ def to_html(doc, *, title: str = "", fonts=None, embed_fonts: bool = False) -> s
     if endnotes:
         body.append(f'<div class="page endnotes">{endnotes}</div>')
     head = f"<title>{html.escape(title)}</title>" if title else ""
+    if doc.sections:  # printed: sheets of the first section's paper, no printer margins
+        s = doc.sections[0]
+        w, h = s.page_size.width, s.page_size.height
+        w, h = (h, w) if s.landscape else (w, h)
+        r.font_css.insert(0, f"@page {{ size: {_pt(w)} {_pt(h)}; margin: 0; }}")
     return (
         '<!DOCTYPE html>\n<html lang="ko">\n<head><meta charset="utf-8">'
         f"{head}<style>{_CSS}\n{chr(10).join(r.font_css + r.image_css)}</style></head>\n<body>\n"
@@ -449,21 +459,49 @@ class _Html:
         key = (f.fonts, bool(f.bold))
         if key not in self.families:
             family = f"pyhangeul-f{len(self.families)}"
-            for slot in ("hangul", "latin", "hanja", "japanese", "symbol", "other"):
+            slots: dict = {}  # face → the slots it draws
+            for slot in ("other", "hangul", "latin", "hanja", "japanese", "symbol"):
                 name = getattr(f.fonts, slot, None) or f.fonts.hangul
                 face = self.fonts.resolve(name, bold=bool(f.bold))
-                if face is None:
-                    continue
-                rng = SLOT_RANGES.get(slot)
+                if face is not None:
+                    slots.setdefault(face, []).append(slot)
+            # one rule per face: the "other" slot's face first, for everything (a browser
+            # tries the faces of a family last rule first), then the others by range
+            for face, names in slots.items():
                 rule = [f"font-family:'{family}'", f"src:{self.font_src(face)}"]
                 if f.bold:
                     rule.append("font-weight:bold")
-                if rng:
-                    rule.append(f"unicode-range:{rng}")
+                if "other" not in names:
+                    rule.append("unicode-range:" + ", ".join(SLOT_RANGES[s] for s in names))
                 self.font_css.append(f"@font-face{{{';'.join(rule)}}}")
             fallback = f"'{f.font}'," if f.font else ""
-            self.families[key] = f"'{family}',{fallback}serif"
+            ours = f"'{family}'," if slots else ""  # no face found: the system's
+            self.families[key] = f"{ours}{fallback}serif"
         return self.families[key]
+
+    def baseline_lift(self, f, size: float, line: float, largest: float) -> float:
+        """How far (HWPUNIT) to draw a paragraph higher so that its baselines sit where
+        Hancom puts them: 0.85 × the line's largest size below the line's top, the line
+        spacing all below the text. CSS centres each inline box in its line height by the
+        font's ascent and descent, so the largest box sets the baseline."""
+        if self.fonts is None or f.fonts is None:
+            return 0.0
+        face = self.fonts.resolve(f.fonts.hangul, bold=bool(f.bold))
+        if face is None:
+            return 0.0
+        a, d = face.vertical
+        line_big = line * largest / size if size else line  # the line height scales
+        return (line_big - (a + d) * largest) / 2 + (a - 0.85) * largest
+
+    def space_adjust(self, f) -> float:
+        """How much wider than the font's own space (em) Hancom's is: half the size."""
+        if self.fonts is None or f.fonts is None:
+            return 0.0
+        name = f.fonts.latin or f.fonts.hangul  # a space is in the Latin slot
+        face = self.fonts.resolve(name, bold=bool(f.bold))
+        if face is None or not face.has(" "):
+            return 0.0
+        return 0.5 - face.advance(" ") / face.units_per_em
 
     def font_src(self, face) -> str:
         if face not in self.font_urls:
@@ -534,9 +572,12 @@ class _Html:
         return f'<div class="hf" style="{style}">' + self.paragraphs(pick.paragraphs) + "</div>"
 
     def paragraphs(self, paras) -> str:
-        return "".join(self.paragraph(p) for p in paras)
+        """A paragraph list (a cell, a text box, a header …): Hancom leaves the line
+        spacing of its last line out of its height."""
+        paras = list(paras)
+        return "".join(self.paragraph(p, last=i == len(paras) - 1) for i, p in enumerate(paras))
 
-    def paragraph(self, p) -> str:
+    def paragraph(self, p, last: bool = False) -> str:
         f = p.para_format
         css = [f"text-align:{_ALIGN_CSS.get(f.align, 'justify')}"]
         if f.align in (Align.DISTRIBUTE, Align.DISTRIBUTE_SPACE):
@@ -550,17 +591,40 @@ class _Html:
             css.append(f"text-indent:{_pt(f.indent)}")
         if f.space_before:
             css.append(f"margin-top:{_pt(f.space_before)}")
-        if f.space_after:
-            css.append(f"margin-bottom:{_pt(f.space_after)}")
+        after = f.space_after
+        # the paragraph mark's font: the strut every line starts from (Hancom sizes a line
+        # for its largest character, the mark included)
+        base = p.mark_format
+        size = base.size * base.relative_size / 100
+        largest = max([size, *(r.char_format.size * r.char_format.relative_size / 100
+                              for r in p.runs if r.text)])  # fmt: skip
         ls = f.line_spacing
         if ls.kind == "percent":
             css.append(f"line-height:{ls.value / 100:g}")
+            line = size * ls.value / 100
         elif ls.kind == "fixed":
             css.append(f"line-height:{_pt(ls.value)}")
+            line = ls.value
         elif ls.kind == "between_lines":
-            css.append(f"line-height:calc(1.2em + {_pt(ls.value)})")
+            css.append(f"line-height:calc(1em + {_pt(ls.value)})")
+            line = size + ls.value
         else:
-            css.append(f"line-height:max(1.2em, {_pt(ls.value)})")
+            css.append(f"line-height:max(1em, {_pt(ls.value)})")
+            line = max(size, ls.value)
+        if base is not None:
+            css.append(f"font-size:{_pt(size)}")
+            family = self.font_family(base)
+            if family:
+                css.append(f"font-family:{family}")
+            # one-line paragraphs are the usual mixed-size ones (titles): size their line;
+            # a line holding an object is as tall as the object (not lifted)
+            lift = 0.0 if p.objects else self.baseline_lift(base, size, line, largest)
+            if lift:
+                css.append(f"position:relative;top:{-lift / 100:.2f}pt")
+        if last and not p.objects:
+            after -= max(line - size, 0)  # the last line's spacing is not counted
+        if after:
+            css.append(f"margin-bottom:{_pt(after)}")
         marker = self.markers.get(p._list_key) if p._heading() is not None else None
         lead = f'<span class="marker">{html.escape(marker.text)} </span>' if marker else ""
         inner = lead + self.runs(p) + "".join(self.object(o) for o in _objects(p))
@@ -582,6 +646,9 @@ class _Html:
             family = self.font_family(f)
             if family:
                 css.append(f"font-family:{family}")
+            space = self.space_adjust(f)
+            if space:  # Hancom's space is half the font size, whatever the font's
+                css.append(f"word-spacing:{space:.3f}em")
             if f.bold:
                 css.append("font-weight:bold")
             if f.italic:

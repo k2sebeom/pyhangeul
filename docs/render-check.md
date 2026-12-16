@@ -72,3 +72,18 @@ uv run --group render python scripts/pdf_compare.py a.pdf b.pdf --diff out/
 - 설치되지 않은 글꼴(휴먼명조, HY헤드라인M 등)은 대체된다. PDF는 "이 기계의 뷰어가 그린 모양"이다.
 - 클릭해 편집하기, 대화 상자의 값, 저장 후 다시 열기 같은 확인표 항목은 사람이 본다.
 - Git Bash에서 뷰어를 직접 부를 때는 `MSYS_NO_PATHCONV=1`을 둔다. 아니면 `/p`가 `P:/`로 바뀌어 빈 문서가 열린다.
+
+## CI의 HTML 픽셀 시험 (`tests/test_render_pixels.py`)
+
+뷰어 없이 어디서나 도는 시험이다. `tests/render/cases.py`의 한 쪽짜리 문서(본문, 문단 모양, 글자 모양, 표, 그림,
+도형, 목록, 쪽)를 HWP·HWPX로 만들고, `to_html(fonts=…)`을 Chromium(Playwright)으로 PDF로 찍어 한컴 뷰어가 찍은
+정답 PDF(`tests/render/expected/`)와 `pdf_compare.py`로 비교한다. 글꼴은 자유 글꼴인 나눔명조·나눔고딕
+(`tests/render/fonts/`, OFL, 해시를 고정)만 쓴다.
+
+- 점수는 톱니(ratchet)다: `tests/render/baselines.json`의 점수(+0.002)와 나쁜 칸(32픽셀 칸에서 잉크 절반 넘게
+  다름) 수를 넘으면 실패한다. HTML을 고쳐 점수가 좋아지면 기준을 다시 적는다:
+  `PYHANGEUL_UPDATE_BASELINES=1 uv run --group render pytest tests/test_render_pixels.py`
+- 정답 PDF는 그것을 찍은 문서의 sha256을 `manifest.json`에 적어 둔다. 시험 문서가 바뀌면 정답이 낡았다며
+  건너뛴다. 뷰어 기계에서 다시 찍는다: `uv run --group render python scripts/render-fixtures.py [사례…]`
+- 준비: `uv sync --group render && uv run playwright install chromium`. Playwright나 Chromium이 없으면 건너뛴다.
+- 결과 PDF와 HTML은 `.render-test/`에 남는다(CI에서는 산출물로 올린다).

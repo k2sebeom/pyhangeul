@@ -201,6 +201,24 @@ class Face:
         return struct.unpack_from(">H", self.data, self._table["head"][0] + 18)[0]
 
     @cached_property
+    def vertical(self) -> tuple[float, float]:
+        """(ascent, descent) in em, as a browser lays a line out: OS/2 typo values when the
+        font asks for them (USE_TYPO_METRICS), else the Windows ones, else hhea."""
+        d, t, u = self.data, self._table, self.units_per_em
+        if "OS/2" in t and t["OS/2"][1] >= 78:
+            os2 = t["OS/2"][0]
+            (selection,) = struct.unpack_from(">H", d, os2 + 62)
+            typo_a, typo_d, _, win_a, win_d = struct.unpack_from(">hhhHH", d, os2 + 68)
+            if selection & 0x80:
+                return typo_a / u, -typo_d / u
+            if win_a or win_d:
+                return win_a / u, win_d / u
+        if "hhea" in t:
+            a, dsc = struct.unpack_from(">hh", d, t["hhea"][0] + 4)
+            return a / u, -dsc / u
+        return 0.8, 0.2
+
+    @cached_property
     def _advances(self) -> tuple[int, ...]:
         (n,) = struct.unpack_from(">H", self.data, self._table["hhea"][0] + 34)
         # n long metrics (advance width, left side bearing); later glyphs use the last width

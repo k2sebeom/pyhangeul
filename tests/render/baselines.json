@@ -1,0 +1,66 @@
+{
+ "characters.hwp": {
+  "score": 0.1434,
+  "tiles": 1
+ },
+ "characters.hwpx": {
+  "score": 0.1434,
+  "tiles": 1
+ },
+ "lists.hwp": {
+  "score": 0.1389,
+  "tiles": 0
+ },
+ "lists.hwpx": {
+  "score": 0.1389,
+  "tiles": 0
+ },
+ "pages.hwp": {
+  "score": 0.0046,
+  "tiles": 1
+ },
+ "pages.hwpx": {
+  "score": 0.0046,
+  "tiles": 1
+ },
+ "paragraphs.hwp": {
+  "score": 0.3037,
+  "tiles": 145
+ },
+ "paragraphs.hwpx": {
+  "score": 0.3037,
+  "tiles": 145
+ },
+ "picture.hwp": {
+  "score": 0.0922,
+  "tiles": 0
+ },
+ "picture.hwpx": {
+  "score": 0.0922,
+  "tiles": 0
+ },
+ "shapes.hwp": {
+  "score": 0.1475,
+  "tiles": 8
+ },
+ "shapes.hwpx": {
+  "score": 0.1475,
+  "tiles": 8
+ },
+ "table.hwp": {
+  "score": 0.3535,
+  "tiles": 123
+ },
+ "table.hwpx": {
+  "score": 0.3535,
+  "tiles": 123
+ },
+ "text.hwp": {
+  "score": 0.0296,
+  "tiles": 0
+ },
+ "text.hwpx": {
+  "score": 0.0296,
+  "tiles": 0
+ }
+}

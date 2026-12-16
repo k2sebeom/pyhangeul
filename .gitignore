@@ -208,3 +208,4 @@ hancom-check/
 
 # Government documents collected by benchmark/fetch.py (not redistributed)
 benchmark/gov/
+.render-test/
