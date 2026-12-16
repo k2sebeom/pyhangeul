@@ -5,7 +5,7 @@ import pytest
 import pyhangeul
 from pyhangeul.model import CharFormat, Emphasis, Fonts
 
-from .corpus import REFERENCES
+from .corpus import REFERENCES, needs
 from .independent import independent_open
 from .oracles import java_available, java_read_results
 
@@ -183,6 +183,7 @@ def test_add_run_starts_from_the_paragraph_break_shape(fmt, tmp_path):
         assert again.validate() == []
 
 
+@needs(REFERENCES / "hwp2hwpx" / "test")
 def test_add_run_follows_hancom_files_alike_in_both_formats():
     pairs = REFERENCES / "hwp2hwpx" / "test"
     compared = 0

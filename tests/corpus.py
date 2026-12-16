@@ -45,3 +45,14 @@ def params(paths: list[Path]) -> list:
     if not paths:
         return [pytest.param(None, marks=pytest.mark.skip(reason="corpus not fetched"))]
     return [pytest.param(p, id=p.relative_to(REFERENCES).as_posix()) for p in paths]
+
+
+def needs(*paths: Path):
+    """Mark a test that reads these corpus files: ``corpus``, and skipped without them."""
+
+    def mark(test):
+        missing = not all(p.exists() for p in paths)
+        test = pytest.mark.skipif(missing, reason="corpus not fetched")(test)
+        return pytest.mark.corpus(test)
+
+    return mark

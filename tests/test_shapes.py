@@ -13,7 +13,7 @@ from pyhangeul.hwp5.tags import Tag
 from pyhangeul.shapes import parse_ooxml_chart, text_lines
 from pyhangeul.units import mm
 
-from .corpus import REFERENCES, hwp_files, hwpx_files, params
+from .corpus import REFERENCES, hwp_files, hwpx_files, needs, params
 from .independent import independent_open
 from .oracles import java_available, java_read_results
 
@@ -114,6 +114,7 @@ def test_inline_shapes_set_the_line_height(fmt):
         assert box.height == mm(20)
 
 
+@needs(PAIRS / "rectangle")
 def test_hwp5_records_are_laid_out_as_hancom_writes_them():
     """A text box we build against the one Hancom drew in hwp2hwpx ``rectangle``: same
     record sizes; style bytes equal but for colours, widths and the instance id."""
@@ -142,6 +143,7 @@ def _children(el):
     return [etree.QName(c).localname for c in el]
 
 
+@needs(PAIRS / "rectangle", PAIRS / "line")
 def test_hwpx_elements_are_laid_out_as_hancom_writes_them():
     hancom = pyhangeul.open(PAIRS / "rectangle" / "from.hwpx")
     theirs = next(s for s in hancom.shapes if s.is_text_box).element
@@ -162,11 +164,14 @@ def test_hwpx_elements_are_laid_out_as_hancom_writes_them():
 
 
 def _pairs():
+    if not PAIRS.is_dir():
+        return []
     return sorted(
         p for p in PAIRS.iterdir() if (p / "from.hwp").exists() and (p / "from.hwpx").exists()
     )
 
 
+@pytest.mark.corpus
 @pytest.mark.parametrize("pair", params(_pairs()))
 def test_both_formats_read_hancom_shapes_alike(pair):
     """Kind, size, outline, fill, text, members and placement read from Hancom's .hwp and
@@ -188,6 +193,7 @@ def test_both_formats_read_hancom_shapes_alike(pair):
     assert view(a) == view(b)
 
 
+@needs(PAIRS / "container")
 def test_groups_list_their_members():
     for fmt in ("hwp", "hwpx"):
         d = pyhangeul.open(PAIRS / "container" / f"from.{fmt}")
@@ -201,6 +207,7 @@ def test_groups_list_their_members():
 CHART_FIXTURES = REFERENCES / "python-hwpx" / "tests" / "fixtures" / "hancom_saved"
 
 
+@needs(CHART_FIXTURES)
 def test_hwpx_charts_are_read_from_their_ooxml_part():
     d = pyhangeul.open(CHART_FIXTURES / "pages_chart_case_wider_than_its_default.hwpx")
     (chart,) = d.charts
@@ -214,6 +221,7 @@ def test_hwpx_charts_are_read_from_their_ooxml_part():
     assert pie.type == "pie" and pie.series[0].values == (60.0, 40.0)
 
 
+@needs(REFERENCES / "hwplib", PAIRS / "ole")
 def test_hwp5_charts_are_recognised():
     d = pyhangeul.open(REFERENCES / "hwplib" / "sample_hwp" / "basic" / "차트.hwp")
     (chart,) = d.charts

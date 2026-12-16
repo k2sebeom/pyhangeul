@@ -1,0 +1,63 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "17 18 * * *"  # nightly, 03:17 KST
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # Lint and the tests that need nothing but pyhangeul: no submodules, no JDK, no Hancom.
+  # Tests that read the corpus skip themselves. Runs on every OS so the suite works anywhere.
+  fast:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - run: uv sync --locked
+      - if: matrix.os == 'ubuntu-latest'
+        run: uv run ruff check . && uv run ruff format --check .
+      - run: uv run pytest -q -n auto
+
+  # The whole suite with the sample corpus (reference submodules) and the hwplib/hwpxlib
+  # oracles (needs a JDK).
+  corpus:
+    needs: fast
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+          fetch-depth: 1
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Oracle cache key
+        id: oracles
+        run: |
+          echo "key=oracles-$(git rev-parse HEAD:references/hwplib)-$(git rev-parse HEAD:references/hwpxlib)-${{ hashFiles('tests/oracles/Oracle.java', 'scripts/build-oracles.sh') }}" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v4
+        id: oracle-cache
+        with:
+          path: .oracles/classes
+          key: ${{ steps.oracles.outputs.key }}
+      - if: steps.oracle-cache.outputs.cache-hit != 'true'
+        run: sh scripts/build-oracles.sh
+      - run: uv sync --locked
+      - run: uv run pytest -q -n auto -ra

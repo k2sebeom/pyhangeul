@@ -1,5 +1,7 @@
 # pyhangeul
 
+[![CI](https://github.com/k2sebeom/pyhangeul/actions/workflows/ci.yml/badge.svg)](https://github.com/k2sebeom/pyhangeul/actions/workflows/ci.yml)
+
 HWP 5.0 / HWPX 문서를 읽고 쓰는 순수 Python 라이브러리 (개발 중).
 
 ```python

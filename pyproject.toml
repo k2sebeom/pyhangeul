@@ -16,6 +16,7 @@ dev = [
     "lxml>=6.2.1",
     "olefile>=0.47",
     "pytest>=8",
+    "pytest-xdist>=3.9.0",
     "ruff>=0.6",
 ]
 # rasterize and compare PDFs printed by the Hancom viewer (scripts/pdf_compare.py)

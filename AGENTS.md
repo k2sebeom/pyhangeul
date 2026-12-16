@@ -22,7 +22,12 @@ Notes for coding agents working on pyhangeul.
   and record anything non-obvious in `docs/hwp5/hancom-verified-rules.md`.
 - Corpus: sample files inside the `references/` submodules (`git submodule update --init --depth 1`).
   Don't copy them into the repo. pyhwp is AGPL: read it, never copy from it.
-- Run `uv run ruff check . && uv run ruff format --check . && uv run pytest -q` before committing.
+- Run `uv run ruff check . && uv run ruff format --check . && uv run pytest -q -n auto` before committing.
+- CI (`.github/workflows/ci.yml`): `fast` runs lint and the suite without submodules on Linux,
+  Windows and macOS (corpus tests skip themselves); `corpus` runs the whole suite with the
+  submodules and the Java oracles, after `fast`, on pushes, PRs and nightly. The test suite must
+  pass anywhere without the Hancom viewer. A test that reads corpus files guards itself with
+  `tests.corpus.needs(...)` or `params(...)` so that it skips when they are missing.
 
 ## Next milestones
 
