@@ -1,6 +1,302 @@
 {
+  "blank": {
+    "about": "한컴이 새로 만든 빈 문서",
+    "hancom": "13.0.0.4307"
+  },
+  "chart": {
+    "about": "한컴 기본 차트 하나",
+    "hancom": "13.0.0.4307"
+  },
+  "equation": {
+    "about": "수식 셋: 'a over b', 'sqrt {x^2 + 1}', 'sum from {k=1} to n k'",
+    "hancom": "13.0.0.4307"
+  },
+  "fields": {
+    "about": "누름틀: '이름'(안내 '성명', 값 '홍길동'), 표 칸 안의 '칸', 빈 '빈칸'(안내 '안내')",
+    "hancom": "13.0.0.4307"
+  },
+  "header_footer": {
+    "about": "본문, 머리말(양쪽) 'Header', 머리말(홀수 쪽) 'header2', 꼬리말(양쪽) '풋터'",
+    "hancom": "13.0.0.4307"
+  },
+  "linebreak": {
+    "about": "여러 줄로 나뉘는 문단들: 본문 10 pt, 12 pt 굵게, 양쪽/왼쪽 정렬, 들여쓰기",
+    "hancom": "13.0.0.4307"
+  },
+  "lists": {
+    "about": "글머리표 문단 둘, 문단 번호 1. 2.(둘째 아래 수준 한 단계), 개요 번호 문단",
+    "hancom": "13.0.0.4307"
+  },
+  "memo": {
+    "about": "메모가 달린 문단('메모 달 글', 메모 '메모 내용')",
+    "hancom": "13.0.0.4307"
+  },
+  "notes": {
+    "about": "각주 둘('각주 하나', '각주 둘')과 미주 하나('미주 하나')가 달린 본문",
+    "hancom": "13.0.0.4307"
+  },
+  "page_setup": {
+    "about": "B4 가로, 여백 20/20/15/15/10/10 mm, 쪽 번호 아래 가운데, 2쪽",
+    "hancom": "13.0.0.4307"
+  },
+  "resaved_cell_objects": {
+    "about": "pyhangeul의 확인 샘플 'cell_objects'을 한컴이 열어 다시 저장",
+    "hancom": "13.0.0.4307"
+  },
+  "resaved_char_format": {
+    "about": "pyhangeul의 확인 샘플 'char_format'을 한컴이 열어 다시 저장",
+    "hancom": "13.0.0.4307"
+  },
+  "resaved_example_draft": {
+    "about": "pyhangeul의 확인 샘플 'example_draft'을 한컴이 열어 다시 저장",
+    "hancom": "13.0.0.4307"
+  },
+  "resaved_example_press_release": {
+    "about": "pyhangeul의 확인 샘플 'example_press_release'을 한컴이 열어 다시 저장",
+    "hancom": "13.0.0.4307"
+  },
+  "resaved_example_report": {
+    "about": "pyhangeul의 확인 샘플 'example_report'을 한컴이 열어 다시 저장",
+    "hancom": "13.0.0.4307"
+  },
+  "resaved_form": {
+    "about": "pyhangeul의 확인 샘플 'form'을 한컴이 열어 다시 저장",
+    "hancom": "13.0.0.4307"
+  },
+  "resaved_header_footer": {
+    "about": "pyhangeul의 확인 샘플 'header_footer'을 한컴이 열어 다시 저장",
+    "hancom": "13.0.0.4307"
+  },
+  "resaved_landscape": {
+    "about": "pyhangeul의 확인 샘플 'landscape'을 한컴이 열어 다시 저장",
+    "hancom": "13.0.0.4307"
+  },
+  "resaved_lists": {
+    "about": "pyhangeul의 확인 샘플 'lists'을 한컴이 열어 다시 저장",
+    "hancom": "13.0.0.4307"
+  },
+  "resaved_nested": {
+    "about": "pyhangeul의 확인 샘플 'nested'을 한컴이 열어 다시 저장",
+    "hancom": "13.0.0.4307"
+  },
+  "resaved_page_setup": {
+    "about": "pyhangeul의 확인 샘플 'page_setup'을 한컴이 열어 다시 저장",
+    "hancom": "13.0.0.4307"
+  },
+  "resaved_para_format": {
+    "about": "pyhangeul의 확인 샘플 'para_format'을 한컴이 열어 다시 저장",
+    "hancom": "13.0.0.4307"
+  },
+  "resaved_picture": {
+    "about": "pyhangeul의 확인 샘플 'picture'을 한컴이 열어 다시 저장",
+    "hancom": "13.0.0.4307"
+  },
+  "resaved_placement": {
+    "about": "pyhangeul의 확인 샘플 'placement'을 한컴이 열어 다시 저장",
+    "hancom": "13.0.0.4307"
+  },
+  "resaved_section_start": {
+    "about": "pyhangeul의 확인 샘플 'section_start'을 한컴이 열어 다시 저장",
+    "hancom": "13.0.0.4307"
+  },
+  "resaved_shapes": {
+    "about": "pyhangeul의 확인 샘플 'shapes'을 한컴이 열어 다시 저장",
+    "hancom": "13.0.0.4307"
+  },
+  "resaved_strike_3d": {
+    "about": "pyhangeul의 확인 샘플 'strike_3d'을 한컴이 열어 다시 저장",
+    "hancom": "13.0.0.4307"
+  },
+  "resaved_styles": {
+    "about": "pyhangeul의 확인 샘플 'styles'을 한컴이 열어 다시 저장",
+    "hancom": "13.0.0.4307"
+  },
+  "resaved_table": {
+    "about": "pyhangeul의 확인 샘플 'table'을 한컴이 열어 다시 저장",
+    "hancom": "13.0.0.4307"
+  },
+  "resaved_table_format": {
+    "about": "pyhangeul의 확인 샘플 'table_format'을 한컴이 열어 다시 저장",
+    "hancom": "13.0.0.4307"
+  },
+  "resaved_table_merge": {
+    "about": "pyhangeul의 확인 샘플 'table_merge'을 한컴이 열어 다시 저장",
+    "hancom": "13.0.0.4307"
+  },
+  "resaved_table_rows": {
+    "about": "pyhangeul의 확인 샘플 'table_rows'을 한컴이 열어 다시 저장",
+    "hancom": "13.0.0.4307"
+  },
+  "resaved_text": {
+    "about": "pyhangeul의 확인 샘플 'text'을 한컴이 열어 다시 저장",
+    "hancom": "13.0.0.4307"
+  },
+  "runs": {
+    "about": "한 문단 안의 여러 글자 모양: 보통, 굵게, 기울임, 14 pt 빨강, 밑줄",
+    "hancom": "13.0.0.4307"
+  },
+  "sections": {
+    "about": "구역 둘: 첫 구역 A4 세로, 둘째 구역 가로",
+    "hancom": "13.0.0.4307"
+  },
+  "shapes": {
+    "about": "글상자('상자 글'), 사각형, 선, 타원: 모두 글자처럼 취급, 80 x 40 mm 안팎",
+    "hancom": "13.0.0.4307"
+  },
   "table": {
     "about": "본문 문단, 3x4 표(셀 글 'r-c'), 본문 문단",
+    "hancom": "13.0.0.4307"
+  },
+  "table_insert_column_base": {
+    "about": "3x3 표(pyhangeul)를 한컴이 저장: 행·열 넣기의 기준",
+    "hancom": "13.0.0.4307"
+  },
+  "table_insert_column_formats2_base": {
+    "about": "3x3 표(pyhangeul)를 한컴이 저장: 행·열 넣기의 기준",
+    "hancom": "13.0.0.4307"
+  },
+  "table_insert_column_formats2_right": {
+    "about": "table_insert_column_formats2_base의 (0, 1) 칸에서 한컴이 오른쪽에 1개 넣음",
+    "hancom": "13.0.0.4307"
+  },
+  "table_insert_column_formats_base": {
+    "about": "3x3 표(pyhangeul)를 한컴이 저장: 행·열 넣기의 기준",
+    "hancom": "13.0.0.4307"
+  },
+  "table_insert_column_formats_right": {
+    "about": "table_insert_column_formats_base의 (2, 1) 칸에서 한컴이 오른쪽에 1개 넣음",
+    "hancom": "13.0.0.4307"
+  },
+  "table_insert_column_left_count1": {
+    "about": "table_insert_column_base의 (2, 1) 칸에서 한컴이 왼쪽에 1개 넣음",
+    "hancom": "13.0.0.4307"
+  },
+  "table_insert_column_merge_r0c01_base": {
+    "about": "3x3 표(pyhangeul)를 한컴이 저장: 행·열 넣기의 기준",
+    "hancom": "13.0.0.4307"
+  },
+  "table_insert_column_merge_r0c01_right": {
+    "about": "table_insert_column_merge_r0c01_base의 (2, 1) 칸에서 한컴이 오른쪽에 1개 넣음",
+    "hancom": "13.0.0.4307"
+  },
+  "table_insert_column_merge_r0c12_base": {
+    "about": "3x3 표(pyhangeul)를 한컴이 저장: 행·열 넣기의 기준",
+    "hancom": "13.0.0.4307"
+  },
+  "table_insert_column_merge_r0c12_right": {
+    "about": "table_insert_column_merge_r0c12_base의 (2, 1) 칸에서 한컴이 오른쪽에 1개 넣음",
+    "hancom": "13.0.0.4307"
+  },
+  "table_insert_column_right_count1": {
+    "about": "table_insert_column_base의 (2, 1) 칸에서 한컴이 오른쪽에 1개 넣음",
+    "hancom": "13.0.0.4307"
+  },
+  "table_insert_column_right_count3": {
+    "about": "table_insert_column_base의 (2, 1) 칸에서 한컴이 오른쪽에 3개 넣음",
+    "hancom": "13.0.0.4307"
+  },
+  "table_insert_column_vmerge_c1r01_base": {
+    "about": "3x3 표(pyhangeul)를 한컴이 저장: 행·열 넣기의 기준",
+    "hancom": "13.0.0.4307"
+  },
+  "table_insert_column_vmerge_c1r01_right": {
+    "about": "table_insert_column_vmerge_c1r01_base의 (2, 1) 칸에서 한컴이 오른쪽에 1개 넣음",
+    "hancom": "13.0.0.4307"
+  },
+  "table_insert_column_wide_col1_base": {
+    "about": "3x3 표(pyhangeul)를 한컴이 저장: 행·열 넣기의 기준",
+    "hancom": "13.0.0.4307"
+  },
+  "table_insert_column_wide_col1_right": {
+    "about": "table_insert_column_wide_col1_base의 (2, 1) 칸에서 한컴이 오른쪽에 1개 넣음",
+    "hancom": "13.0.0.4307"
+  },
+  "table_insert_row_above_count1": {
+    "about": "table_insert_row_base의 (1, 0) 칸에서 한컴이 위에 1개 넣음",
+    "hancom": "13.0.0.4307"
+  },
+  "table_insert_row_base": {
+    "about": "3x3 표(pyhangeul)를 한컴이 저장: 행·열 넣기의 기준",
+    "hancom": "13.0.0.4307"
+  },
+  "table_insert_row_below_count1": {
+    "about": "table_insert_row_base의 (1, 0) 칸에서 한컴이 아래에 1개 넣음",
+    "hancom": "13.0.0.4307"
+  },
+  "table_insert_row_below_count3": {
+    "about": "table_insert_row_base의 (1, 0) 칸에서 한컴이 아래에 3개 넣음",
+    "hancom": "13.0.0.4307"
+  },
+  "table_insert_row_formats_row1_above": {
+    "about": "table_insert_row_formats_row1_base의 (1, 1) 칸에서 한컴이 위에 1개 넣음",
+    "hancom": "13.0.0.4307"
+  },
+  "table_insert_row_formats_row1_base": {
+    "about": "3x3 표(pyhangeul)를 한컴이 저장: 행·열 넣기의 기준",
+    "hancom": "13.0.0.4307"
+  },
+  "table_insert_row_formats_row1_below": {
+    "about": "table_insert_row_formats_row1_base의 (1, 1) 칸에서 한컴이 아래에 1개 넣음",
+    "hancom": "13.0.0.4307"
+  },
+  "table_insert_row_hmerge_r1c01_base": {
+    "about": "3x3 표(pyhangeul)를 한컴이 저장: 행·열 넣기의 기준",
+    "hancom": "13.0.0.4307"
+  },
+  "table_insert_row_hmerge_r1c01_from12_above": {
+    "about": "table_insert_row_hmerge_r1c01_base의 (1, 2) 칸에서 한컴이 위에 1개 넣음",
+    "hancom": "13.0.0.4307"
+  },
+  "table_insert_row_hmerge_r1c01_from12_below": {
+    "about": "table_insert_row_hmerge_r1c01_base의 (1, 2) 칸에서 한컴이 아래에 1개 넣음",
+    "hancom": "13.0.0.4307"
+  },
+  "table_insert_row_tall_row1_above": {
+    "about": "table_insert_row_tall_row1_base의 (1, 0) 칸에서 한컴이 위에 1개 넣음",
+    "hancom": "13.0.0.4307"
+  },
+  "table_insert_row_tall_row1_base": {
+    "about": "3x3 표(pyhangeul)를 한컴이 저장: 행·열 넣기의 기준",
+    "hancom": "13.0.0.4307"
+  },
+  "table_insert_row_tall_row1_below": {
+    "about": "table_insert_row_tall_row1_base의 (1, 0) 칸에서 한컴이 아래에 1개 넣음",
+    "hancom": "13.0.0.4307"
+  },
+  "table_insert_row_tall_row1_from21_above": {
+    "about": "table_insert_row_tall_row1_base의 (2, 1) 칸에서 한컴이 위에 1개 넣음",
+    "hancom": "13.0.0.4307"
+  },
+  "table_insert_row_vmerge_c1r01_base": {
+    "about": "3x3 표(pyhangeul)를 한컴이 저장: 행·열 넣기의 기준",
+    "hancom": "13.0.0.4307"
+  },
+  "table_insert_row_vmerge_c1r01_from00_above": {
+    "about": "table_insert_row_vmerge_c1r01_base의 (0, 0) 칸에서 한컴이 위에 1개 넣음",
+    "hancom": "13.0.0.4307"
+  },
+  "table_insert_row_vmerge_c1r01_from00_below": {
+    "about": "table_insert_row_vmerge_c1r01_base의 (0, 0) 칸에서 한컴이 아래에 1개 넣음",
+    "hancom": "13.0.0.4307"
+  },
+  "table_insert_row_vmerge_c1r01_from10_above": {
+    "about": "table_insert_row_vmerge_c1r01_base의 (1, 0) 칸에서 한컴이 위에 1개 넣음",
+    "hancom": "13.0.0.4307"
+  },
+  "table_insert_row_vmerge_c1r01_from10_below": {
+    "about": "table_insert_row_vmerge_c1r01_base의 (1, 0) 칸에서 한컴이 아래에 1개 넣음",
+    "hancom": "13.0.0.4307"
+  },
+  "table_insert_row_vmerge_c1r01_from20_above": {
+    "about": "table_insert_row_vmerge_c1r01_base의 (2, 0) 칸에서 한컴이 위에 1개 넣음",
+    "hancom": "13.0.0.4307"
+  },
+  "table_merge_2x2_whole": {
+    "about": "2x2 표(셀 글 'R0C0' …)의 (0, 0, 1, 1) 칸을 한컴이 병합",
+    "hancom": "13.0.0.4307"
+  },
+  "table_merge_3x3_a1c2": {
+    "about": "3x3 표(셀 글 'R0C0' …)의 (0, 0, 1, 2) 칸을 한컴이 병합",
     "hancom": "13.0.0.4307"
   }
 }

@@ -138,20 +138,30 @@ class Hancom:
 
     # -- editing (fixture recipes) ----------------------------------------------------------
 
-    def run(self, *actions: str) -> None:
+    def run(self, *actions: str, dialog: bool = False) -> None:
+        """Run the actions. ``dialog``: an action that opens a window of its own (InsertChart
+        opens the chart data grid), which is closed when it shows."""
         for a in actions:
-            with self._no_dialog(a):
+            with self._no_dialog(a, allowed=dialog):
                 ok = self.app.HAction.Run(a)  # app.Run returns None, success or not
             if not ok:
                 raise RuntimeError(f"Hancom action {a} failed")
 
     def execute(self, action: str, pset: str, **values) -> object:
         """Run ``action`` with parameter set ``pset`` (e.g. ``"TableCreate", "HTableCreation"``);
-        ``values`` set its items. Returns the parameter set for items set afterwards."""
+        ``values`` set its items, ``Sub__Item`` an item of a sub-set (``PageDef__Landscape``).
+        Returns the parameter set."""
         p = getattr(self.app.HParameterSet, pset)
         self.app.HAction.GetDefault(action, p.HSet)
         for k, v in values.items():
-            p.HSet.SetItem(k, v)  # also items the type library does not list
+            *subs, item = k.split("__")
+            owner = p
+            for sub in subs:
+                owner = getattr(owner, sub)
+            if subs:
+                setattr(owner, item, v)  # SetItem on a sub-set's HSet is ignored
+            else:
+                p.HSet.SetItem(item, v)  # also items the type library does not list
         with self._no_dialog(action):
             ok = self.app.HAction.Execute(action, p.HSet)
         if not ok:
@@ -167,11 +177,11 @@ class Hancom:
                 self.execute("InsertText", "HInsertText", Text=line)
 
     @contextlib.contextmanager
-    def _no_dialog(self, what: str):
+    def _no_dialog(self, what: str, *, allowed: bool = False):
         """Fail when Hancom showed a dialog meanwhile (``_DialogWatch`` closed it)."""
         self.dialogs.clear()
         yield
-        if self.dialogs:
+        if self.dialogs and not allowed:
             raise RuntimeError(f"Hancom showed a dialog while {what}: " + " | ".join(self.dialogs))
 
     def quit(self) -> None:

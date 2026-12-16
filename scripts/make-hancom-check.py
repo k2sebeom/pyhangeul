@@ -805,35 +805,38 @@ def examples():
         yield f"draft_form.{fmt}", d, DRAFT_FORM
 
 
+# (name, build): build(fmt) -> (document, what to check); make-fixtures.py also uses them
+BUILDS = (
+    ("text", text_doc),
+    ("table", table_doc),
+    ("picture", picture_doc),
+    ("header_footer", header_footer_doc),
+    ("nested", nested_doc),
+    ("cell_objects", cell_objects_doc),
+    ("para_format", para_format_doc),
+    ("page_setup", page_setup_doc),
+    ("landscape", landscape_doc),
+    ("char_format", char_format_doc),
+    ("strike_3d", strike_3d_doc),
+    ("table_format", table_format_doc),
+    ("table_merge", table_merge_doc),
+    ("table_rows", table_rows_doc),
+    ("lists", lists_doc),
+    ("placement", placement_doc),
+    ("shapes", shapes_doc),
+    ("styles", styles_doc),
+    ("form", form_doc),
+    ("section_start", section_start_doc),
+)
+
+
 def main() -> None:
     out = Path(sys.argv[1] if len(sys.argv) > 1 else "hancom-check")
     out.mkdir(parents=True, exist_ok=True)
     lines = ["# 한컴 뷰어 확인표", "", "| 파일 | 확인할 것 |", "|---|---|"]
     # (kind, a, b): file names in `out`, or absolute paths of corpus originals
     pairs: list[tuple[str, str, str]] = []
-    builds = (
-        ("text", text_doc),
-        ("table", table_doc),
-        ("picture", picture_doc),
-        ("header_footer", header_footer_doc),
-        ("nested", nested_doc),
-        ("cell_objects", cell_objects_doc),
-        ("para_format", para_format_doc),
-        ("page_setup", page_setup_doc),
-        ("landscape", landscape_doc),
-        ("char_format", char_format_doc),
-        ("strike_3d", strike_3d_doc),
-        ("table_format", table_format_doc),
-        ("table_merge", table_merge_doc),
-        ("table_rows", table_rows_doc),
-        ("lists", lists_doc),
-        ("placement", placement_doc),
-        ("shapes", shapes_doc),
-        ("styles", styles_doc),
-        ("form", form_doc),
-        ("section_start", section_start_doc),
-    )
-    for name, build in builds:
+    for name, build in BUILDS:
         for fmt in ("hwp", "hwpx"):
             d, what = build(fmt)
             path = out / f"{name}.{fmt}"

@@ -7,12 +7,11 @@ import pytest
 import pyhangeul
 from pyhangeul.hwp5.tags import Tag
 
-from .corpus import REFERENCES
+from .fixtures import fixture
 from .hancom import assert_hancom_keeps, needs_hancom
 from .independent import independent_open
 
 FORMATS = ["hwp", "hwpx"]
-HANCOM = REFERENCES / "python-hwpx" / "tests" / "fixtures" / "hancom_saved"
 
 
 def _grid(fmt, rows, cols):
@@ -38,23 +37,18 @@ def _reread(fmt, d):
 
 @pytest.mark.parametrize("fmt", FORMATS)
 @pytest.mark.parametrize(
-    ("fixture", "rows", "cols", "area"),
-    [("merge_3x3_a1c2", 3, 3, (0, 0, 1, 2)), ("merge_2x2_whole", 2, 2, (0, 0, 1, 1))],
+    ("name", "rows", "cols", "area"),
+    [("table_merge_3x3_a1c2", 3, 3, (0, 0, 1, 2)), ("table_merge_2x2_whole", 2, 2, (0, 0, 1, 1))],
 )
-def test_merge_matches_hancom(fmt, fixture, rows, cols, area):
-    """Hancom made, filled, merged and saved these tables (python-hwpx fixtures)."""
-    path = HANCOM / f"{fixture}.hwpx"
-    if not path.exists():
-        pytest.skip("corpus not fetched")
-    hancom = pyhangeul.open(path).tables[0]
+def test_merge_matches_hancom(fmt, name, rows, cols, area):
+    """Hancom made, filled, merged and saved these tables (scripts/make-fixtures.py)."""
+    hancom = pyhangeul.open(fixture(name, fmt)).tables[0]
     d, t = _grid(fmt, rows, cols)
     h = t.cell(0, 0).height
     t.merge(*area)
     t2 = _reread(fmt, d).tables[0]
     assert (t2.rows, t2.cols) == (hancom.rows, hancom.cols)
-    assert _layout(t2) == [
-        (r, c, rs, cs, [x.upper() for x in texts]) for r, c, rs, cs, texts in _layout(hancom)
-    ]
+    assert _layout(t2) == [(r, c, rs, cs, texts) for r, c, rs, cs, texts in _layout(hancom)]
     # the merged cell is as tall as the rows it covered (564 = 2 x 282 in both Hancom files)
     assert hancom.cell(0, 0).height == 564
     assert t2.cell(0, 0).height == (area[2] - area[0] + 1) * h
