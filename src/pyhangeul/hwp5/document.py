@@ -161,6 +161,7 @@ class DocInfo:
     def _insert_after(self, anchor: Record, rec: Record) -> None:
         self.__dict__.pop("_ps_records", None)
         for root in self.roots:
+        self.__dict__.pop("_bf_records", None)
             for r in root.walk():
                 if anchor in r.children:
                     r.children.insert(r.children.index(anchor) + 1, rec)
@@ -263,12 +264,12 @@ class DocInfo:
 
     def border_fill_payload(self, border_fill_id: int) -> bytes | None:
         """Payload of BORDER_FILL ``border_fill_id`` (1-based), or None."""
-        flat = [r for root in self.roots for r in root.walk() if r.tag == Tag.BORDER_FILL]
+        flat = self._border_fill_records()
         return flat[border_fill_id - 1].payload if 1 <= border_fill_id <= len(flat) else None
 
     def intern_border_fill(self, payload: bytes) -> int:
         """1-based id of an identical BORDER_FILL, appending one when none exists."""
-        flat = [r for root in self.roots for r in root.walk() if r.tag == Tag.BORDER_FILL]
+        flat = list(self._border_fill_records())
         for i, r in enumerate(flat):
             if r.payload == payload:
                 return i + 1
@@ -364,6 +365,13 @@ class DocInfo:
         return flat[para_shape_id].payload if 0 <= para_shape_id < len(flat) else b""
 
     def _para_shape_records(self) -> list[Record]:
+    def _border_fill_records(self) -> list[Record]:
+        cached = self.__dict__.get("_bf_records")
+        if cached is None:
+            cached = [r for root in self.roots for r in root.walk() if r.tag == Tag.BORDER_FILL]
+            self._bf_records = cached
+        return cached
+
         cached = self.__dict__.get("_ps_records")
         if cached is None:
             cached = [r for root in self.roots for r in root.walk() if r.tag == Tag.PARA_SHAPE]
@@ -502,6 +510,7 @@ class DocInfo:
     def _insert_before(self, anchor: Record, rec: Record) -> None:
         self.__dict__.pop("_ps_records", None)
         for root in self.roots:
+        self.__dict__.pop("_bf_records", None)
             for r in root.walk():
                 if anchor in r.children:
                     r.children.insert(r.children.index(anchor), rec)
