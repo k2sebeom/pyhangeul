@@ -234,3 +234,15 @@ def test_java_oracle_reads_placements(tmp_path):
 
 def test_placement_exported():
     assert pyhangeul.Placement is Placement
+
+
+@pytest.mark.parametrize("wrap", ["TIGHT", "THROUGH"])
+def test_hwpx_tight_and_through_wraps_are_valid(wrap):
+    """Hancom writes TIGHT (seen in a government HWPX, #54); both read as 어울림."""
+    doc = pyhangeul.new("hwpx")
+    t = doc.add_table(1, 1, placement=Placement(wrap="square"))
+    t.element.set("textWrap", wrap)
+    again = reopen(doc)
+    assert again.validate() == []
+    assert again.tables[0].placement.wrap == "square"
+    assert again.tables[0].element.get("textWrap") == wrap  # kept while not edited

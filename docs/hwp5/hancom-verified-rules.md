@@ -216,7 +216,7 @@ pyhangeul은 원본 크기 = 현재 크기로 만들어 변환 행렬을 모두 
 | 항목 | 값 |
 |---|---|
 | HWP5 | 개체 `CTRL_HEADER`의 공통 속성 UINT32(hwplib `GsoHeaderProperty`): bit 0 글자처럼 취급, 2 줄 간격에 영향, 3-4 세로 기준(0 종이, 1 쪽, 2 문단), 5-7 세로 정렬(위, 가운데, 아래, 안쪽, 바깥쪽), 8-9 가로 기준(0 종이, 1 쪽, 2 단, 3 문단), 10-12 가로 정렬(왼쪽, 가운데, 오른쪽, 안쪽, 바깥쪽), 13 본문 영역으로 제한, 14 겹침 허용, 15-17 너비 기준(4 절대), 18-19 높이 기준(2 절대), 21-23 본문 배치(0 어울림, 1 자리 차지, 2 글 뒤로, 3 글 앞으로), 24-25 글 흐름 방향(양쪽, 왼쪽, 오른쪽, 큰 쪽). 그다음 세로·가로 오프셋 INT32, …, 바깥 여백 4 × UINT16(오프셋 28) |
-| HWPX | 개체의 `textWrap`(`SQUARE`, `TOP_AND_BOTTOM`, `BEHIND_TEXT`, `IN_FRONT_OF_TEXT`)·`textFlow`, `hp:pos`(`treatAsChar`, `vertRelTo`, `horzRelTo`, `vertAlign`, `horzAlign`, `vertOffset`, `horzOffset`, `flowWithText`, `allowOverlap`), `hp:outMargin` |
+| HWPX | 개체의 `textWrap`(`SQUARE`, `TOP_AND_BOTTOM`, `BEHIND_TEXT`, `IN_FRONT_OF_TEXT`; 한컴이 쓴 정부 문서에 `TIGHT`도 있다. OWPML의 `TIGHT`·`THROUGH`는 HWP 5 비트에 없는 어울림 변형이라 `square`로 읽는다)·`textFlow`, `hp:pos`(`treatAsChar`, `vertRelTo`, `horzRelTo`, `vertAlign`, `horzAlign`, `vertOffset`, `horzOffset`, `flowWithText`, `allowOverlap`), `hp:outMargin` |
 | 음수 오프셋 | HWPX는 32비트 부호 없는 수로 쓴다(코퍼스 52개). pyhangeul도 그렇게 쓰고, 읽을 때 부호를 되살린다 |
 | 한컴이 쓰는 조합 | 따로 놓인 표는 대부분 자리 차지·문단/단 기준(코퍼스 1,051 + 218), 글 앞 사각형은 종이 기준·본문 제한 없음·겹침 허용. 글자처럼 취급하는 표는 가로 기준이 단(3,362)이나 문단(182) |
 | 바뀌지 않는 비트 | 배치를 바꿔도 크기 기준(절대), 번호 범주(표/그림), 캡션 비트는 그대로 둔다 |

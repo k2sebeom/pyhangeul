@@ -212,9 +212,13 @@ def from_hwpx(obj_attrs: dict, pos: dict, out_margin: dict | None) -> Placement:
         return v if v in allowed else default
 
     m = out_margin or {}
+    wrap = str(obj_attrs.get("textWrap", "")).upper()
     return Placement(
         treat_as_char=pos.get("treatAsChar", "1") == "1",
-        wrap=low(obj_attrs, "textWrap", "top_and_bottom", WRAPS),
+        # TIGHT and THROUGH (OWPML) wrap text round the object like SQUARE (#54)
+        wrap="square"
+        if wrap in _HWPX_SQUARE_LIKE
+        else low(obj_attrs, "textWrap", "top_and_bottom", WRAPS),
         vert_rel=low(pos, "vertRelTo", "para", VERT_RELS),
         horz_rel=low(pos, "horzRelTo", "column", HORZ_RELS),
         vert_align=low(pos, "vertAlign", "top", ALIGNS),
@@ -252,7 +256,8 @@ HWPX_POS_VALUES = {
     "vertAlign": {v.upper() for v in ALIGNS},
     "horzAlign": {v.upper() for v in HORZ_ALIGNS},
 }
+_HWPX_SQUARE_LIKE = {"TIGHT", "THROUGH"}  # 어울림 variants HWP 5 bits do not have
 HWPX_OBJECT_VALUES = {
-    "textWrap": {v.upper() for v in WRAPS},
+    "textWrap": {v.upper() for v in WRAPS} | _HWPX_SQUARE_LIKE,
     "textFlow": {v.upper() for v in TEXT_FLOWS},
 }
