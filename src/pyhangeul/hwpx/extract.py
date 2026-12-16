@@ -8,7 +8,11 @@ from .._xml import Element, localname
 from .package import HwpxPackage
 
 # Elements that may appear inside <hp:t> (mixed content) and their text.
-_INLINE_TEXT = {"tab": "\t", "lineBreak": "\n", "nbSpace": " ", "fwSpace": " ", "hyphen": "-"}
+# Hancom spells the (soft) hyphen "hypen"; the OWPML schema "hyphen" (#63).
+_INLINE_TEXT = {
+    "tab": "\t", "lineBreak": "\n", "nbSpace": " ", "fwSpace": " ",
+    "hypen": "\u00ad", "hyphen": "\u00ad",
+}  # fmt: skip
 
 
 def _t_text(t: Element) -> str:

@@ -97,8 +97,8 @@ def _t_text(t) -> str:
             parts.append("\n")
         elif name in ("nbSpace", "fwSpace"):
             parts.append(" ")
-        elif name == "hyphen":
-            parts.append("-")
+        elif name in ("hypen", "hyphen"):  # Hancom's spelling, the schema's
+            parts.append("\u00ad")
         parts.append(c.tail or "")
     return "".join(parts)
 
@@ -112,7 +112,7 @@ _PARA_HEADER, _PARA_TEXT, _CTRL_HEADER = _BEGIN + 50, _BEGIN + 51, _BEGIN + 55
 _HWP5_SKIP = {int.from_bytes(n, "big") for n in (b"head", b"foot", b"tcmt", b"secd")}
 # extended and inline control characters take 8 code units; the rest 1 (spec §4.3.1)
 _WIDE = {1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23}
-_VISIBLE = {9: "\t", 10: "\n", 24: "-", 30: " ", 31: " "}
+_VISIBLE = {9: "\t", 10: "\n", 24: "\u00ad", 30: " ", 31: " "}
 
 
 @dataclass

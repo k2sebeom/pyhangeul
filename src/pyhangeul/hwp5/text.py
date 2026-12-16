@@ -93,7 +93,9 @@ def decode_para_text(payload: bytes) -> list[Segment]:
     return segs
 
 
-_CHAR_TEXT = {TAB: "\t", LINE_BREAK: "\n", HYPHEN: "-", NB_SPACE: " ", FW_SPACE: " "}
+# HYPHEN is a soft hyphen: Hancom draws nothing mid-line ("Word<hypen/>processor" prints as
+# "Wordprocessor", #63)
+_CHAR_TEXT = {TAB: "\t", LINE_BREAK: "\n", HYPHEN: "\u00ad", NB_SPACE: " ", FW_SPACE: " "}
 
 
 def plain_text(segs: list[Segment]) -> str:

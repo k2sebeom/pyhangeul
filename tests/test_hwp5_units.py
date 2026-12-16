@@ -96,3 +96,9 @@ def test_version_order():
 def test_cfb_rejects_garbage(data):
     with pytest.raises(InvalidFileError):
         CompoundFile(data)
+
+
+def test_hyphen_control_is_a_soft_hyphen():
+    """Char 24 (하이픈) prints as nothing mid-line in Hancom: a soft hyphen (#63)."""
+    segs = decode_para_text(_wchars("Word", struct.pack("<H", 24), "processor"))
+    assert plain_text(segs) == "Word\u00adprocessor"

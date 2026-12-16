@@ -306,3 +306,15 @@ def test_hancom_equation_with_its_caption():
             "수식  A"
             in lxml.html.fromstring(d.to_html()).find_class("eq")[0].getparent().text_content()
         )
+
+
+@pytest.mark.parametrize("tag", ["hypen", "hyphen"])
+def test_hwpx_hyphen_is_a_soft_hyphen(tag):
+    """Hancom writes ``<hp:hypen/>`` (sic) and prints "Word<hypen/>processor" as
+    "Wordprocessor"; the schema spells it "hyphen". Both read as U+00AD (#63)."""
+    d = pyhangeul.new("hwpx")
+    d.add_paragraph("XQ")
+    body = f"<hp:t>Word<hp:{tag}/>processor</hp:t>".encode()
+    d = pyhangeul.open(replace_in(d.to_bytes(), "Contents/section0.xml", b"<hp:t>XQ</hp:t>", body))
+    assert d.paragraphs[-1].text == "Word\u00adprocessor"
+    assert "Word\u00adprocessor" in d.to_markdown()
