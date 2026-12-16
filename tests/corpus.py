@@ -56,3 +56,11 @@ def needs(*paths: Path):
         return pytest.mark.corpus(test)
 
     return mark
+
+
+def skip_read_only(doc) -> None:
+    """Skip a test that saves ``doc`` (a document or an ``Hwp5File``) when it is a
+    distribution document: pyhangeul reads those but does not write them (#56)."""
+    f = getattr(doc, "file", doc)
+    if getattr(getattr(f, "header", None), "distribution", False):
+        pytest.skip("distribution document (read-only)")

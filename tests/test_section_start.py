@@ -10,7 +10,7 @@ import pyhangeul
 from pyhangeul import PageNumber
 from pyhangeul.units import mm
 
-from .corpus import hwp_files, hwpx_files, params
+from .corpus import hwp_files, hwpx_files, params, skip_read_only
 from .independent import independent_open
 from .oracles import java_available, java_read_results
 from .test_picture import png
@@ -95,6 +95,7 @@ def _corpus_case(path):
         before = [p.text for p in doc.paragraphs]
     except pyhangeul.PyHangeulError:
         pytest.skip("not readable")
+    skip_read_only(doc)
     if doc.validate():
         pytest.skip("not valid to begin with")
     setups = [(s.page_size, s.margins) for s in sections]

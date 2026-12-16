@@ -6,7 +6,7 @@ import pytest
 import pyhangeul
 from pyhangeul import gongmun
 
-from .corpus import hwp_files, params
+from .corpus import hwp_files, params, skip_read_only
 from .draft_form import build
 from .independent import independent_open
 
@@ -85,6 +85,7 @@ def test_corpus_nested_paragraphs_editable(path):
         nested = [p for p in doc.iter_paragraphs() if id(p.record) not in top]
     except pyhangeul.PyHangeulError:
         pytest.skip("not readable")
+    skip_read_only(doc)
     if not nested:
         pytest.skip("no nested paragraphs")
     assert all(p.container is not None for p in nested)

@@ -227,7 +227,8 @@ uv run python scripts/examples/draft.py out/          # 기안문(별지 제1호
 - 한글이 실제로 검사하는 규칙과 근거는 [docs/hwp5/hancom-verified-rules.md](docs/hwp5/hancom-verified-rules.md)에 정리했다.
 - 줄 배치 캐시: HWPX는 편집한 문단의 `linesegarray`를 지운다(한글이 다시 배치함). HWP5는 한컴이 캐시를 그대로 그리는 파일이 있어서, 글자 폭을 어림해 줄을 나눠 `PARA_LINE_SEG`에 쓴다(#43).
 
-- 지원 포맷: HWP 5.0, HWPX. HWP 3.x, HWPML(.hml), 배포용·암호 문서는 아직 지원하지 않는다(`UnsupportedFileError`).
+- 지원 포맷: HWP 5.0, HWPX. 배포용 HWP 문서는 읽기만 한다(저장·변환하면 복사·인쇄 제한이 사라지므로 거부).
+  HWP 3.x, HWPML(.hml), 암호 문서는 지원하지 않는다(`UnsupportedFileError`).
 - 의존성: lxml (Python ≥ 3.13).
 
 개발 자료는 [docs/](docs/README.md), 기여 방법은 [CONTRIBUTING.md](CONTRIBUTING.md)에 있다.

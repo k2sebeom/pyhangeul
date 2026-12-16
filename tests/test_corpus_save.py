@@ -12,16 +12,18 @@ from pyhangeul.hwp5.cfb_check import check_compound_file
 from pyhangeul.hwp5.file import Hwp5File
 from pyhangeul.hwpx.package import HwpxPackage
 
-from .corpus import REFERENCES, hwp_files, hwpx_files, params
+from .corpus import REFERENCES, hwp_files, hwpx_files, params, skip_read_only
 
 pytestmark = pytest.mark.corpus
 
 
 def _open(cls, path):
     try:
-        return cls.open(path)
+        f = cls.open(path)
     except PyHangeulError:
         pytest.skip("not readable (unsupported or broken)")
+    skip_read_only(f)
+    return f
 
 
 @pytest.mark.parametrize("path", params(hwp_files()))

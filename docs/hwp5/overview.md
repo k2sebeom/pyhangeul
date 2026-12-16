@@ -172,6 +172,10 @@ PARA_HEADER            (level n)
   이 레코드에서 MSVC `rand()` LCG로 키를 유도한 뒤 나머지를 **AES-128 ECB**로 복호화하고, 그다음에 압축을 푼다.
   세부는 `docs/specs/hancom/한글문서파일형식_배포용문서_revision1.2.pdf`에 있다.
   구현 예: pyhwp `src/hwp5/distdoc.py`, kordoc `src/hwp5/crypto.ts` / `aes.ts`, hwplib `reader/HWPReader.java` + `util/compoundFile/reader/StreamReader.java`.
+- pyhangeul(`hwp5/file.py`, `_aes.py`): 레코드 256바이트의 앞 4바이트가 `srand` 씨앗이고, 그 뒤는 `rand() & 0xFF` 값을
+  `(rand() & 0xF) + 1`번씩 되풀이한 바이트와 XOR되어 있다. 키는 `4 + (씨앗 & 0xF)`에서 16바이트. 복호화한 끝에
+  PKCS #7 채움이 있다. 정부 문서 37개 모두 읽힌다. 배포용의 복사·인쇄 제한을 지우지 않도록 저장과 HWPX 변환은 거부한다.
+  BodyText에는 옛 프로그램을 위한 안내 문단만 있다.
 - 암호가 걸린 문서(속성 bit 1)는 공개 명세가 없다. kordoc의 `pw-crypto.ts`를 참고한다.
 
 ## 8. 쓰기(저장) 시 주의점

@@ -12,7 +12,7 @@ from pyhangeul.errors import PyHangeulError
 from pyhangeul.hwp5.cfb_check import check_compound_file
 from pyhangeul.model import PageType
 
-from .corpus import REFERENCES, hwp_files, hwpx_files, params
+from .corpus import REFERENCES, hwp_files, hwpx_files, params, skip_read_only
 from .oracles import java_available, java_read_results
 from .test_picture import png
 
@@ -103,6 +103,7 @@ def test_random_edits_validate_and_reread(path):
         doc.text  # noqa: B018 - raises for unsupported content
     except PyHangeulError:
         pytest.skip("unsupported")
+    skip_read_only(doc)
     if doc.validate():
         pytest.skip("original already violates an invariant")
     try:

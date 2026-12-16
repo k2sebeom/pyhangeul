@@ -6,7 +6,7 @@ import pytest
 
 import pyhangeul
 
-from .corpus import REFERENCES
+from .corpus import REFERENCES, skip_read_only
 from .draft_form import NOTE
 from .draft_form import build as draft_form
 from .independent import independent_open
@@ -254,6 +254,7 @@ def test_corpus_tables_round_trip(path):
         tables = list(doc.iter_tables())
     except Exception:
         pytest.skip("unsupported")
+    skip_read_only(doc)
     if not tables or doc.validate():
         pytest.skip("no tables / not valid to begin with")
     t = tables[0]

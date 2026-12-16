@@ -74,10 +74,9 @@ def _hwpx_chars(data: bytes) -> Counter:
 def _convertible(path) -> Hwp5File | None:
     try:
         f = Hwp5File(path.read_bytes())
-        f.section_streams  # noqa: B018 - raises for distribution documents
     except PyHangeulError:
         return None
-    return f
+    return None if f.header.distribution else f  # read-only (#56)
 
 
 # -- the Hancom pairs ---------------------------------------------------------------

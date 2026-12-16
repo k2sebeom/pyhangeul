@@ -24,6 +24,7 @@ from dataclasses import dataclass, field
 from os import PathLike
 from pathlib import Path
 
+from ..errors import UnsupportedFileError
 from ..hwp5.file import Hwp5File, inflate
 from ..hwp5.records import Record
 from ..hwp5.tags import Tag
@@ -178,6 +179,11 @@ def _rdf_part(name: str, typ: str) -> str:
 
 def hwp5_to_hwpx(f: Hwp5File) -> Conversion:
     """Convert an HWP 5 file (as read from disk) to HWPX bytes."""
+    if f.header.distribution:
+        raise UnsupportedFileError(
+            "distribution (배포용) documents are not converted: HWPX would drop their "
+            "copy and print restrictions"
+        )
     docinfo = flat_docinfo(f.docinfo)
     section_roots = f.sections()
     items = _bin_items(docinfo)
