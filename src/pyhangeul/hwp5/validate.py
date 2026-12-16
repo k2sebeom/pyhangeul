@@ -399,7 +399,7 @@ def _check_styles(info, limits, problems: list[str]) -> None:
             problems.append(f"DocInfo: STYLE {i} char shape {st.char_shape_id} out of range")
         if nxt >= n:
             problems.append(f"DocInfo: STYLE {i} next style {nxt} out of range")
-        if st.name in seen:
+        if st.name and st.name in seen:  # Hancom writes several unnamed ones (#53)
             problems.append(f"DocInfo: two styles are named {st.name!r}")
         seen.add(st.name)
 

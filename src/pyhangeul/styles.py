@@ -126,7 +126,7 @@ class Styles:
         if isinstance(key, int) and not isinstance(key, bool):
             return next((s for s in self._items if s.id == key), default)
         for s in self._items:
-            if key in (s.name, s.eng_name):
+            if key and key in (s.name, s.eng_name):  # an unnamed style has no name to find
                 return s
         return default
 

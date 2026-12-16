@@ -147,3 +147,55 @@ def test_java_oracle_reads_styled_documents(tmp_path):
         assert "스타일 문단" in r.text and "본문 문단" in r.text
         assert r.paras[1].indent == 1400 and r.paras[2].spacing_kind == "PERCENT"
         assert r.paras[2].spacing == 180
+
+
+def _unnamed_styles(fmt: str) -> bytes:
+    """A new document whose last two styles have no names (as some Hancom files have)."""
+    doc = pyhangeul.new(fmt)
+    if fmt == "hwp":
+        import struct
+
+        from pyhangeul.hwp5.structs import Style
+
+        info = doc.docinfo
+        for i in (-1, -2):
+            rec = info.style_records[i]
+            old = Style.parse(rec.payload)
+            rec.payload = struct.pack("<HH", 0, 0) + old.rest
+            info.styles[i] = Style.parse(rec.payload)
+        info.dirty = True
+        return doc.to_bytes()
+    from .parts import rewrite_hwpx
+
+    def unname(part: bytes) -> bytes:
+        from lxml import etree
+
+        root = etree.fromstring(part)
+        styles = [e for e in root.iter() if str(e.tag).endswith("}style")]
+        for e in styles[-2:]:
+            e.set("name", "")
+            e.set("engName", "")
+        return etree.tostring(root, xml_declaration=True, encoding="UTF-8", standalone=True)
+
+    return rewrite_hwpx(doc.to_bytes(), "Contents/header.xml", unname)
+
+
+@pytest.mark.parametrize("fmt", FORMATS)
+def test_several_unnamed_styles_are_allowed(fmt):
+    data = _unnamed_styles(fmt)
+    doc = pyhangeul.open(data)
+    assert doc.validate() == []
+    assert doc.styles.names[-2:] == ["", ""] and "" not in doc.styles
+    doc.paragraphs[0].text = "고친 글"
+    again = pyhangeul.open(doc.to_bytes())
+    assert again.validate() == [] and again.styles.names[-2:] == ["", ""]
+    if fmt == "hwp":
+        converted = pyhangeul.open(pyhangeul.convert(data).data)
+        assert converted.validate() == [] and converted.styles.names[-2:] == ["", ""]
+
+
+@pytest.mark.parametrize("fmt", FORMATS)
+def test_named_styles_must_still_differ(fmt):
+    doc = pyhangeul.new(fmt)
+    with pytest.raises(ValueError):
+        doc.add_style("본문")

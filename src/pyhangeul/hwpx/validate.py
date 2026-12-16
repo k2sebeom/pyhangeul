@@ -326,7 +326,7 @@ def _check_styles(header, ids, problems) -> None:
             v = st.get(attr)
             if v is not None and target in ids and v not in ids[target]:
                 problems.append(f"header: style {sid} {attr}={v} does not exist")
-        if name in seen:
+        if name and name in seen:  # Hancom writes several unnamed ones (#53)
             problems.append(f"header: two styles are named {name!r}")
         seen.add(name)
 
