@@ -153,6 +153,23 @@ def test_merged_cell_started_in_a_deleted_row_keeps_its_text(fmt):
 
 
 @pytest.mark.parametrize("fmt", FORMATS)
+def test_delete_folds_rows_no_cell_starts_in(fmt):
+    """Deleting the only column with single-row cells leaves row 1 with no cell starting in
+    it: it folds into the merged cells, as after a merge (#62)."""
+    doc, t = _numbered(fmt, 2, 3)
+    t.merge(0, 0, 1, 0)
+    t.merge(0, 2, 1, 2)
+    t.delete_cols(1)
+    assert (t.rows, t.cols) == (1, 2)
+    assert [(c.row, c.col, c.row_span, c.col_span) for c in t.cells] == [(0, 0, 1, 1), (0, 1, 1, 1)]
+    assert t.cell(0, 0).text == "00\n10" and doc.validate() == []
+    back = pyhangeul.open(doc.to_bytes())
+    assert _grid(back.tables[0]) == _grid(t)
+    assert sum(back.tables[0].row_heights) == back.tables[0].height
+    independent_open(fmt, doc.to_bytes())
+
+
+@pytest.mark.parametrize("fmt", FORMATS)
 def test_title_rows(fmt):
     doc, t = _numbered(fmt)
     for c in t.cells:

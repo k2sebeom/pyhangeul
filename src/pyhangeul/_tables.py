@@ -400,6 +400,10 @@ class TableFormatMixin:
         else:
             self._reshape(self.rows, self.cols - gone, _keep, fix)
             self._set_size(max(self.width - shrink, 1), self.height)
+        # cells spanning past the deleted ones may leave a row that no cell starts in: fold
+        # it into them, as after a merge (Hancom never saves one, #62). Such columns Hancom
+        # does save (kordoc textbox-nested): they stay.
+        self._fold(range(1, self.rows), range(0))
 
     def _extent(self, rows: bool, i: int) -> int:
         """Drawn size of row/column ``i``: a row is as tall as its tallest single-row cell
