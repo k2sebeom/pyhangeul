@@ -1,9 +1,10 @@
 """Drawing objects (lines, rectangles, text boxes) in HWPX documents.
 
 Element order and attributes follow what Hancom Office writes (hwp2hwpx ``line`` and
-``rectangle``; 700+ rectangles in the corpus share the order)::
+``rectangle``; 700+ rectangles in the corpus share the order; Hancom 2024 draws them with
+``numberingType="NONE"``, tests/fixtures/hancom/shapes)::
 
-    <hp:rect id zOrder numberingType="PICTURE" textWrap textFlow lock dropcapstyle href
+    <hp:rect id zOrder numberingType="NONE" textWrap textFlow lock dropcapstyle href
              groupLevel instid ratio>
       offset orgSz curSz flip rotationInfo renderingInfo lineShape [hc:fillBrush] shadow
       [drawText] hc:pt0 … hc:pt3 sz pos outMargin
@@ -38,7 +39,7 @@ def _el(parent: Element, ns: str, tag: str, **attrs) -> Element:
 def _head(hp: str, tag: str, shape_id: int, inst: int, width: int, height: int) -> Element:
     el = etree.Element(f"{{{hp}}}{tag}", nsmap={"hp": hp, "hc": HC})
     for k, v in (
-        ("id", shape_id), ("zOrder", 0), ("numberingType", "PICTURE"),
+        ("id", shape_id), ("zOrder", 0), ("numberingType", "NONE"),
         ("textWrap", "TOP_AND_BOTTOM"), ("textFlow", "BOTH_SIDES"), ("lock", 0),
         ("dropcapstyle", "None"), ("href", ""), ("groupLevel", 0), ("instid", inst),
     ):  # fmt: skip

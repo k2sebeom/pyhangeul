@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import posixpath
 import zipfile
+import zlib
 from dataclasses import dataclass
 from functools import cached_property
 from pathlib import Path
@@ -32,7 +33,7 @@ class HwpxPackage:
         try:
             self.zip = zipfile.ZipFile(io.BytesIO(data))
             self._names = set(self.zip.namelist())
-        except zipfile.BadZipFile as e:
+        except (zipfile.BadZipFile, NotImplementedError, ValueError) as e:
             raise InvalidFileError(f"not a ZIP archive: {e}") from e
         mt = self.read("mimetype").strip() if "mimetype" in self._names else b""
         if mt and mt.decode("ascii", "replace") != MIMETYPE:
@@ -74,7 +75,15 @@ class HwpxPackage:
             return self.zip.read(name)
         except KeyError:
             raise
-        except (zipfile.BadZipFile, OSError, EOFError, ValueError) as e:  # zlib errors etc.
+        # zlib errors etc.; a damaged entry header can claim an unknown ZIP version or method
+        except (
+            zipfile.BadZipFile,
+            zlib.error,
+            OSError,
+            EOFError,
+            ValueError,
+            NotImplementedError,
+        ) as e:
             raise InvalidFileError(f"cannot read {name}: {e}") from e
 
     def xml(self, name: str) -> _xml.Element:

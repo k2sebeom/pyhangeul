@@ -34,7 +34,9 @@ from .tags import Tag, make_ctrl_id
 
 CTRL_REC = make_ctrl_id("$rec")
 CTRL_LIN = make_ctrl_id("$lin")
-INLINE_ATTR = 0x042A2311
+# bits 26-28: the caption numbering kind, 0 (none) on the shapes Hancom 2024 draws (Hancom
+# 2014's hwp2hwpx pairs had 1, figure)
+INLINE_ATTR = 0x002A2311
 SHAPE_ATTR = 0x00080000
 TEXT_BOX_ATTR = 0x01000000  # set on every text box in the corpus
 LINE_STYLE = 0xD1000040  # flat end, medium arrows, filled heads; | line type

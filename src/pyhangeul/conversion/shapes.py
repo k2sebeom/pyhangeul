@@ -11,6 +11,7 @@ unsigned 32-bit, matrices to six decimals.
 
 from __future__ import annotations
 
+import math
 import struct
 
 from ..hwp5.records import Record
@@ -34,6 +35,8 @@ from .section import Context, list_groups, paragraphs_xml
 
 
 def num6(v: float) -> str:
+    if v != v:  # NaN (a line's scale matrix, 0/0): as Hancom's C runtime prints it
+        return "-nan(ind)" if math.copysign(1.0, v) < 0 else "nan"
     s = f"{v:.6f}".rstrip("0").rstrip(".")
     return "0" if s in ("-0", "") else s
 
@@ -287,13 +290,15 @@ def _shape_xml(
                 ("instid", inst),
                 ("reverse", bit(k.flip, 24)),  # SHAPE_COMPONENT property bit 24: 색 반전
             ],
+            # Hancom 2024's order: the image right after renderingInfo, then the border
+            # (Hancom 2014, the hwp2hwpx pairs, put it after imgDim)
             common
+            + img
             + border
             + rect
             + el("hp:imgClip", [("left", cl), ("right", cr), ("top", ct), ("bottom", cb)])
             + el("hp:inMargin", [("left", m[0]), ("right", m[1]), ("top", m[2]), ("bottom", m[3])])
             + el("hp:imgDim", [("dimwidth", dim_w), ("dimheight", dim_h)])
-            + img
             + effects
             + tail,
         )
