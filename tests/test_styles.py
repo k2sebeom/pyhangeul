@@ -199,3 +199,29 @@ def test_named_styles_must_still_differ(fmt):
     doc = pyhangeul.new(fmt)
     with pytest.raises(ValueError):
         doc.add_style("본문")
+
+
+@pytest.mark.parametrize("fmt", FORMATS)
+def test_two_styles_with_one_name_are_allowed(fmt):
+    """A government file Hancom wrote has two styles named "Title" (#53)."""
+    data = _unnamed_styles(fmt)  # the last two styles unnamed …
+    doc = pyhangeul.open(data)
+    for s in doc.styles._items[-2:]:  # … then both named "Title"
+        if fmt == "hwp":
+            import struct
+
+            from pyhangeul.hwp5.structs import Style
+
+            info = doc.docinfo
+            i = s.id
+            rec = info.style_records[i]
+            name = "Title".encode("utf-16-le")
+            rec.payload = (
+                struct.pack("<H", 5) + name + struct.pack("<H", 0) + Style.parse(rec.payload).rest
+            )
+            info.styles[i] = Style.parse(rec.payload)
+            info.dirty = True
+        else:
+            s.element.set("name", "Title")
+    assert doc.validate() == []
+    assert pyhangeul.open(doc.to_bytes()).validate() == []

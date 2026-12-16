@@ -313,12 +313,11 @@ def _check_shapes(sec, problems) -> None:
 
 
 def _check_styles(header, ids, problems) -> None:
-    """A paragraph style points at existing paraPr/charPr and next style; style names are
-    unique (true for every Hancom-written file in the corpus; character styles carry
-    paraPrIDRef values that are not paraPr ids, so only their charPr is checked)."""
-    seen: set[str] = set()
+    """A paragraph style points at existing paraPr/charPr and next style (character styles
+    carry paraPrIDRef values that are not paraPr ids, so only their charPr is checked).
+    Names may repeat, as in Hancom-written files (#53)."""
     for st in (e for e in header.iter() if localname(e.tag) == "style"):
-        sid, name = st.get("id"), st.get("name", "")
+        sid = st.get("id")
         refs = [("charPrIDRef", "charPr"), ("nextStyleIDRef", "style")]
         if st.get("type", "PARA") == "PARA":
             refs.append(("paraPrIDRef", "paraPr"))
@@ -326,9 +325,6 @@ def _check_styles(header, ids, problems) -> None:
             v = st.get(attr)
             if v is not None and target in ids and v not in ids[target]:
                 problems.append(f"header: style {sid} {attr}={v} does not exist")
-        if name and name in seen:  # Hancom writes several unnamed ones (#53)
-            problems.append(f"header: two styles are named {name!r}")
-        seen.add(name)
 
 
 def _check_fields(sec, problems) -> None:

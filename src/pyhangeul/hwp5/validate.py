@@ -385,9 +385,9 @@ __all__ = ["CellListHeader", "CharShape", "check_document"]
 
 
 def _check_styles(info, limits, problems: list[str]) -> None:
-    """STYLE records point at existing shapes and next styles; names are unique (true for
-    every Hancom-written file in the corpus)."""
-    seen: set[str] = set()
+    """STYLE records point at existing shapes and next styles. Names may repeat: Hancom
+    writes several unnamed styles, and two named "Title" in a government file (#53);
+    ``add_style`` keeps the names it adds unique."""
     n = len(info.styles)
     for i, st in enumerate(info.styles):
         if len(st.rest) < 8:
@@ -399,9 +399,6 @@ def _check_styles(info, limits, problems: list[str]) -> None:
             problems.append(f"DocInfo: STYLE {i} char shape {st.char_shape_id} out of range")
         if nxt >= n:
             problems.append(f"DocInfo: STYLE {i} next style {nxt} out of range")
-        if st.name and st.name in seen:  # Hancom writes several unnamed ones (#53)
-            problems.append(f"DocInfo: two styles are named {st.name!r}")
-        seen.add(st.name)
 
 
 def _check_fields(section, problems: list[str]) -> None:
