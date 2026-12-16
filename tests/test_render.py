@@ -359,3 +359,44 @@ def test_html_table_cells_keep_markers_and_notes():
     (ref,) = tree.xpath("//td//a")
     (target,) = tree.xpath(f"//a[@id='{ref.get('href')[1:]}']")
     assert "각주" in target.getparent().text_content()
+
+
+@pytest.mark.parametrize("fmt", ["hwp", "hwpx"])
+def test_html_page_numbers(fmt):
+    """Page numbers as the Hancom viewer prints them (#67): "- 1 -" centred at the bottom
+    margin's edge; outside numbers go right on odd pages, left on even ones; formats and
+    the section's start page apply."""
+    from pyhangeul import PageNumber
+
+    d = pyhangeul.new(fmt)
+    d.add_paragraph("첫 쪽")
+    d.add_paragraph("둘째 쪽", page_break=True)
+    s = d.sections[0]
+    s.page_number = PageNumber("bottom-center", "digit", "-")
+    nums = lxml.html.fromstring(d.to_html()).find_class("pagenum")
+    assert [n.text for n in nums] == ["- 1 -", "- 2 -"]
+    assert "text-align:center" in nums[0].get("style")
+    assert f"bottom:{s.margins.bottom / 100:g}pt" in nums[0].get("style")
+    s.page_number = PageNumber("outside-top", "roman_small", "")
+    s.start_page = 4
+    nums = lxml.html.fromstring(d.to_html()).find_class("pagenum")
+    assert [n.text for n in nums] == ["iv", "v"]
+    assert ["text-align:left" in n.get("style") for n in nums] == [True, False]  # 4 even
+    assert "top:" in nums[0].get("style")
+    s.page_number = None
+    assert not lxml.html.fromstring(d.to_html()).find_class("pagenum")
+
+
+@pytest.mark.parametrize("fmt", ["hwp", "hwpx"])
+def test_page_number_is_read_once_a_section(fmt, monkeypatch):
+    """HWP 5 finds the page number by walking the section's paragraphs: read once a page,
+    it made big_file.hwp (16 383 pages) take 80 minutes to render (#67)."""
+    d = pyhangeul.new(fmt)
+    for i in range(5):
+        d.add_paragraph(f"{i}쪽", page_break=i > 0)
+    cls = type(d.sections[0])
+    reads = []
+    prop = cls.page_number
+    monkeypatch.setattr(cls, "page_number", property(lambda s: reads.append(1) or prop.fget(s)))
+    d.to_html()
+    assert len(reads) == 1

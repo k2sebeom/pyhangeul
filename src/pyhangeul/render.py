@@ -24,6 +24,7 @@ import re
 from pathlib import Path
 
 from .fonts import SLOT_RANGES
+from .lists import format_number
 from .model import Align, Underline
 
 _HEADING = re.compile(r"^(?:개요|Outline)\s*(\d+)$")
@@ -480,6 +481,7 @@ class _Html:
         self.images: dict = {}  # binary item → CSS class, for one copy per image
         self.image_css: list[str] = []
         self.pending: dict[str, list] = {"footnote": [], "endnote": []}  # notes to list
+        self.page_no = 0  # number of the last sheet drawn (sections continue it)
 
     def note_list(self, kind: str) -> str:
         """The notes of ``kind`` met since the last list (and the notes inside them)."""
@@ -596,10 +598,48 @@ class _Html:
             current.append(self.paragraph(p))
         current.append(self.note_list("footnote"))
         pages.append(current)
-        return "\n".join(
-            f'<div class="page" style="{style}">{header}{footer}\n' + "\n".join(page) + "\n</div>"
-            for page in pages
-        )
+        if s.start_page:  # 0 continues from the previous section
+            self.page_no = s.start_page - 1
+        out = []
+        pn = s.page_number  # once: HWP 5 finds it by walking the section's paragraphs
+        for page in pages:
+            self.page_no += 1
+            number = self.page_number(pn, self.page_no, m)
+            out.append(
+                f'<div class="page" style="{style}">{header}{footer}{number}\n'
+                + "\n".join(page)
+                + "\n</div>"
+            )
+        return "\n".join(out)
+
+    def page_number(self, pn, n: int, m) -> str:
+        """Page ``n``'s number as Hancom prints it (#67): in a box as tall as its size at
+        the top or bottom margin's edge, the side character and a space on both sides
+        ("- 1 -"), aligned with the body's left, centre or right; outside/inside swap
+        sides on even pages."""
+        if pn is None or pn.pos == "none":
+            return ""
+        vert, _, horz = pn.pos.partition("-")
+        if vert in ("outside", "inside"):
+            vert, horz = horz, "right" if (n % 2 == 1) == (vert == "outside") else "left"
+        text = format_number(n, pn.format)
+        if pn.side_char:
+            text = f"{pn.side_char} {text} {pn.side_char}"
+        style = self.doc.styles.get("쪽 번호")
+        f = style.char_format if style is not None else None
+        size = f.size * f.relative_size / 100 if f is not None else 1000
+        css = [
+            f"{vert}:{_pt(m.top if vert == 'top' else m.bottom)}",
+            f"left:{_pt(m.left + m.gutter)}",
+            f"right:{_pt(m.right)}",
+            f"height:{_pt(size)}",
+            f"line-height:{_pt(size)}",
+            f"font-size:{_pt(size)}",
+            f"text-align:{horz}",
+        ]
+        if f is not None and (family := self.font_family(f)):
+            css.append(f"font-family:{family}")
+        return f'<div class="hf pagenum" style="{";".join(css)}">{html.escape(text)}</div>'
 
     def header_footer(self, items, where: str, m) -> str:
         # the first page is odd: a both-pages or odd-page header shows there
