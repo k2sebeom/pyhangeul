@@ -149,7 +149,8 @@ def test_fill_hancom_fields(fmt, tmp_path):
     assert doc.fields[0].value.startswith("다라마")
     doc.fields[0].value = ""
     data = doc.to_bytes()
-    independent_open(fmt, data)
+    # Hancom shows the emptied inner field's guide, and an HWPX save keeps it as text (#74)
+    independent_open(fmt, data, ignore=("text", "paragraphs"))
     back = pyhangeul.open(data)
     # clearing the outer field clears the nested one too, but keeps its marks
     assert [f.value for f in back.fields] == ["", ""]

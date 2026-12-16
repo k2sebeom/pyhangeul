@@ -17,12 +17,14 @@ up there.
 from __future__ import annotations
 
 import atexit
+import contextlib
 import functools
 import importlib.util
 import os
 import shutil
 import sys
 import tempfile
+import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -61,21 +63,25 @@ class Hancom:
 
     def __init__(self) -> None:
         import pythoncom
-        import win32com.client
+        import win32com.client.dynamic
 
         pythoncom.CoInitialize()
         last = None
         for _ in range(10):  # 0x80080005 while Hancom updates itself or a previous one exits
             try:
-                self.app = win32com.client.Dispatch(PROGID)
+                # late-bound: no makepy cache for parallel workers to race on
+                self.app = win32com.client.dynamic.Dispatch(PROGID)
                 break
             except pythoncom.com_error as e:
                 last = e
                 time.sleep(3)
         else:
             raise RuntimeError(f"cannot start Hancom Office: {last}")
-        self.app.XHwpWindows.Item(0).Visible = False
-        self.app.SetMessageBoxMode(0x2FFF1)  # answer every dialog with its default button
+        window = self.app.XHwpWindows.Item(0)
+        window.Visible = False
+        self.app.SetMessageBoxMode(0x2FFF1)  # answer every message box with its default button
+        self.dialogs: list[str] = []
+        self._watch = _DialogWatch(window.WindowHandle, self.dialogs)
 
     @property
     def version(self) -> str:
@@ -102,15 +108,18 @@ class Hancom:
 
     def open(self, path: Path) -> bool:
         path = Path(path).resolve()
+        name = path.name
         if not self._in_temp(path):
             path = Path(shutil.copy(path, self._staging(path.suffix)))
-        return bool(self.app.Open(str(path), FORMATS[path.suffix.lower()], ""))
+        with self._no_dialog(f"opening {name}"):
+            return bool(self.app.Open(str(path), FORMATS[path.suffix.lower()], ""))
 
     def save(self, path: Path) -> bool:
         path = Path(path).resolve()
         target = path if self._in_temp(path) else self._staging(path.suffix)
-        if not self.app.SaveAs(str(target), FORMATS[path.suffix.lower()], ""):
-            return False
+        with self._no_dialog(f"saving {path.name}"):
+            if not self.app.SaveAs(str(target), FORMATS[path.suffix.lower()], ""):
+                return False
         if target != path:
             shutil.copyfile(target, path)
         return True
@@ -120,7 +129,8 @@ class Hancom:
         self.app.Clear(1)
 
     def text(self) -> str:
-        return self.app.GetTextFile("TEXT", "")
+        # "TEXT" is ANSI and writes other characters as &#8722;; an empty document gives None
+        return self.app.GetTextFile("UNICODE", "") or ""
 
     @property
     def pages(self) -> int:
@@ -130,7 +140,9 @@ class Hancom:
 
     def run(self, *actions: str) -> None:
         for a in actions:
-            if not self.app.HAction.Run(a):  # app.Run returns None, success or not
+            with self._no_dialog(a):
+                ok = self.app.HAction.Run(a)  # app.Run returns None, success or not
+            if not ok:
                 raise RuntimeError(f"Hancom action {a} failed")
 
     def execute(self, action: str, pset: str, **values) -> object:
@@ -139,8 +151,10 @@ class Hancom:
         p = getattr(self.app.HParameterSet, pset)
         self.app.HAction.GetDefault(action, p.HSet)
         for k, v in values.items():
-            setattr(p, k, v)
-        if not self.app.HAction.Execute(action, p.HSet):
+            p.HSet.SetItem(k, v)  # also items the type library does not list
+        with self._no_dialog(action):
+            ok = self.app.HAction.Execute(action, p.HSet)
+        if not ok:
             raise RuntimeError(f"Hancom action {action} failed")
         return p
 
@@ -152,12 +166,98 @@ class Hancom:
             if line:
                 self.execute("InsertText", "HInsertText", Text=line)
 
+    @contextlib.contextmanager
+    def _no_dialog(self, what: str):
+        """Fail when Hancom showed a dialog meanwhile (``_DialogWatch`` closed it)."""
+        self.dialogs.clear()
+        yield
+        if self.dialogs:
+            raise RuntimeError(f"Hancom showed a dialog while {what}: " + " | ".join(self.dialogs))
+
     def quit(self) -> None:
+        self._watch.stop()
         try:
             self.app.Clear(1)
             self.app.Quit()
         except Exception:
             pass
+
+
+class _DialogWatch(threading.Thread):
+    """Close any dialog the hidden Hancom shows, and note its text.
+
+    A dialog waits for a click forever and blocks the COM call that raised it. Message boxes
+    are answered by ``SetMessageBoxMode``; this catches the rest: the security prompt before
+    automation touches a file outside the temp directory, "문서 보안 설정이 [높음]…" for a
+    document with hidden comments, … Hancom's own window stays hidden, so any visible
+    top-level window of its process is a dialog. Most are WPF windows without child controls:
+    UI Automation reads their text, and WM_CLOSE (its X button) dismisses them: the file is
+    not opened, access is denied. (Invoking their buttons through UI Automation does
+    nothing.)"""
+
+    def __init__(self, hwnd: int, seen: list[str]) -> None:
+        import win32process
+
+        super().__init__(daemon=True)
+        self.pid = win32process.GetWindowThreadProcessId(hwnd)[1]
+        self.seen = seen
+        self.done = threading.Event()
+        self.start()
+
+    def stop(self) -> None:
+        self.done.set()
+
+    def run(self) -> None:
+        # UI Automation finds nothing from an STA thread without a message loop: this thread
+        # joins the MTA. comtypes initializes COM in the thread that first imports it, with
+        # sys.coinit_flags; later threads initialize themselves.
+        sys.coinit_flags = 0  # COINIT_MULTITHREADED
+        try:
+            import comtypes
+            import comtypes.client
+        finally:
+            del sys.coinit_flags
+        with contextlib.suppress(OSError):  # this thread imported comtypes: already done
+            comtypes.CoInitializeEx(comtypes.COINIT_MULTITHREADED)
+        comtypes.client.GetModule("UIAutomationCore.dll")
+        from comtypes.gen import UIAutomationClient as uia
+
+        self.uia = uia
+        self.auto = comtypes.client.CreateObject(uia.CUIAutomation, interface=uia.IUIAutomation)
+        while not self.done.wait(0.5):
+            with contextlib.suppress(Exception):  # the window went away meanwhile
+                self._close_dialogs()
+
+    def _close_dialogs(self) -> None:
+        import win32con
+        import win32gui
+        import win32process
+
+        def found(hwnd, out):
+            if (
+                win32gui.IsWindowVisible(hwnd)
+                and win32process.GetWindowThreadProcessId(hwnd)[1] == self.pid
+            ):
+                out.append(hwnd)
+
+        dialogs: list[int] = []
+        win32gui.EnumWindows(found, dialogs)
+        uia = self.uia
+        for hwnd in dialogs:
+            el = self.auto.ElementFromHandle(hwnd)
+            items = el.FindAll(uia.TreeScope_Descendants, self.auto.CreateTrueCondition())
+            texts = []
+            for i in range(items.Length):
+                item = items.GetElement(i)
+                name = " ".join((item.CurrentName or "").split())
+                if (
+                    name
+                    and name not in texts
+                    and item.CurrentControlType != uia.UIA_ButtonControlTypeId
+                ):
+                    texts.append(name)
+            self.seen.append(" ".join(texts) or win32gui.GetWindowText(hwnd))
+            win32gui.PostMessage(hwnd, win32con.WM_CLOSE, 0, 0)  # the X: cancel, deny
 
 
 @functools.cache
@@ -275,12 +375,17 @@ def summary(doc) -> dict:
 
 def assert_hancom_keeps(path: Path, out_dir: Path, *, ignore: tuple[str, ...] = ()) -> Resaved:
     """Hancom opens ``path`` and, saved again in either format, it still holds what pyhangeul
-    wrote: same text (Hancom's own extraction too) and the same ``summary``, but for the keys
-    in ``ignore``."""
+    wrote: its text (Hancom's own extraction has every line of it) and the same ``summary``,
+    but for the keys in ``ignore`` (``"text"`` for the text check)."""
     ours = pyhangeul.open(path)
     got = resave(path, out_dir)
     want = summary(ours)
-    assert _norm(got.text) == _norm(ours.text), "Hancom reads other text"
+    # Hancom's text adds list heads (1. ) and leaves out headers and footers (``summary``
+    # compares those): the rest of ours must be in it
+    theirs = _norm(got.text)
+    margins = {x for h in (*ours.headers, *ours.footers) for x in _norm(h.text).splitlines()}
+    missing = [x for x in _norm(ours.text).splitlines() if x not in theirs and x not in margins]
+    assert "text" in ignore or not missing, f"Hancom's text lacks {missing[:5]}"
     for name, doc in (("HWP", got.hwp), ("HWPX", got.hwpx)):
         have = summary(doc)
         for key in want:
