@@ -7,7 +7,7 @@ import pytest
 
 import pyhangeul
 
-from .corpus import REFERENCES, hwp_files, hwpx_files, params
+from .corpus import REFERENCES, hwp_files, hwpx_files, needs, params
 from .test_examples import NAMES, _load
 from .test_render import _with_footnote, png, sample
 from .textcheck import (
@@ -15,6 +15,7 @@ from .textcheck import (
     Unreadable,
     markdown_objects,
     missing,
+    rendered,
     source_objects,
     source_paragraphs,
 )
@@ -47,6 +48,32 @@ def test_missing_reports_what_is_left_out():
     # Markdown escapes, emphasis and note references do not count
     plain = [SourceParagraph("~~~ a*b [1]", True)]
     assert missing(plain, r"\~\~\~ **a\*b** \[1\][^1]").missing == []
+
+
+@pytest.mark.parametrize("fmt", FORMATS)
+def test_text_markdown_would_swallow(fmt):
+    """Text that reads as Markdown syntax is escaped so a reader shows it (#64): a lone "-"
+    is an empty list item, "---" a rule, "&amp;" shows as "&", "a" over "===" a heading."""
+    d = pyhangeul.new(fmt)
+    texts = ["---", "-", "+", "1.", "1)", "a &amp; b", "a\n===", "a\n---", "# 아님", "*별*"]
+    for t in texts:
+        d.add_paragraph(t)
+    check(d.to_bytes(), d.to_markdown())
+    tree = rendered(d.to_markdown())
+    assert not tree.xpath("//hr | //li | //h1 | //h2 | //em")
+    assert "a &amp; b" in tree.text_content()
+
+
+LEVEL3 = REFERENCES / "python-hwpx/tests/fixtures/hancom_saved/list_number_level3.hwpx"
+
+
+@needs(LEVEL3)
+def test_nested_numbered_lists_stay_lists():
+    """Three "1." levels: two spaces a level put the third 4 columns in, an indented code
+    block that swallowed its text (#64). A nested item starts under its parent's text."""
+    md = pyhangeul.open(LEVEL3).to_markdown()
+    tree = rendered(md)
+    assert not tree.xpath("//pre") and len(tree.xpath("//ol//ol//ol/li")) == 1
 
 
 @pytest.mark.parametrize("fmt", FORMATS)

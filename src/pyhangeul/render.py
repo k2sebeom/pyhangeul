@@ -141,10 +141,14 @@ def to_markdown(doc, *, images: str | os.PathLike[str] = "omit") -> str:
 
 
 def _md_escape(text: str) -> str:
+    """``text`` that Markdown shows as it is (#64)."""
     text = _MD_SPECIAL.sub(r"\\\1", text)
-    # what would start a heading or a list item at the start of a line (> is escaped above)
-    text = re.sub(r"^(\s*)(#|[-+*](?=\s))", r"\1\\\2", text, flags=re.M)
-    return re.sub(r"^(\s*\d+)([.)])(?=\s)", r"\1\\\2", text, flags=re.M)
+    # an entity or character reference would be decoded: "&amp;" must stay "&amp;"
+    text = re.sub(r"&(?=#?\w+;)", r"\\&", text)
+    # what would start a heading, a list item, a thematic break or a setext underline at
+    # the start of a line ("-", "---", "==="; * _ > are escaped above)
+    text = re.sub(r"^(\s*)([#=+-])", r"\1\\\2", text, flags=re.M)
+    return re.sub(r"^(\s*\d+)([.)])(?=\s|$)", r"\1\\\2", text, flags=re.M)
 
 
 class _Markdown:
@@ -154,6 +158,7 @@ class _Markdown:
         self.images = images
         self.n_images = 0
         self.list_level = -1  # level of the list item just written, -1: not in a list
+        self.list_columns: tuple[int, ...] = ()  # where each open level's text starts
         self.notes = _Notes()
 
     def note_definitions(self) -> list[str]:
@@ -161,9 +166,9 @@ class _Markdown:
         while done < len(self.notes.found):  # a note may hold notes (a table in a note …)
             label, note = self.notes.found[done]
             done += 1
-            saved, self.list_level = self.list_level, -1
+            saved, self.list_level = (self.list_level, self.list_columns), -1
             blocks = [b for b in self.paragraphs(note.paragraphs) if b.strip()]
-            self.list_level = saved
+            self.list_level, self.list_columns = saved
             body = "\n\n".join(blocks).strip() or " "
             out.append(f"[^{label}]: " + body.replace("\n", "\n    "))
         return out
@@ -181,13 +186,19 @@ class _Markdown:
         blocks = []
         if text.strip() or marker is not None:
             if level is not None:
-                prefix = "#" * level + " " + (_md_escape(marker.text) + " " if marker else "")
+                # after "# " a number starts no list: only inline signs need escaping
+                num = _MD_SPECIAL.sub(r"\\\1", marker.text) + " " if marker else ""
+                prefix = "#" * level + " " + num
                 blocks.append(prefix + text.strip())
                 self.list_level = -1
             elif marker is not None and (marker.kind == "bullet" or _ORDERED.match(marker.text)):
                 depth = min(marker.level, self.list_level + 1)
                 bullet = "-" if marker.kind == "bullet" else marker.text[:-1] + "."
-                blocks.append("  " * depth + bullet + " " + text.strip())
+                # a nested item starts where its parent's text does: two spaces a level put
+                # a third "1." level 4 columns in, an indented code block (#64)
+                col = self.list_columns[depth - 1] if depth else 0
+                blocks.append(" " * col + bullet + " " + text.strip())
+                self.list_columns = (*self.list_columns[:depth], col + len(bullet) + 1)
                 self.list_level = depth
             else:
                 lead = _md_escape(marker.text) + " " if marker is not None else ""
@@ -235,9 +246,9 @@ class _Markdown:
         cap = o.caption
         if cap is None:
             return body
-        saved, self.list_level = self.list_level, -1
+        saved, self.list_level = (self.list_level, self.list_columns), -1
         text = "\n\n".join(b for b in self.paragraphs(cap.paragraphs) if b.strip())
-        self.list_level = saved
+        self.list_level, self.list_columns = saved
         if not text:
             return body
         parts = [text, body] if cap.side in ("top", "left") else [body, text]
@@ -287,10 +298,11 @@ class _Markdown:
         return "\n".join(lines)
 
     def cell_text(self, c) -> str:
-        saved, self.list_level = self.list_level, -1
+        saved, self.list_level = (self.list_level, self.list_columns), -1
         parts = [b.replace("\n", "<br>") for b in self.paragraphs(c.paragraphs) if b.strip()]
-        self.list_level = saved
-        return "<br>".join(parts)
+        self.list_level, self.list_columns = saved
+        # GFM splits cells at every unescaped "|", in code spans (equations) too (#64)
+        return re.sub(r"(?<!\\)((?:\\\\)*)\|", r"\1\\|", "<br>".join(parts))
 
     def html_paragraphs(self, paras) -> str:
         """Paragraphs as HTML for a cell of an HTML table: text with note references, and

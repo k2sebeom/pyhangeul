@@ -318,3 +318,21 @@ def test_hwpx_hyphen_is_a_soft_hyphen(tag):
     d = pyhangeul.open(replace_in(d.to_bytes(), "Contents/section0.xml", b"<hp:t>XQ</hp:t>", body))
     assert d.paragraphs[-1].text == "Word\u00adprocessor"
     assert "Word\u00adprocessor" in d.to_markdown()
+
+
+def test_pipe_in_an_equation_keeps_the_gfm_table():
+    """GFM splits a row at every unescaped "|", in a code span too (#64)."""
+    from .textcheck import rendered
+
+    d = pyhangeul.new("hwpx")
+    t = d.add_table(1, 2)
+    t.cell(0, 0).text = "XQ"
+    t.cell(0, 1).text = "오른쪽 | 글"
+    script = _EQUATION.replace("{a`b} over c", "LEFT | x RIGHT | = 1")
+    data = replace_in(
+        d.to_bytes(), "Contents/section0.xml", b"<hp:t>XQ</hp:t>",
+        f"<hp:t>절댓값</hp:t>{script}".encode(),
+    )  # fmt: skip
+    md = pyhangeul.open(data).to_markdown()
+    (row,) = rendered(md).xpath("//table//tr")
+    assert [c.text_content() for c in row] == ["절댓값LEFT | x RIGHT | = 1", "오른쪽 | 글"]

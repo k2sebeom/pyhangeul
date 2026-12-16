@@ -14,6 +14,8 @@ dependencies = [
 [dependency-groups]
 dev = [
     "lxml>=6.2.1",
+    "markdown-it-py>=3",
+    "mdit-py-plugins>=0.4",
     "olefile>=0.47",
     "pytest>=8",
     "pytest-xdist>=3.9.0",

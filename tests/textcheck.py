@@ -13,7 +13,6 @@ every page), hidden comments (숨은 설명) and memos (annotations, not body te
 from __future__ import annotations
 
 import collections
-import html
 import io
 import re
 import struct
@@ -21,6 +20,7 @@ import zipfile
 import zlib
 from dataclasses import dataclass
 
+import lxml.html
 import olefile
 from lxml import etree
 
@@ -201,32 +201,45 @@ def source_paragraphs(data: bytes) -> list[SourceParagraph]:
 
 # -- comparing ----------------------------------------------------------------------------
 
-_TAGS = re.compile(r"</?(?:table|tr|td|caption|br)\b[^>]*>")
-_NOTE_REF = re.compile(r"\[\^e?\d+\]")
-_STRIKE = re.compile(r"(?<!\\)~~")
-_ESCAPED = re.compile(r"\\([\\`*_\[\]<>|#+\-.)!~])")
-
 
 def normalize(text: str) -> str:
-    """Text without white space, Markdown emphasis and markers, for comparing content."""
+    """Text without white space and quote/emphasis signs, for comparing content."""
     return re.sub(r"[\s*>]+", "", text)
 
 
-# an inline code span: an equation's script (counted as an object, not paragraph text)
-_CODE = re.compile(r"(?<![`\\])(`+)(?!`).+?(?<![`\\])\1(?!`)")
+_MD = None
 
 
-def _drop_code_spans(md: str) -> str:
-    """``md`` without code spans outside HTML tables (in a table, a backtick is text)."""
-    parts = re.split(r"(<table>.*?</table>)", md, flags=re.S)
-    return "".join(p if p.startswith("<table>") else _CODE.sub("", p) for p in parts)
+def rendered(md: str):
+    """``md`` as a Markdown reader shows it (CommonMark with GFM tables and strike out, and
+    footnotes): an lxml tree. Reading the rendering, not the source, catches what Markdown
+    would swallow (a lone "-" is an empty list item, "&amp;" shows as "&", #64)."""
+    global _MD
+    if _MD is None:
+        from markdown_it import MarkdownIt
+        from mdit_py_plugins.footnote import footnote_plugin
+
+        _MD = MarkdownIt("commonmark", {"html": True}).enable(["table", "strikethrough"])
+        _MD.use(footnote_plugin)
+    return lxml.html.fragment_fromstring(_MD.render(md) or "<p></p>", create_parent="div")
+
+
+def _drop(tree, xpath: str) -> int:
+    found = tree.xpath(xpath)
+    for e in found:
+        e.drop_tree()  # keeps its tail
+    return len(found)
 
 
 def normalize_markdown(md: str) -> str:
-    md = html.unescape(_TAGS.sub("", _drop_code_spans(md)))
-    md = re.sub(r"^\[\^e?\d+\]: ", "", md, flags=re.M)  # note definitions
-    md = _STRIKE.sub("", _NOTE_REF.sub("", md))
-    return normalize(_ESCAPED.sub(r"\1", md))
+    """The text a reader sees in ``md``: no equations (code, counted as objects), note
+    references or their back links."""
+    tree = rendered(md)
+    _drop(tree, "//code")
+    _drop(
+        tree, "//sup[contains(@class, 'footnote-ref')] | //a[contains(@class, 'footnote-backref')]"
+    )
+    return normalize(tree.text_content())
 
 
 @dataclass(frozen=True)
@@ -339,13 +352,11 @@ def _hwp5_count(records: list[_Rec]) -> tuple[int, int, int]:
 
 
 def markdown_objects(md: str) -> Objects:
-    """Tables (GFM and HTML), pictures (``![그림 N]``) and equations (code spans) in a
-    Markdown rendering."""
-    gfm = len(re.findall(r"^(?:> ?)*\|(?:---\|)+$", md, flags=re.M))  # a text box quotes
-    pictures = len(re.findall(r"!\[그림 \d+", md))
-    outside = re.sub(r"<table>.*?</table>", "", md, flags=re.S)  # HTML: <code>, no code spans
-    equations = len(_CODE.findall(outside)) + md.count("<code>")  # one per equation
-    return Objects(gfm + md.count("<table>"), pictures, equations)
+    """Tables (GFM and HTML), pictures (``![그림 N]``; in an HTML cell it is text) and
+    equations (code) as a reader sees the Markdown."""
+    tree = rendered(md)
+    pictures = len(tree.xpath("//img")) + len(re.findall(r"!\[그림 \d+", tree.text_content()))
+    return Objects(len(tree.xpath("//table")), pictures, len(tree.xpath("//code")))
 
 
 # -- a Hancom PDF's text layer ------------------------------------------------------------
