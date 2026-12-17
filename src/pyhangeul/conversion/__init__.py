@@ -29,6 +29,7 @@ from ..hwp5.file import Hwp5File, inflate
 from ..hwp5.records import Record
 from ..hwp5.tags import Tag
 from ..image import sniff_ext
+from ..shapes import hwp_ole_chart
 from ._util import NS, XML_DECL, Cur, el, esc
 from .header import doc_props, flat_docinfo, header_xml, para_shape_ids
 from .section import Context, section_xml
@@ -195,13 +196,30 @@ def hwp5_to_hwpx(f: Hwp5File) -> Conversion:
             r = refs[bin_id] = (f"{kind}{len(refs) + 1}", kind)
         return r[0]
 
+    by_index = {b.index: b for b in items}
+    parts: dict[str, bytes] = {}
+    charts: dict[int, str | None] = {}
+
+    def chart_ref(bin_id: int) -> str | None:
+        """Hancom 2024 keeps a chart's OOXML in its OLE storage; HWPX has it as a part."""
+        if bin_id not in charts:
+            b = by_index.get(bin_id)
+            found = _bin_stream(f, b) if b is not None and b.ole else None
+            xml = hwp_ole_chart(found[1])[1] if found is not None else None
+            name = None
+            if xml is not None:
+                name = f"Chart/chart{sum(1 for v in charts.values() if v) + 1}.xml"
+                parts[name] = xml
+            charts[bin_id] = name
+        return charts[bin_id]
+
     ctx = Context(
         memo_shapes=sum(1 for r in docinfo if r.tag == Tag.MEMO_SHAPE),
         para_ids=para_shape_ids(docinfo),
         bin_ref=lambda i: refer(i, "image"),
         ole_ref=lambda i: refer(i, "ole"),
+        chart_ref=chart_ref,
     )
-    parts: dict[str, bytes] = {}
     parts["Contents/header.xml"] = header_xml(
         docinfo, _link_info(f), ctx.bin_ref, len(section_roots)
     ).encode()
@@ -243,7 +261,6 @@ def hwp5_to_hwpx(f: Hwp5File) -> Conversion:
             [("id", "header"), ("href", "Contents/header.xml"), ("media-type", "application/xml")],
         )
     ]
-    by_index = {b.index: b for b in items}
     bins: list[tuple[str, bytes]] = []
     for bin_id, (rid, kind) in refs.items():
         b = by_index.get(bin_id)

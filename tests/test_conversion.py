@@ -178,7 +178,6 @@ def test_corpus_converts_without_loss(path):
         pytest.skip("unsupported")
     result = convert(path.read_bytes())  # validates
     assert result.warnings == []
-    # an HWP chart is converted as the OLE object it is stored as; Hancom makes it hp:chart (#76)
     independent_open("hwpx", result.data, ignore=hancom_changes(path))
     missing = _hwp5_chars(f) - _hwpx_chars(result.data)
     assert not missing, "".join(chr(c) for c in list(missing)[:40])

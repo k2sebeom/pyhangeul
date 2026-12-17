@@ -131,8 +131,32 @@ def parse_ooxml_chart(data: bytes) -> ChartData:
 
 
 def is_hwp_chart_storage(streams: list[str]) -> bool:
-    """An OLE storage holding a Hancom chart (one ``Contents`` stream)."""
-    return [s.split("/")[-1] for s in streams] == ["Contents"]
+    """An OLE storage holding a Hancom chart: one ``Contents`` stream (Hancom's own chart
+    format), and in Hancom 2024's also the chart as OOXML (``OOXMLChartContents``, the
+    HWPX ``Chart/chart*.xml`` of the same document) and a picture of it (#76)."""
+    names = [s.split("/")[-1] for s in streams]
+    return names == ["Contents"] or OOXML_CHART_STREAM in names
+
+
+OOXML_CHART_STREAM = "OOXMLChartContents"
+
+
+def hwp_ole_chart(data: bytes | None) -> tuple[bool, bytes | None]:
+    """(is it a chart, its OOXML chart part or None) of an HWP 5 OLE BinData item: a
+    4-byte length, then the OLE compound file."""
+    from .hwp5.cfb import CompoundFile
+
+    if data is None or len(data) < 8:
+        return False, None
+    try:
+        cf = CompoundFile(data[4:])
+        streams = cf.streams()
+    except Exception:  # not a compound file
+        return False, None
+    if not is_hwp_chart_storage(streams):
+        return False, None
+    name = next((s for s in streams if s.split("/")[-1] == OOXML_CHART_STREAM), None)
+    return True, cf.read(name) if name is not None else None
 
 
 def _char_width(ch: str, size: int) -> float:

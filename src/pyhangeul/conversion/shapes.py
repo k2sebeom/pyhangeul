@@ -603,7 +603,7 @@ def _ole_xml(comp, k, head, common, o, caption, comment, ctx: Context) -> str:
     line_color, line_width, la = r.u32(), r.i32(), r.u32()
     inst = r.u32() if r.rest >= 4 else 0
     line = _line_shape_xml(line_color, line_width, la, 0)
-    return el(
+    ole = el(
         "hp:ole",
         [
             *head,
@@ -622,6 +622,23 @@ def _ole_xml(comp, k, head, common, o, caption, comment, ctx: Context) -> str:
         + ((obj_placement_xml(o) + caption) if o is not None else "")
         + comment,
     )
+    chart = ctx.chart_ref(bin_id) if o is not None else None
+    if chart is None:
+        return ole
+    # Hancom 2024 writes a chart as hp:chart on its OOXML part, the OLE object for readers
+    # without charts (fixture chart: the same document in both formats, #76)
+    return (
+        f'<hp:switch><hp:case hp:required-namespace="{_OOXML_CHART_NS}">'
+        + el(
+            "hp:chart",
+            [*head, ("chartIDRef", chart)],
+            obj_placement_xml(o) + caption + comment,
+        )
+        + f"</hp:case><hp:default>{ole}</hp:default></hp:switch>"
+    )
+
+
+_OOXML_CHART_NS = "http://www.hancom.co.kr/hwpml/2016/ooxmlchart"
 
 
 def _param_set_xml(name: int, s: dict, tag: str) -> str | None:

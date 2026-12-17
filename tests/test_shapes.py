@@ -186,9 +186,7 @@ def test_both_formats_read_hancom_shapes_alike(pair):
             out.append((s.kind, s.width, s.height, s.line, s.fill, s.text, len(s.children), pl))
         return out
 
-    name, hwp, hwpx = pair
-    if name == "chart":
-        pytest.xfail("an HWP 5 chart reads as its OLE object (#76)")
+    _name, hwp, hwpx = pair
     assert view(pyhangeul.open(hwp)) == view(pyhangeul.open(hwpx))
 
 
@@ -204,11 +202,58 @@ def test_hwpx_charts_are_read_from_their_ooxml_part():
     assert data.series[0].values == (4.3, 2.5, 3.5, 4.5)
 
 
-@pytest.mark.xfail(strict=True, reason="an HWP 5 chart reads as its OLE object (#76)")
-def test_hwp5_charts_are_recognised():
-    d = pyhangeul.open(fixture("chart", "hwp"))
-    (chart,) = d.charts
-    assert chart.kind == "chart" and chart.chart is None
+def test_hwp5_charts_are_read_from_their_ole_storage():
+    """Hancom 2024 stores a chart in HWP 5 as an OLE object whose storage also holds the
+    chart as OOXML (the HWPX part of the same document): read as the chart it is (#76)."""
+    hwp, hwpx = (pyhangeul.open(fixture("chart", f)) for f in ("hwp", "hwpx"))
+    (chart,) = hwp.charts
+    assert (chart.kind, chart.width, chart.height) == ("chart", 32250, 18750)
+    assert chart.chart == hwpx.charts[0].chart
+    assert chart.chart.series[1].values == (2.4, 4.4, 1.8, 2.8)
+
+
+def test_hwp5_old_chart_storage_is_a_chart_without_data():
+    """Older Hancom versions keep only their own chart format (one Contents stream)."""
+    from pyhangeul.hwp5.cfb_writer import Storage, Stream, write_compound_file
+    from pyhangeul.shapes import hwp_ole_chart
+
+    old = write_compound_file(Storage("Root Entry", [Stream("Contents", b"\0" * 64)]))
+    assert hwp_ole_chart(len(old).to_bytes(4, "little") + old) == (True, None)
+    other = write_compound_file(Storage("Root Entry", [Stream("Ole10Native", b"\0" * 64)]))
+    assert hwp_ole_chart(len(other).to_bytes(4, "little") + other) == (False, None)
+    assert hwp_ole_chart(b"not a compound file") == (False, None)
+
+
+def test_hwp5_chart_converts_to_hp_chart_as_hancom_writes_it():
+    """HWP→HWPX: the chart is an hp:switch with hp:chart on a Chart/ part (the OOXML from
+    the OLE storage) and the OLE object as its default, as in Hancom's HWPX (#76)."""
+    import io
+    import zipfile
+
+    from lxml import etree
+
+    from pyhangeul.conversion import convert
+
+    result = convert(fixture("chart", "hwp").read_bytes())
+    ours, hancom = (
+        zipfile.ZipFile(io.BytesIO(result.data)),
+        zipfile.ZipFile(fixture("chart", "hwpx")),
+    )
+    assert ours.read("Chart/chart1.xml") == hancom.read("Chart/chart1.xml")
+
+    def switch(z):
+        root = etree.fromstring(z.read("Contents/section0.xml"))
+        (sw,) = root.iter("{*}switch")
+        return [
+            (etree.QName(e).localname, {k: v for k, v in e.attrib.items() if k != "id"})
+            for e in sw.iter()
+            if etree.QName(e).localname in ("case", "default", "chart", "ole", "sz", "pos")
+        ]
+
+    assert switch(ours) == switch(hancom)
+    doc = pyhangeul.open(result.data)
+    assert doc.validate() == []
+    assert doc.charts[0].chart == pyhangeul.open(fixture("chart", "hwpx")).charts[0].chart
 
 
 def test_chart_parser_handles_titles_literals_and_gaps():

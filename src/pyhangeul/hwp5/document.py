@@ -66,7 +66,8 @@ from ..shapes import (
     DEFAULT_TEXT_MARGIN,
     ChartData,
     ShapeMixin,
-    is_hwp_chart_storage,
+    hwp_ole_chart,
+    parse_ooxml_chart,
 )
 from ..styles import StyleDocumentMixin, StyleMixin, StyleParagraphMixin
 from . import headerfooter as hf
@@ -74,7 +75,6 @@ from . import heads
 from . import picture as pic
 from . import shape as shp
 from . import table as tbl
-from .cfb import CompoundFile
 from .edit import (
     DEFAULT_TAB_DATA,
     FIRST_LINE_FLAGS,
@@ -3228,22 +3228,23 @@ class Hwp5Shape(ShapeMixin, _SubList, _Placed):
             return "chart"
         return k
 
-    def _is_chart(self) -> bool:
+    def _ole_chart(self) -> tuple[bool, bytes | None]:
         rec = self.sc.child(Tag.SHAPE_COMPONENT_OLE)
         if rec is None or len(rec.payload) < 14:
-            return False
-        data = self.doc._ole_bytes(struct.unpack_from("<H", rec.payload, 12)[0])
-        if data is None or len(data) < 8:
-            return False
-        try:  # a 4-byte length, then the OLE compound file
-            return is_hwp_chart_storage(CompoundFile(data[4:]).streams())
-        except Exception:  # not a compound file
-            return False
+            return False, None
+        return hwp_ole_chart(self.doc._ole_bytes(struct.unpack_from("<H", rec.payload, 12)[0]))
+
+    def _is_chart(self) -> bool:
+        return self._ole_chart()[0]
 
     @property
     def chart(self) -> ChartData | None:
-        """Data of a chart: not read from HWP 5 (Hancom's own chart format), always None."""
-        return None
+        """Data of a chart, from the OOXML copy Hancom 2024 keeps in its OLE storage (#76);
+        None for older ones (only Hancom's own chart format)."""
+        if self.kind != "chart":
+            return None
+        xml = self._ole_chart()[1]
+        return parse_ooxml_chart(xml) if xml is not None else None
 
     @property
     def width(self) -> int:

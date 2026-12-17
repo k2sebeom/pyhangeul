@@ -68,6 +68,8 @@ class Context:
     para_ids: list[int]
     bin_ref: Callable[[int], str]
     ole_ref: Callable[[int], str]
+    # the OOXML chart part (``Chart/chartN.xml``) of a chart OLE item, or None (#76)
+    chart_ref: Callable[[int], str | None] = lambda _bin_id: None
     fields: list[tuple[int, int]] = field(default_factory=list)
     master_pages: list[str] = field(default_factory=list)
     tail_masters: list[Group] = field(default_factory=list)

@@ -26,8 +26,6 @@ def hwpx_files() -> list[Path]:
 # what Hancom changes when it opens and saves a fixture again (``summary`` keys for
 # ``independent_open``), with why
 HANCOM_CHANGES: dict[str, tuple[str, ...]] = {
-    # pyhangeul reads the chart in Hancom's HWP save as an OLE object (#76)
-    "chart": ("shapes",),
     # Hancom writes the guide of the emptied field '비움' as its text (untouched again, #74)
     "fields_emptied": ("text", "paragraphs"),
 }
