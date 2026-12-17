@@ -57,6 +57,8 @@ from ..model import (
 from ..page import (
     A4,
     PAGE_NUMBER_POSITIONS,
+    NewNumber,
+    PageHiding,
     PageMargins,
     PageNumber,
     PageSetupMixin,
@@ -1936,6 +1938,31 @@ class HwpxParagraph(te.TextEditMixin, ListParagraphMixin, StyleParagraphMixin):
             )
             for start, begin, end, ends_here in out
         ]
+
+    def _ctrl_items(self, name: str) -> list[Element]:
+        return [
+            m
+            for run in children(self.element, "run")
+            for e in children(run, "ctrl")
+            for m in e
+            if localname(m.tag) == name
+        ]
+
+    @property
+    def new_numbers(self) -> list[NewNumber]:
+        """새 번호로 시작 in this paragraph (``pyhangeul.page.NewNumber``)."""
+        return [
+            NewNumber(e.get("numType", "PAGE"), int(e.get("num", "1")))
+            for e in self._ctrl_items("newNum")
+        ]
+
+    @property
+    def page_hiding(self) -> PageHiding | None:
+        """감추기 in this paragraph: what its page does not show (``pyhangeul.page``)."""
+        for e in self._ctrl_items("pageHiding"):
+            names = ("Header", "Footer", "MasterPage", "Border", "Fill", "PageNum")
+            return PageHiding(*(e.get(f"hide{n}") in ("1", "true") for n in names))
+        return None
 
     @property
     def composes(self) -> list[Compose]:

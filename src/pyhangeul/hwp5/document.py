@@ -53,8 +53,11 @@ from ..model import (
 )
 from ..page import (
     A4,
+    NUMBER_KINDS,
     PAGE_NUMBER_FORMATS,
     PAGE_NUMBER_POSITIONS,
+    NewNumber,
+    PageHiding,
     PageMargins,
     PageNumber,
     PageSetupMixin,
@@ -673,6 +676,7 @@ def _param_string(ctrl_data: Record | None, item_id: int = 0x40000000) -> str:
 
 
 CTRL_COMPOSE = make_ctrl_id("tcps")
+CTRL_NEW_NUMBER, CTRL_PAGE_HIDING = make_ctrl_id("nwno"), make_ctrl_id("pghd")
 _FIELD_KINDS = {make_ctrl_id(k): v for k, v in FIELD_KINDS.items()}
 
 
@@ -1851,6 +1855,25 @@ class Hwp5Paragraph(te.TextEditMixin, ListParagraphMixin, StyleParagraphMixin):
             name = _param_string(ctrl.child(Tag.CTRL_DATA))
             result.append(FieldSpan(kind, name, command, self, start, end, ends_here))
         return result
+
+    @property
+    def new_numbers(self) -> list[NewNumber]:
+        """새 번호로 시작 in this paragraph (``pyhangeul.page.NewNumber``)."""
+        out = []
+        for c in self.controls:
+            if _ctrl_id(c) == CTRL_NEW_NUMBER and len(c.payload) >= 10:
+                attr, start = struct.unpack_from("<IH", c.payload, 4)
+                kind = attr & 0xF
+                out.append(NewNumber(NUMBER_KINDS[kind] if kind < len(NUMBER_KINDS) else "", start))
+        return out
+
+    @property
+    def page_hiding(self) -> PageHiding | None:
+        """감추기 in this paragraph: what its page does not show (``pyhangeul.page``)."""
+        for c in self.controls:
+            if _ctrl_id(c) == CTRL_PAGE_HIDING and len(c.payload) >= 8:
+                return PageHiding.from_bits(struct.unpack_from("<I", c.payload, 4)[0])
+        return None
 
     @property
     def composes(self) -> list[Compose]:

@@ -172,3 +172,34 @@ def check_page(size: PageSize, landscape: bool, m: PageMargins) -> None:
     w, h = (size.height, size.width) if landscape else size
     if m.left + m.right + m.gutter >= w or m.top + m.bottom + m.header + m.footer >= h:
         raise ValueError(f"margins {m} leave no room on a {w}x{h} page")
+
+
+# what a 새 번호로 시작 (new number) restarts, by HWP 5 number; HWPX ``numType``
+NUMBER_KINDS = ("PAGE", "FOOTNOTE", "ENDNOTE", "PICTURE", "TABLE", "EQUATION", "TOTAL_PAGE")
+
+
+@dataclass(frozen=True)
+class NewNumber:
+    """새 번호로 시작 in a paragraph: from its page on, ``kind`` (``"PAGE"``,
+    ``"FOOTNOTE"`` …, HWPX ``numType``) counts from ``start`` (HWP 5 'nwno': ctrl id,
+    attribute UINT32 with the kind in bits 0-3, number UINT16; HWPX ``hp:newNum``)."""
+
+    kind: str
+    start: int
+
+
+@dataclass(frozen=True)
+class PageHiding:
+    """감추기 in a paragraph: what its page does not show (HWP 5 'pghd': ctrl id,
+    attribute UINT32, bits 0-5 in this order; HWPX ``hp:pageHiding`` ``hideHeader`` …)."""
+
+    header: bool = False
+    footer: bool = False
+    master_page: bool = False
+    border: bool = False
+    fill: bool = False
+    page_number: bool = False
+
+    @classmethod
+    def from_bits(cls, bits: int) -> PageHiding:
+        return cls(*(bool(bits >> i & 1) for i in range(6)))

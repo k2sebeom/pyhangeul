@@ -92,6 +92,7 @@ HWPX_TAG = {
     "listBox": "form_object",
     "scrollBar": "form_object",
     "pageHiddenation": "page_hide",
+    "pageHiding": "page_hide",  # what Hancom writes
     "indexmark": "index_mark",
     "hiddenComment": "hidden_comment",
     "textart": "textart",

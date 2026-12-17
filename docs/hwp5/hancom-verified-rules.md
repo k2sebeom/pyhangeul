@@ -87,6 +87,8 @@ pyhangeul은 새 런(`add_run`)을 두 포맷 모두 이 문단 나눔 모양에
 | `CIRCLED_LATIN_CAPITAL` | 한컴이 쓰는 이름. hwpxlib는 `CIRCLED_LATIN_CAPTION`으로 쓴다(읽을 때 둘 다 받는다) |
 | 시작 쪽 번호 | HWP5 `SECTION_DEF` payload 오프셋 20(UINT16, ctrl id 포함), HWPX `hp:startNum@page`. 0은 이어서(hwp2hwpx `Multi_Run`, `field` 쌍에서 3 = 3) |
 | 쪽 나누기 | HWP5 `PARA_HEADER` 나누기 종류 bit 2(4; bit 0 구역, bit 1 다단, bit 3 단), HWPX `hp:p@pageBreak="1"`. 문단 모양의 "문단 앞에서 항상 쪽 나눔"과는 다르다 |
+| 새 번호로 시작 | HWP5 `nwno`: ctrl id, 속성 UINT32(bit 0-3 번호 종류: 0 쪽, 1 각주, 2 미주, 3 그림, 4 표, 5 수식), 번호 UINT16. HWPX `hp:ctrl/hp:newNum num numType="PAGE"`. 그 문단이 놓인 쪽부터 번호가 다시 센다(fixture `page_controls`: 2쪽에 5 → 한컴 PDF 2쪽 `- 5 -`). 한컴 COM: `NewNumber`, `HAutoNum` `NumType`·`NewNumber` (#85) |
+| 감추기 | HWP5 `pghd`: ctrl id, 속성 UINT32(bit 0 머리말, 1 꼬리말, 2 바탕쪽, 3 테두리, 4 배경, 5 쪽 번호). HWPX `hp:ctrl/hp:pageHiding hideHeader hideFooter hideMasterPage hideBorder hideFill hidePageNum`(hwpxlib의 `pageHiddenation`이 아니다). 그 문단이 놓인 쪽에서만 감춘다(fixture `page_controls`: 3쪽 머리말·쪽 번호 → 한컴 PDF 3쪽에 본문만). 한컴 COM: `PageHiding`, `HPageHiding` `Fields`(같은 비트) |
 | 쪽 시작의 줄 캐시 | 한컴은 줄 플래그 bit 0/1(쪽/단의 첫 줄)을 쓰지 않는다(코퍼스 149,780줄 모두 0). 새 쪽에서는 캐시 위치가 되돌아간다: 쪽 나누기 문단 16,452개 중 16,439개가 0, 그 밖의 쪽 시작 27개도 0. pyhangeul은 쪽 나누기 문단의 첫 줄을 0에 두고, 위치를 다시 이을 때 쪽 나누기·0 위치·앞 문단보다 위인 문단에서 멈춘다 |
 | 본문 너비가 바뀔 때 | 단이 하나인 구역은 본문 문단 줄 캐시의 너비를 같은 만큼 바꾸고, 머리말/꼬리말 `LIST_HEADER`의 너비·높이(HWPX `subList@textWidth/textHeight`)를 새 값으로 쓴다 |
 

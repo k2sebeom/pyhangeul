@@ -14,7 +14,7 @@ from .errors import InvalidFileError, PyHangeulError, UnsupportedFileError, Vali
 from .fonts import FontSet, use_fonts
 from .lists import ListMarker, Numbering
 from .model import Align, CharFormat, Emphasis, Fonts, LineSpacing, ParaFormat, Underline
-from .page import PageMargins, PageNumber, PageSize
+from .page import NewNumber, PageHiding, PageMargins, PageNumber, PageSize
 from .placement import Placement
 from .shapes import ChartData, ChartSeries
 
@@ -35,7 +35,9 @@ __all__ = [
     "LineSpacing",
     "ListMarker",
     "Margins",
+    "NewNumber",
     "Numbering",
+    "PageHiding",
     "PageMargins",
     "PageNumber",
     "PageSize",

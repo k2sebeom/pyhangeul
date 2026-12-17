@@ -538,6 +538,24 @@ def _page_setup(h: Hancom) -> None:
     h.type("2쪽")
 
 
+@recipe(
+    "page_controls",
+    "머리말('머리'), 쪽 번호 아래 가운데, 3쪽: 2쪽에 새 쪽 번호 5, 3쪽에 머리말·쪽 번호 감추기",
+)
+def _page_controls(h: Hancom) -> None:
+    h.execute("HeaderFooter", "HHeaderFooter", HeaderFooterStyle=0, HeaderFooterCtrlType=0, Type=0)
+    h.type("머리")
+    h.run("CloseEx")
+    h.execute("PageNumPos", "HPageNumPos", DrawPos=5, NumberFormat=0)
+    h.type("첫 쪽")
+    h.run("BreakPage")
+    h.type("둘째 쪽")
+    h.execute("NewNumber", "HAutoNum", NumType=0, NewNumber=5)
+    h.run("BreakPage")
+    h.type("셋째 쪽")
+    h.execute("PageHiding", "HPageHiding", Fields=0b100001)  # header, page number
+
+
 @recipe("sections", "구역 둘: 첫 구역 A4 세로, 둘째 구역 가로")
 def _sections(h: Hancom) -> None:
     h.type("첫 구역")

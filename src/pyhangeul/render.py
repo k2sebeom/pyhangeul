@@ -679,24 +679,32 @@ class _Html:
         )
         header = self.header_footer(s.headers, f"top:{_pt(m.top)}", m)
         footer = self.header_footer(s.footers, f"bottom:{_pt(m.bottom)}", m)
-        pages, current = [], []
+        # each sheet: its HTML, the page number it restarts from (새 번호로 시작) and what it
+        # hides (감추기); sheets break only at hard page breaks, so a sheet takes the last
+        # new number and every hiding of its paragraphs
+        pages, current, restart, hide = [], [], None, set()
         for p in s.paragraphs:
             if p.page_break and current:
                 current.append(self.note_list("footnote"))
-                pages.append(current)
-                current = []
+                pages.append((current, restart, hide))
+                current, restart, hide = [], None, set()
+            restart = next((n.start for n in reversed(p.new_numbers) if n.kind == "PAGE"), restart)
+            if (h := p.page_hiding) is not None:
+                hide |= {k for k in ("header", "footer", "page_number") if getattr(h, k)}
             current.append(self.paragraph(p))
         current.append(self.note_list("footnote"))
-        pages.append(current)
+        pages.append((current, restart, hide))
         if s.start_page:  # 0 continues from the previous section
             self.page_no = s.start_page - 1
         out = []
         pn = s.page_number  # once: HWP 5 finds it by walking the section's paragraphs
-        for page in pages:
-            self.page_no += 1
-            number = self.page_number(pn, self.page_no, m)
+        for page, restart, hide in pages:
+            self.page_no = restart if restart is not None else self.page_no + 1
+            number = "" if "page_number" in hide else self.page_number(pn, self.page_no, m)
+            top = "" if "header" in hide else header
+            bottom = "" if "footer" in hide else footer
             out.append(
-                f'<div class="page" style="{style}">{header}{footer}{number}\n'
+                f'<div class="page" style="{style}">{top}{bottom}{number}\n'
                 + "\n".join(page)
                 + "\n</div>"
             )
