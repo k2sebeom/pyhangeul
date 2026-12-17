@@ -33,13 +33,18 @@ _MD_SPECIAL = re.compile(r"([\\`*_\[\]<>|~])")
 _IMAGE_TYPES = {"png": "png", "jpg": "jpeg", "jpeg": "jpeg", "gif": "gif", "bmp": "bmp"}
 
 
+def _shown(cap) -> bool:
+    """A caption with something to draw: text, or an object (a legend table, #83)."""
+    return cap is not None and (bool(cap.text.strip()) or any(q.objects for q in cap.paragraphs))
+
+
 def _inline(o) -> bool:
     """An equation treated as a character and without a caption: drawn in the text, where
     it sits (one with a caption is a block, as other objects)."""
     if not type(o).__name__.endswith("Equation") or o.offset is None:
         return False
     cap = o.caption
-    return o.placement.treat_as_char and (cap is None or not cap.text.strip())
+    return o.placement.treat_as_char and not _shown(cap)
 
 
 def _objects(p) -> list:
@@ -766,7 +771,7 @@ class _Html:
         else:
             body = self.shape(o)
         cap = o.caption
-        if cap is None or not cap.text.strip():
+        if not _shown(cap):
             return body
         flow = "column-reverse" if cap.side in ("top", "left") else "column"
         inner = self.paragraphs(cap.paragraphs)
@@ -825,7 +830,7 @@ class _Html:
             rows.setdefault(c.row, []).append(c)
         out = [f'<table class="t" style="width:{_pt(sum(widths))}">']
         cap = t.caption
-        if cap is not None and cap.text.strip():
+        if _shown(cap):
             side = "top" if cap.side in ("top", "left") else "bottom"
             out.append(
                 f'<caption style="caption-side:{side}">{self.paragraphs(cap.paragraphs)}</caption>'

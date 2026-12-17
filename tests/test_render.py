@@ -215,6 +215,20 @@ def test_hancom_notes_and_captions_render(fmt):
 
 
 @pytest.mark.parametrize("fmt", FORMATS)
+def test_table_in_a_caption_without_text_is_drawn(fmt):
+    """A caption holding only a table (a legend) is drawn with it (#83)."""
+    d = pyhangeul.open(fixture("caption_table", fmt))
+    outer = d.tables[0]
+    assert not outer.caption.text.strip()
+    assert [t.cols for p in outer.caption.paragraphs for t in p.tables] == [2]
+    page = lxml.html.fromstring(d.to_html())
+    caption = page.xpath("//table[@class='t']/caption")[0]
+    assert [td.text_content() for td in caption.xpath(".//td")] == ["범례 가", "범례 나"]
+    md = d.to_markdown()
+    assert md.index("| 가 | 나 |") < md.index("| 범례 가 | 범례 나 |")  # below its table
+
+
+@pytest.mark.parametrize("fmt", FORMATS)
 def test_objects_in_merged_table_cells_are_kept(fmt):
     """A merged table is HTML in Markdown; text boxes and pictures in its cells stay (#46)."""
     d = pyhangeul.new(fmt)

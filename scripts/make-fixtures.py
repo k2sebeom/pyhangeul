@@ -369,6 +369,20 @@ def _captions(h: Hancom) -> None:
     leave_object(h)
 
 
+@recipe("caption_table", "아래 캡션에 글 없이 범례 1x2 표('범례 가', '범례 나')만 든 2x2 표")
+def _caption_table(h: Hancom) -> None:
+    table(h, 2, 2, ["가", "나", "다", "라"])
+    h.app.SetPosBySet(tables(h)[0].GetAnchorPos(0))
+    h.app.FindCtrl()
+    h.run("ShapeObjAttachCaption")
+    h.run("MoveListBegin", "MoveSelListEnd", "Delete")  # no "표 1": the table alone (#83)
+    h.execute("TableCreate", "HTableCreation", Rows=1, Cols=2, WidthType=0, HeightType=0)
+    h.type("범례 가")
+    h.run("TableRightCell")
+    h.type("범례 나")
+    leave_object(h)
+
+
 @recipe("shapes", "글상자('상자 글'), 사각형, 선, 타원: 모두 글자처럼 취급, 80 x 40 mm 안팎")
 def _shapes(h: Hancom) -> None:
     h.type("도형 앞\n")
