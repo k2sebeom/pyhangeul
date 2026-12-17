@@ -777,6 +777,8 @@ class HwpxField(FieldBase):
 
     @value.setter
     def value(self, text: str) -> None:
+        if text:
+            te.check_text(str(text), "value")
         ctrl, end = self.begin.getparent(), self._end()
         if end is None:
             raise ValueError(f"field {self.name!r} has no end mark")
@@ -981,6 +983,7 @@ class HwpxDocument(
         return posixpath.splitext(item.href)[1].lstrip("."), self.pkg.read(item.href)
 
     def replace(self, old: str, new: str) -> int:
+        te.check_text(new, "new")
         if not old:
             raise ValueError("old must not be empty")
         return sum(p.replace(old, new) for p in list(self.iter_paragraphs()))
@@ -1081,6 +1084,7 @@ class HwpxSection(PageSetupMixin):
         return self.paragraphs[-1].insert_paragraph_after().add_picture(image, **kw)
 
     def add_textbox(self, text: str = "", **kw) -> HwpxShape:
+        te.check_text(text)
         return self.paragraphs[-1].insert_paragraph_after().add_textbox(text, **kw)
 
     def add_rect(self, width: int, height: int, **kw) -> HwpxShape:
@@ -1309,6 +1313,7 @@ class HwpxRun:
 
     @text.setter
     def text(self, value: str) -> None:
+        te.check_text(value)
         for t in children(self.element, "t"):
             self.element.remove(t)
         if value:
@@ -1450,6 +1455,7 @@ class HwpxParagraph(te.TextEditMixin, ListParagraphMixin, StyleParagraphMixin):
     def text(self, value: str) -> None:
         """Replace the text. Objects in the runs (section definition, tables, pictures,
         controls …) are kept; the text goes into the first run that held text."""
+        te.check_text(value)
         runs = children(self.element, "run")
         if not runs:
             runs = [self._new_run(self._base_char_pr())]
@@ -1466,6 +1472,7 @@ class HwpxParagraph(te.TextEditMixin, ListParagraphMixin, StyleParagraphMixin):
     def add_run(self, text: str, **fmt) -> HwpxRun:
         """Append a run. Like HWP 5, it starts from the paragraph break's character shape,
         not from the shape of the run before it; the break keeps that shape."""
+        te.check_text(text)
         base = self._break_char_pr()
         cs = self.doc.header.derive_char_pr(base, **fmt) if fmt else base
         had_break_run = self._break_run() is not None
@@ -1584,6 +1591,7 @@ class HwpxParagraph(te.TextEditMixin, ListParagraphMixin, StyleParagraphMixin):
         return self._new_paragraph(text, fmt, before=True)
 
     def _new_paragraph(self, text: str, fmt: dict, *, before: bool) -> HwpxParagraph:
+        te.check_text(text)
         takes_definition = before and any(
             localname(e.tag) == "secPr" for r in children(self.element, "run") for e in r
         )
@@ -1846,6 +1854,7 @@ class HwpxParagraph(te.TextEditMixin, ListParagraphMixin, StyleParagraphMixin):
         placement: Placement | None = None,
     ) -> HwpxShape:
         """Append a text box (see the HWP 5 version)."""
+        te.check_text(text)
         if vertical_align not in hwpx_shape.VALIGNS:
             raise ValueError(f"vertical_align must be one of {tuple(hwpx_shape.VALIGNS)}")
         header = self.doc.header
@@ -2015,6 +2024,7 @@ class HwpxParagraph(te.TextEditMixin, ListParagraphMixin, StyleParagraphMixin):
 
     def add_header_footer(self, text: str = "", *, footer: bool, page="both") -> HwpxHeaderFooter:
         """Define a header (or footer) here, after the section/column definitions."""
+        te.check_text(text)
         page = PageType.coerce(page)
         kind = "footer" if footer else "header"
         if any(x.is_footer == footer and x.page is page for x in self.headers_footers):
@@ -2231,6 +2241,7 @@ class _SubList:
     @text.setter
     def text(self, value: str) -> None:
         """Set the text; each line becomes a paragraph (the first one's format is kept)."""
+        te.check_text(value)
         lines = value.replace("\r\n", "\n").split("\n")
         paras = self.paragraphs
         for p in paras[1:]:

@@ -20,6 +20,25 @@ from dataclasses import dataclass
 OBJECT_MARK = "\ufffc"
 
 
+def check_text(value, name: str = "text"):
+    """``value`` if it is text a document can hold, checked before anything is changed.
+
+    TypeError when it is not a ``str`` (``None`` passes: no text); ValueError when it holds a
+    surrogate code point (``"\\udc80"``, as ``errors="surrogateescape"`` decodes a stray byte),
+    which neither UTF-16 (HWP 5) nor UTF-8 (HWPX) can store."""
+    if value is None:
+        return value
+    if not isinstance(value, str):
+        raise TypeError(f"{name} must be a str, not {type(value).__name__}")
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError as e:
+        raise ValueError(
+            f"{name} contains a lone surrogate U+{ord(value[e.start]):04X} at {e.start}"
+        ) from None
+    return value
+
+
 @dataclass
 class Text:
     text: str
@@ -131,6 +150,8 @@ class TextEditMixin:
         (new text takes the format of the run where its range starts)."""
         if not edits:
             return
+        for _, _, new in edits:
+            check_text(new, "new")
         state, pieces = self._pieces()
         apply(pieces, edits)
         self._write_pieces(state, pieces)
@@ -138,6 +159,7 @@ class TextEditMixin:
     def replace(self, old: str, new: str) -> int:
         """Replace ``old`` with ``new``, also where ``old`` spans runs with different formats
         (the new text takes the format of the first run). Returns the count."""
+        check_text(new, "new")
         if not old:
             raise ValueError("old must not be empty")
         state, pieces = self._pieces()

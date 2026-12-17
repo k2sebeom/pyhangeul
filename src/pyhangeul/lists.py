@@ -16,6 +16,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import NamedTuple
 
+from ._textedit import check_text
 from .page import PAGE_NUMBER_FORMATS as NUMBER_STYLES
 
 LEVELS = 7  # levels a numbering has in the templates (Hancom 2014+ writes 10)
@@ -86,7 +87,7 @@ def check_bullet(char: str | None) -> str | None:
         return None
     if not isinstance(char, str) or len(char) != 1:
         raise ValueError(f"a bullet is one character, not {char!r}")
-    return char
+    return check_text(char, "bullet")
 
 
 def split_list_keywords(fmt: dict) -> tuple[dict, str | None, Numbering | None, bool]:

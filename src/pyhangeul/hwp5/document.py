@@ -777,6 +777,8 @@ class Hwp5Field(FieldBase):
 
     @value.setter
     def value(self, text: str) -> None:
+        if text:
+            te.check_text(str(text), "value")
         tokens = self.para._tokens()
         start, end = self._span(tokens)
         if end is None:
@@ -1016,6 +1018,7 @@ class Hwp5Document(
 
     def replace(self, old: str, new: str) -> int:
         """Replace ``old`` with ``new`` everywhere (within runs); returns the count."""
+        te.check_text(new, "new")
         if not old:
             raise ValueError("old must not be empty")
         return sum(p.replace(old, new) for p in list(self.iter_paragraphs()))
@@ -1196,6 +1199,7 @@ class Hwp5Section(PageSetupMixin):
         return p.add_picture(image, **kw)
 
     def add_textbox(self, text: str = "", **kw) -> Hwp5Shape:
+        te.check_text(text)
         return self.paragraphs[-1].insert_paragraph_after().add_textbox(text, **kw)
 
     def add_rect(self, width: int, height: int, **kw) -> Hwp5Shape:
@@ -1411,6 +1415,7 @@ class Hwp5Run:
 
     @text.setter
     def text(self, value: str) -> None:
+        te.check_text(value)
         tokens = self.paragraph._tokens()
         a, b = self._range(tokens)
         cs = tokens[a].cs
@@ -1497,6 +1502,7 @@ class Hwp5Paragraph(te.TextEditMixin, ListParagraphMixin, StyleParagraphMixin):
     def text(self, value: str) -> None:
         """Replace the text. Objects anchored in the paragraph (tables, pictures, section
         definitions, fields …) are kept, in order, before the new text."""
+        te.check_text(value)
         tokens = self._tokens()
         end_cs = tokens[-1].cs if tokens else 0
         text_cs = next((t.cs for t in tokens if t.is_text), end_cs)
@@ -1604,6 +1610,7 @@ class Hwp5Paragraph(te.TextEditMixin, ListParagraphMixin, StyleParagraphMixin):
         return self.doc.docinfo.char_format(cs)
 
     def add_run(self, text: str, **fmt) -> Hwp5Run:
+        te.check_text(text)
         tokens = self._tokens()
         end = tokens.pop() if tokens and tokens[-1].code == PARA_BREAK else None
         # New runs start from the paragraph's base shape (the one on its paragraph break),
@@ -1738,6 +1745,7 @@ class Hwp5Paragraph(te.TextEditMixin, ListParagraphMixin, StyleParagraphMixin):
         ``border`` is the outline (None: no line), ``fill`` a background colour, ``margin``
         the inner margin on every side, ``vertical_align`` "top", "center" or "bottom".
         """
+        te.check_text(text)
         if vertical_align not in shp.VALIGNS:
             raise ValueError(f"vertical_align must be one of {shp.VALIGNS}")
         info = self.doc.docinfo
@@ -1916,6 +1924,7 @@ class Hwp5Paragraph(te.TextEditMixin, ListParagraphMixin, StyleParagraphMixin):
 
     def add_header_footer(self, text: str = "", *, footer: bool, page="both") -> Hwp5HeaderFooter:
         """Define a header (or footer) here, after the section/column definitions."""
+        te.check_text(text)
         page = PageType.coerce(page)
         kind = "footer" if footer else "header"
         if any(x.is_footer == footer and x.page is page for x in self.headers_footers):
@@ -2004,7 +2013,11 @@ class Hwp5Paragraph(te.TextEditMixin, ListParagraphMixin, StyleParagraphMixin):
         """A new paragraph after this one, in its style. ``fmt`` may mix character format
         (``bold=True``) and paragraph format (``align="center"``) keywords;
         ``page_break=True`` starts it on a new page; ``bullet="-"`` / ``numbering=0`` (a level or
-        a ``Numbering``) give it a head, ``bullet=None`` drops the one it would inherit."""
+        a ``Numbering``) give it a head, ``bullet=None`` drops the one it would inherit.
+
+        Like every method that takes text, it raises TypeError when ``text`` is not a ``str``
+        and ValueError when it holds a lone surrogate (``"\\udc80"``), before anything
+        changes."""
         return self._new_paragraph(text, fmt, before=False)
 
     def insert_paragraph_before(self, text: str = "", **fmt) -> Hwp5Paragraph:
@@ -2016,6 +2029,7 @@ class Hwp5Paragraph(te.TextEditMixin, ListParagraphMixin, StyleParagraphMixin):
         return self._new_paragraph(text, fmt, before=True)
 
     def _new_paragraph(self, text: str, fmt: dict, *, before: bool) -> Hwp5Paragraph:
+        te.check_text(text)
         if self.container is None:
             raise ValueError("this paragraph is not in an editable list")
         takes_definition = before and any(_ctrl_id(c) == CTRL_SECTION for c in self.controls)
@@ -2388,6 +2402,7 @@ class _SubList:
     @text.setter
     def text(self, value: str) -> None:
         """Set the text; each line becomes a paragraph (the first one's format is kept)."""
+        te.check_text(value)
         lines = value.replace("\r\n", "\n").split("\n")
         paras = self.paragraphs
         first = paras[0]

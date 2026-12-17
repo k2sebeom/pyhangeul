@@ -34,7 +34,7 @@ from __future__ import annotations
 import re
 from collections.abc import Iterator
 
-from ._textedit import OBJECT_MARK
+from ._textedit import OBJECT_MARK, check_text
 
 # Unchecked → checked box symbols, as forms write them.
 QUOTES = {'"': '"', "“": "”", "‘": "’", "'": "'", "「": "」", "『": "』"}
@@ -252,7 +252,7 @@ class Form:
         cells hold the term, ``near`` picks the one holding (or else closest to a cell
         holding) that text, e.g. ``near="검토자"``. ``tail`` also replaces a text following
         the term (``tail="직위(직급) 서명"``). KeyError when no cell holds it."""
-        value = str(value)
+        value = check_text(str(value), "value")
         found = [
             (c, spans) for c in self._cells() if (spans := _term_spans(c, term, tail, whole=True))
         ]
@@ -330,7 +330,7 @@ class Form:
         return p.flat_text[a:b]
 
     def __setitem__(self, label: str, value: str) -> None:
-        value = str(value)
+        value = check_text(str(value), "value")
         if self.style == "gongmun" and self._put_gongmun(label, value):
             return
         if label in self.doc.fields:
