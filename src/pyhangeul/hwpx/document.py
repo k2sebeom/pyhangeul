@@ -24,6 +24,7 @@ from .._tables import (
 )
 from .._xml import Element, child, children, localname
 from ..borders import Border, BorderFill, Borders, Margins
+from ..compose import Compose
 from ..errors import UnsupportedFileError
 from ..fields import FieldDocumentMixin, FieldSpan
 from ..forms import FieldBase, FormDocumentMixin, parse_guide
@@ -1935,6 +1936,26 @@ class HwpxParagraph(te.TextEditMixin, ListParagraphMixin, StyleParagraphMixin):
             )
             for start, begin, end, ends_here in out
         ]
+
+    @property
+    def composes(self) -> list[Compose]:
+        """글자 겹치기 in this paragraph, in text order (``pyhangeul.compose``)."""
+        out, pos = [], 0
+        for run in children(self.element, "run"):
+            for e in run:
+                name = localname(e.tag)
+                if name == "t":
+                    pos += len(_t_text(e))
+                elif name == "compose":
+                    out.append(
+                        Compose(
+                            e.get("composeText", ""),
+                            e.get("circleType", "CHAR"),
+                            e.get("composeType") == "OVERLAP",
+                            pos,
+                        )
+                    )
+        return out
 
     @property
     def notes(self) -> list[HwpxNote]:

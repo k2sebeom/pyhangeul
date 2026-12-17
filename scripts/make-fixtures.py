@@ -394,6 +394,28 @@ def _formula(h: Hancom) -> None:
     leave_object(h)
 
 
+@recipe(
+    "compose",
+    "글자 겹치기 다섯: 원 '21', 원 '가', 반전 원 '3', 삼각형 '가', 모양 없이 겹친"
+    " 한컴 반원 숫자 U+F028A U+F0294(㉒로 보인다)",
+)
+def _compose(h: Hancom) -> None:
+    # CircleType: 0 none (letters overlapped), 1 circle, 2 reversed circle, 5 triangle
+    for label, chars, circle, overlap in (
+        ("원 21: ", "21", 1, 0),
+        ("원 가: ", "가", 1, 0),
+        ("반전 3: ", "3", 2, 0),
+        ("삼각 가: ", "가", 5, 0),
+        ("반원 22: ", "\U000f028a\U000f0294", 0, 1),
+    ):
+        h.type(label)
+        h.execute(
+            "ComposeChars", "HChCompose", Chars=chars, CircleType=circle, CharSize=-3,
+            CheckCompose=overlap,
+        )  # fmt: skip
+        h.type(" 뒤\n")
+
+
 @recipe("caption_table", "아래 캡션에 글 없이 범례 1x2 표('범례 가', '범례 나')만 든 2x2 표")
 def _caption_table(h: Hancom) -> None:
     table(h, 2, 2, ["가", "나", "다", "라"])

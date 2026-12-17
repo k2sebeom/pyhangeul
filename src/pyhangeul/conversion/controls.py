@@ -7,6 +7,8 @@ from __future__ import annotations
 import re
 import struct
 
+from ..compose import SHAPES as COMPOSE_SHAPES
+from ..compose import hwpx_chars
 from ..hwp5.records import Record
 from ..hwp5.tags import Tag
 from ._util import (
@@ -523,13 +525,6 @@ PAGE_NUM_POS = (
     "BOTTOM_RIGHT", "OUTSIDE_TOP", "OUTSIDE_BOTTOM", "INSIDE_TOP", "INSIDE_BOTTOM",
 )  # fmt: skip
 PAGE_STARTS = ("BOTH", "EVEN", "ODD")
-COMPOSE_CIRCLES = (
-    "CHAR", "SHAPE_CIRCLE", "SHAPE_REVERSAL_CIRCLE", "SHAPE_RECTANGLE",
-    "SHAPE_REVERSAL_RECTANGLE", "SHAPE_TRIANGLE", "SHAPE_REVERSAL_TIRANGLE", "SHAPE_LIGHT",
-    "SHAPE_RHOMBUS", "SHAPE_REVERSAL_RHOMBUS", "SHAPE_ROUNDED_RECTANGLE",
-    "SHAPE_EMPTY_CIRCULATE_TRIANGLE", "SHAPE_THIN_CIRCULATE_TRIANGLE",
-    "SHAPE_THICK_CIRCULATE_TRIANGLE",
-)  # fmt: skip
 DUTMAL_POS = ("TOP", "BOTTOM", "CENTER")
 DUTMAL_ALIGN = ("JUSTIFY", "LEFT", "RIGHT", "CENTER", "DISTRIBUTE", "DISTRIBUTE_SPACE")
 
@@ -557,28 +552,6 @@ def _sub_list_xml(node: Record, ctx: Context, sized: bool) -> str:
             "hasNumRef": c.u8(),
         }
     return el("hp:subList", sub_list_attrs(g.head.payload, extra), paragraphs_xml(g.paras, ctx))
-
-
-def _compose_digits(text: str) -> str:
-    """Circled digits in a shape-enclosed compose are written as plain digits."""
-    out = []
-    for c in text:
-        code = ord(c)
-        if 0x2460 <= code <= 0x2473:
-            out.append(str(code - 0x245F))
-        elif code == 0x24EA:
-            out.append("0")
-        else:
-            return text
-    return "".join(out) or text
-
-
-def _compose_text(text: str, circle: int) -> str:
-    """HWP 5 stores the enclosing shape glyph (or a full-width space) as the first letter;
-    Hancom leaves it out of ``composeText`` (hwp2hwpx pair ``compose``)."""
-    if circle or text.startswith("\u3000"):
-        text = text[1:]
-    return _compose_digits(text) if circle else text
 
 
 def other_control_xml(cid: str, node: Record, ctx: Context) -> CtrlXml | None:
@@ -689,11 +662,11 @@ def other_control_xml(cid: str, node: Record, ctx: Context) -> CtrlXml | None:
             el(
                 "hp:compose",
                 [
-                    ("circleType", pick(COMPOSE_CIRCLES, circle)),
+                    ("circleType", pick(COMPOSE_SHAPES, circle)),
                     ("charSz", size),
                     ("composeType", "OVERLAP" if expansion else "SPREAD"),
                     ("charPrCnt", len(ids)),
-                    ("composeText", _compose_text(text, circle)),
+                    ("composeText", hwpx_chars(text, circle)),
                 ],
                 "".join(el("hp:charPr", [("prIDRef", x)]) for x in ids),
             ),

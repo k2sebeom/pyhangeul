@@ -23,6 +23,7 @@ import os
 import re
 from pathlib import Path
 
+from .compose import Compose
 from .fonts import SLOT_RANGES
 from .lists import format_number
 from .model import Align, Underline
@@ -51,11 +52,17 @@ def _objects(p) -> list:
     return [o for o in p.objects if not _inline(o)]
 
 
+def _is_compose(x) -> bool:
+    return isinstance(x, Compose)
+
+
 def _pieces(p):
-    """``p``'s runs as ``(run, text)``, split where a footnote/endnote reference or an
-    inline equation sits, with ``(None, note or equation)`` there (one in a paragraph
-    without text comes last)."""
-    notes = sorted([*p.notes, *(o for o in p.objects if _inline(o))], key=lambda n: n.offset)
+    """``p``'s runs as ``(run, text)``, split where a footnote/endnote reference, an inline
+    equation or a 글자 겹치기 sits, with ``(None, it)`` there (one in a paragraph without
+    text comes last)."""
+    notes = sorted(
+        [*p.notes, *(o for o in p.objects if _inline(o)), *p.composes], key=lambda n: n.offset
+    )
     i = pos = 0
     for run in p.runs:
         t = run.text
@@ -296,6 +303,9 @@ class _Markdown:
     def runs(self, p) -> str:
         parts = []
         for run, t, target in _linked_pieces(p):
+            if run is None and _is_compose(t):
+                parts.append((target, _md_escape(t.text)))
+                continue
             if run is None:
                 is_note = not type(t).__name__.endswith("Equation")
                 ref = f"[^{self.notes.label(t)}]" if is_note else _code_span(t.script)
@@ -449,6 +459,8 @@ class _Markdown:
                 target,
                 html.escape(t)
                 if run is not None
+                else html.escape(t.text)
+                if _is_compose(t)
                 else _html_code(t.script)
                 if type(t).__name__.endswith("Equation")
                 else self.html_note_ref(t),
@@ -789,6 +801,9 @@ class _Html:
     def runs(self, p) -> str:
         out = []
         for run, text, target in _linked_pieces(p):
+            if run is None and _is_compose(text):
+                out.append((target, f'<span class="compose">{html.escape(text.text)}</span>'))
+                continue
             if run is None and type(text).__name__.endswith("Equation"):
                 out.append((target, self.equation(text)))
                 continue

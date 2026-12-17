@@ -208,6 +208,28 @@ pyhangeul은 원본 크기 = 현재 크기로 만들어 변환 행렬을 모두 
 | 값 쓰기 | 시작과 끝 사이의 글을 지우고 새 글을 시작 표시 바로 뒤에 넣는다. 사이에 있던 다른 필드 표시는 남긴다. 새 글은 필드 안 첫 글의 글자 모양(없거나 손대지 않은 필드면 시작 표시의 것), 안내문의 빈 런은 지운다. 필드를 손댄 것으로 표시한다. 비울 때도 그렇다: 한컴의 `PutFieldText(이름, "")`가 글 없이 `dirty="1"`로 남긴다(fixture `fields_emptied`의 `비움`) |
 | 검증기 | HWPX `fieldEnd`는 앞서 시작한 `fieldBegin`을 가리키고, HWP5 끝 문자는 앞선 시작보다 많지 않다(코퍼스 1569개 통과) |
 
+## 다른 필드(하이퍼링크·계산식 …)
+
+누름틀과 같은 시작·끝 표시에 ctrl id만 다르다(`pyhangeul.fields`, fixture `hyperlinks`, `formula`, #82, #86).
+
+| 항목 | 값 |
+|---|---|
+| 종류 | HWP5 ctrl id ↔ HWPX `type`: `%hlk` HYPERLINK, `%fmu` FORMULA, `%dte` DATE, `%xrf` CROSSREF … (`fields.FIELD_KINDS`). 명령 문자열은 두 형식에서 같다(HWP5 `CTRL_HEADER`, HWPX `stringParam name="Command"`) |
+| 하이퍼링크 | 명령 `대상;종류;대상 종류;여는 방식;`(`;`는 `\;`로 적는다). 종류 1 = URL(`HWPHYPERLINK_TYPE_URL`), 2 = 전자우편(대상이 `mailto:…`), 0 = 한글 문서. HWPX는 `Path`·`Category` … 매개변수도 따로 쓴다. 링크 글은 한컴 기본 링크 글자 모양(파랑, 밑줄) |
+| 계산식 | 명령 `식??결과 형식;;마지막 결과`(`=SUM(A1:B1)??%g;;3`; 천 단위 쉼표는 `%g,`). 필드 안의 글이 결과다. 한컴 COM: `TableFormula`, 매개변수 묶음 `HFieldCtrl` `Command` |
+| 메모 | 한컴 2024의 HWP5 메모는 `%%me`가 아니라 `%unk`에 명령 `MEMO/…`다. HWPX는 `type="MEMO"`(fixture `memo`) |
+
+## 글자 겹치기
+
+fixture `compose`(#84). HWPX `hp:run/hp:compose circleType composeType composeText`, HWP5 `tcps` `CTRL_HEADER`:
+ctrl id, 글 HWPString, 모양 BYTE(`compose.SHAPES` 순서, 0 = 모양 없음 CHAR), 크기 INT8, 겹침 BYTE(1 = OVERLAP), 글자 모양 개수 BYTE와 id UINT32 ….
+
+| 항목 | 값 |
+|---|---|
+| HWP5 글 | 한컴이 HWPX `composeText`와 다르게 쓴다. 원 안 숫자 `21` → 반원 숫자 두 글자 `U+F028A U+F0293`; 원 안 `가` → `◯가`, 삼각형 → `△가`(모양 글리프가 앞에); 반전 원 안 `3` → `❸` 한 글자; 모양 없음 → 입력한 글 그대로 |
+| 반원 숫자 | 한컴 PUA: `U+F0288`+d는 숫자 d를 담은 빈 원의 왼쪽 반, `U+F0292`+d 오른쪽 반, `U+F029C`/`U+F02A6`은 같은 것의 채운 원. 왼쪽 반과 오른쪽 반을 겹치면 두 자리 원 숫자(`F028A`+`F0293` = ㉑). 한컴 2024로 `F0280`–`F02AF`를 `F028A`와 겹쳐 PDF로 저장해 보고 확인했다(`F0280`–`F0287`은 검은 네모 안 한자 日月火水木金土). 공문서는 ⑳ 다음 원 숫자를 문자표에서 골라 이렇게 쓴다(모양 없음, 겹침) |
+| 내보내기 | 한컴의 텍스트 저장(`GetTextFile`)은 글자 겹치기를 빼고, HTML 저장은 `????`로 쓴다. pyhangeul의 `to_markdown`·`to_html`은 대응하는 유니코드 문자(㉑, ㉮, ❸ …)로, 없으면 글자를 차례로 쓴다 |
+
 ## 스타일
 
 | 항목 | 값 |

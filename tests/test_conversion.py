@@ -13,9 +13,9 @@ from lxml import etree
 
 import pyhangeul
 from pyhangeul import PageNumber, Placement
+from pyhangeul.compose import hwpx_chars as _compose_text
 from pyhangeul.conversion import Conversion, convert, hwp5_to_hwpx
 from pyhangeul.conversion._util import BORDER_TYPES, color
-from pyhangeul.conversion.controls import _compose_text
 from pyhangeul.conversion.shapes import f32
 from pyhangeul.errors import PyHangeulError, UnsupportedFileError
 from pyhangeul.hwp5.file import Hwp5File

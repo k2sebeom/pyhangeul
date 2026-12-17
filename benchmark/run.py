@@ -77,7 +77,6 @@ NOT_MODELLED = {
     "new_number",
     "auto_number",
     "bookmark",
-    "compose",
     "dutmal",
     "page_hide",
     "index_mark",
@@ -177,6 +176,7 @@ def model_counts(doc, md: str, page_html: str) -> dict[str, dict[str, int]]:
                 1 for f in doc.iter_field_spans() if f.kind not in ("CLICK_HERE", "HYPERLINK")
             )
         },
+        "compose": {"model": sum(len(p.composes) for p in doc.iter_paragraphs())},
         "equation": {"model": len(re.findall(r"(?<!`)`[^`\n]+`(?!`)", md))},
         "page_number": {"model": sum(1 for s in doc.sections if s.page_number)},
     }

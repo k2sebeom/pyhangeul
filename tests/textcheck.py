@@ -27,6 +27,11 @@ from lxml import etree
 HP = "http://www.hancom.co.kr/hwpml/2011/paragraph"
 
 
+# where a 글자 겹치기 sits (HWP 5 code 23 is also 덧말): the Markdown writes it as a
+# character (㉑ …) or nothing, so it matches up to a few characters there (#84)
+OBJECT = "\ufffc"
+
+
 @dataclass(frozen=True)
 class SourceParagraph:
     text: str
@@ -80,6 +85,8 @@ def _hwpx_paragraph(p, out: list[SourceParagraph], depth: int) -> None:
             name = _local(e.tag)
             if name == "t":
                 parts.append(_t_text(e))
+            elif name == "compose":
+                parts.append(OBJECT)
             else:
                 nested.append(e)
     out.append(SourceParagraph("".join(parts), depth == 0))
@@ -112,7 +119,7 @@ _PARA_HEADER, _PARA_TEXT, _CTRL_HEADER = _BEGIN + 50, _BEGIN + 51, _BEGIN + 55
 _HWP5_SKIP = {int.from_bytes(n, "big") for n in (b"head", b"foot", b"tcmt", b"secd")}
 # extended and inline control characters take 8 code units; the rest 1 (spec §4.3.1)
 _WIDE = {1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23}
-_VISIBLE = {9: "\t", 10: "\n", 24: "\u00ad", 30: " ", 31: " "}
+_VISIBLE = {9: "\t", 10: "\n", 23: OBJECT, 24: "\u00ad", 30: " ", 31: " "}
 
 
 @dataclass
@@ -256,20 +263,29 @@ def missing(paragraphs: list[SourceParagraph], md: str, *, min_len: int = 1) -> 
     pos = 0
     for p in paragraphs:
         n = normalize(p.text)
-        if len(n) < min_len:
+        if len(n.replace(OBJECT, "")) < min_len:
             continue
         if p.top:
-            at = flat.find(n, pos)
-            if at >= 0:
-                pos = at + len(n)
+            end = _find(flat, n, pos)
+            if end is not None:
+                pos = end
                 continue
-            if n in flat:
+            if _find(flat, n, 0) is not None:
                 order.append(p.text)
             else:
                 lost.append(p.text)
-        elif n not in flat:
+        elif _find(flat, n, 0) is None:
             lost.append(p.text)
     return Report(lost, order)
+
+
+def _find(flat: str, n: str, pos: int) -> int | None:
+    """Where ``n`` ends in ``flat`` from ``pos`` (``OBJECT`` matching 0-4 characters)."""
+    if OBJECT not in n:
+        at = flat.find(n, pos)
+        return at + len(n) if at >= 0 else None
+    m = re.compile(".{0,4}?".join(map(re.escape, n.split(OBJECT))), re.S).search(flat, pos)
+    return m.end() if m else None
 
 
 # -- objects ------------------------------------------------------------------------------

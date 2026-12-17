@@ -20,6 +20,8 @@ from .._tables import (
     table_layout,
 )
 from ..borders import Border, BorderFill, Borders, Margins
+from ..compose import SHAPES as COMPOSE_SHAPES
+from ..compose import Compose, hwpx_chars
 from ..fields import FIELD_KINDS, FieldDocumentMixin, FieldSpan
 from ..forms import FieldBase, FormDocumentMixin, parse_guide
 from ..lists import (
@@ -670,6 +672,7 @@ def _param_string(ctrl_data: Record | None, item_id: int = 0x40000000) -> str:
     return ""
 
 
+CTRL_COMPOSE = make_ctrl_id("tcps")
 _FIELD_KINDS = {make_ctrl_id(k): v for k, v in FIELD_KINDS.items()}
 
 
@@ -1848,6 +1851,31 @@ class Hwp5Paragraph(te.TextEditMixin, ListParagraphMixin, StyleParagraphMixin):
             name = _param_string(ctrl.child(Tag.CTRL_DATA))
             result.append(FieldSpan(kind, name, command, self, start, end, ends_here))
         return result
+
+    @property
+    def composes(self) -> list[Compose]:
+        """글자 겹치기 in this paragraph, in text order (``pyhangeul.compose``): a 'tcps'
+        CTRL_HEADER holds the text (HWPString), the shape BYTE, the size INT8 and the
+        overlap BYTE."""
+        out, pos = [], 0
+        for t in self._tokens():
+            if t.ctrl is not None and _ctrl_id(t.ctrl) == CTRL_COMPOSE:
+                data = t.ctrl.payload
+                if len(data) >= 6:
+                    (n,) = struct.unpack_from("<H", data, 4)
+                    text = data[6 : 6 + 2 * n].decode("utf-16-le", "surrogatepass")
+                    rest = data[6 + 2 * n : 6 + 2 * n + 3]
+                    shape = rest[0] if rest else 0
+                    out.append(
+                        Compose(
+                            hwpx_chars(text, shape),
+                            COMPOSE_SHAPES[shape] if shape < len(COMPOSE_SHAPES) else "CHAR",
+                            len(rest) >= 3 and bool(rest[2]),
+                            pos,
+                        )
+                    )
+            pos += len(t.visible_text)
+        return out
 
     @property
     def notes(self) -> list[Hwp5Note]:
