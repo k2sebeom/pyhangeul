@@ -33,3 +33,6 @@ myst_heading_anchors = 3
 
 html_theme = "furo"
 html_title = f"pyhangeul {release}"
+html_logo = "_static/logo.svg"
+html_favicon = "_static/logo.svg"
+html_static_path = ["_static"]
