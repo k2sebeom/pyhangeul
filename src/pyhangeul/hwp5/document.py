@@ -2011,9 +2011,12 @@ class Hwp5Paragraph(te.TextEditMixin, ListParagraphMixin, StyleParagraphMixin):
             ah.para_shape_id = info.derive_heading(ah.para_shape_id, "none", 0, 0)
             anchor.payload = ah.to_bytes()
         style_cs = info.style_char_shape(ah.style_id)
-        # cell paragraphs do not take the outer paragraph's margins (Hancom-saved tables
-        # in indented paragraphs: 1 cell paragraph in 24 600 shares its shape)
-        cell_shape = info.derive_para_shape(ah.para_shape_id, left=0, right=0, indent=0)
+        # cell paragraphs are 바탕글 (style 0) in its shape, whatever the outer paragraph's
+        # style, alignment, margins or spacing (#39, #70; fixture table_after_heading)
+        cell_shape = info.styles[0].para_shape_id if info.styles else 0
+        cell_cs = info.style_char_shape(0)
+        cell_spacing = hf.line_spacing(info.para_shape_payload(cell_shape))
+        cell_size = info.char_format(cell_cs).size
         seg = tbl.first_line_seg(anchor) or LineSeg(0, 0, 1000, 1000, 850, 600, 0, 42520, 0x60000)
         if seg.horz_size != self.available_width:
             # e.g. the template paragraph anchors a table itself (segment width 0)
@@ -2026,11 +2029,11 @@ class Hwp5Paragraph(te.TextEditMixin, ListParagraphMixin, StyleParagraphMixin):
                 ctrl.children.append(tbl.cell_list_header(level + 2, r, c, widths[c], rh, bf))
                 cell_p = new_paragraph_record(self.record, level + 2)
                 ch = ParaHeader.parse(cell_p.payload)
-                ch.para_shape_id = cell_shape
+                ch.para_shape_id, ch.style_id = cell_shape, 0
                 cell_p.payload = ch.to_bytes()
                 text_w = widths[c] - tbl.IN_MARGINS[0] - tbl.IN_MARGINS[1]
-                write_tokens(cell_p, [char_token(PARA_BREAK, style_cs)])
-                tbl.set_line_seg(cell_p, replace(seg, vert_pos=0, horz_size=text_w))
+                write_tokens(cell_p, [char_token(PARA_BREAK, cell_cs)])
+                tbl.set_line_seg(cell_p, hf.line_seg(cell_size, text_w, cell_spacing))
                 set_last_in_list([cell_p])
                 ctrl.children.append(cell_p)
         obj = Token(

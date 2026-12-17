@@ -170,6 +170,22 @@ def _table(h: Hancom) -> None:
     h.type("표 뒤 문단")
 
 
+@recipe(
+    "table_after_heading",
+    "오른쪽 정렬·문단 위 7pt·아래 2pt·왼쪽 여백 10pt 문단 '제목' 뒤 2x2 표(셀 글 'r-c'), "
+    "'본문' 스타일 문단 뒤 1x1 표('본문 칸'), 끝 문단",
+)
+def _table_after_heading(h: Hancom) -> None:
+    # HParaShape takes twice the HWPUNIT values the file holds (1400 → 700)
+    para(h, AlignType=2, PrevSpacing=1400, NextSpacing=400, LeftMargin=2000)
+    h.type("제목\n")
+    table(h, 2, 2, [f"{r}-{c}" for r in range(2) for c in range(2)])
+    h.execute("Style", "HStyle", Apply=1)  # 본문
+    h.type("본문 스타일\n")
+    table(h, 1, 1, ["본문 칸"])
+    h.type("끝 문단")
+
+
 @recipe("placed_tables", "자리 차지(위아래) 표 18개: 행 수·문단 간격·글자 크기가 다른 문단 사이")
 def _placed_tables(h: Hancom) -> None:
     for i in range(18):

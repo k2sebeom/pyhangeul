@@ -1661,6 +1661,7 @@ class HwpxParagraph(te.TextEditMixin, ListParagraphMixin, StyleParagraphMixin):
         )  # fmt: skip
         header = self.doc.header
         bf = header.intern_border_fill(hwpx_table.SOLID_BORDER_FILL)
+        style0 = next((e for e in header.style_elements() if e.get("id") == "0"), None)
         anchor = self.insert_paragraph_after()
         if anchor._heading() is not None:
             anchor._set_heading("none", 0, 0)  # no bullet/number of the paragraph before
@@ -1673,11 +1674,11 @@ class HwpxParagraph(te.TextEditMixin, ListParagraphMixin, StyleParagraphMixin):
             widths=widths,
             row_height=rh,
             border_fill=bf,
-            # cell paragraphs do not take the outer paragraph's margins (Hancom-saved
-            # tables in indented paragraphs: 1 cell paragraph in 24 600 shares its shape)
-            para_pr=header.derive_para_pr(anchor._para_ref, left=0, right=0, indent=0),
-            style=anchor.element.get("styleIDRef", "0"),
-            char_pr=run.get("charPrIDRef", "0"),
+            # cell paragraphs are 바탕글 (style 0) in its shape, whatever the outer
+            # paragraph's style, alignment, margins or spacing (#39, #70)
+            para_pr=style0.get("paraPrIDRef", "0") if style0 is not None else "0",
+            style="0",
+            char_pr=header.style_char_pr("0") or "0",
             inst=self.doc.ids.next(),
         )
         for t in children(run, "t"):

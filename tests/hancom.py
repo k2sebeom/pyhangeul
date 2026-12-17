@@ -379,6 +379,9 @@ def summary(doc) -> dict:
             "header": c.header,
             "borders": c.borders,
             "fill": c.fill,
+            "paragraphs": [
+                (q.para_format, q.style.name if q.style else None) for q in c.paragraphs
+            ],
         }
 
     def table(t):

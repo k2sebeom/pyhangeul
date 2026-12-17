@@ -171,6 +171,10 @@
     "about": "본문 문단, 3x4 표(셀 글 'r-c'), 본문 문단",
     "hancom": "13.0.0.4307"
   },
+  "table_after_heading": {
+    "about": "오른쪽 정렬·문단 위 7pt·아래 2pt·왼쪽 여백 10pt 문단 '제목' 뒤 2x2 표(셀 글 'r-c'), '본문' 스타일 문단 뒤 1x1 표('본문 칸'), 끝 문단",
+    "hancom": "13.0.0.4307"
+  },
   "table_insert_column_base": {
     "about": "3x3 표(pyhangeul)를 한컴이 저장: 행·열 넣기의 기준",
     "hancom": "13.0.0.4307"

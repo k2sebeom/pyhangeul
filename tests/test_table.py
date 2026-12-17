@@ -135,6 +135,56 @@ def test_table_like_hancom_builds_it(fmt):
     ]
 
 
+def _after_heading(fmt):
+    """What tests/fixtures/hancom/table_after_heading holds, built by pyhangeul."""
+    d = pyhangeul.new(fmt)
+    p = d.paragraphs[0]
+    p.text = "제목"
+    p.set_para_format(align="right", space_before=700, space_after=200, left=1000)
+    t = p.insert_table_after(2, 2)
+    for c in t.cells:
+        c.text = f"{c.row}-{c.col}"
+    q = d.add_paragraph("본문 스타일")
+    q.style = "본문"
+    q.insert_table_after(1, 1).cell(0, 0).text = "본문 칸"
+    return d
+
+
+def _hancom_after_heading(fmt):
+    return pyhangeul.open(fixture("table_after_heading", fmt))
+
+
+def _cell_paragraphs(doc):
+    return [
+        [(q.para_format, q.style.name) for c in t.cells for q in c.paragraphs] for t in doc.tables
+    ]
+
+
+@pytest.mark.parametrize("fmt", FORMATS)
+def test_cell_paragraphs_start_as_hancom_makes_them(fmt):
+    """Hancom gives a new table's cell paragraphs 바탕글 in its shape, not the alignment,
+    spacing, margins or style of the paragraph before (#70)."""
+    hancom = _hancom_after_heading(fmt)
+    assert hancom.paragraphs[0].para_format.align.name == "RIGHT"  # what the cells do not take
+    d = _after_heading(fmt)
+    back = pyhangeul.open(d.to_bytes())
+    assert _cell_paragraphs(back) == _cell_paragraphs(hancom)
+    assert back.tables[0].cells[0].paragraphs[0].para_format.align.name == "JUSTIFY"
+    assert back.validate() == []
+    independent_open(fmt, d.to_bytes())
+
+
+@needs_hancom
+@pytest.mark.parametrize("fmt", FORMATS)
+def test_hancom_keeps_cell_paragraphs_after_a_heading(fmt, tmp_path):
+    p = tmp_path / f"after_heading.{fmt}"
+    _after_heading(fmt).save(p)
+    got = assert_hancom_keeps(p, tmp_path)  # cell paragraphs' format and style kept
+    for name in ("hwp", "hwpx"):
+        hancom = _hancom_after_heading(name)
+        assert _cell_paragraphs(getattr(got, name)) == _cell_paragraphs(hancom)
+
+
 def _width(fmt, obj):
     if fmt == "hwpx":
         return int(obj.element.find("{*}sz").get("width"))
