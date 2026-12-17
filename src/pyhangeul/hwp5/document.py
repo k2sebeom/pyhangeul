@@ -20,6 +20,7 @@ from .._tables import (
     table_layout,
 )
 from ..borders import Border, BorderFill, Borders, Margins
+from ..fields import FIELD_KINDS, FieldDocumentMixin, FieldSpan
 from ..forms import FieldBase, FormDocumentMixin, parse_guide
 from ..lists import (
     KINDS,
@@ -669,6 +670,18 @@ def _param_string(ctrl_data: Record | None, item_id: int = 0x40000000) -> str:
     return ""
 
 
+_FIELD_KINDS = {make_ctrl_id(k): v for k, v in FIELD_KINDS.items()}
+
+
+def _field_command(ctrl: Record) -> str:
+    """A field CTRL_HEADER's command: ctrl id, property UINT32, etc BYTE, HWPString."""
+    data = ctrl.payload
+    if len(data) < 11:
+        return ""
+    (n,) = struct.unpack_from("<H", data, 9)
+    return data[11 : 11 + 2 * n].decode("utf-16-le", "replace")
+
+
 def _field_dirty(ctrl: Record) -> bool:
     data = ctrl.payload
     return len(data) < 8 or bool(struct.unpack_from("<I", data, 4)[0] & _FIELD_DIRTY)
@@ -708,11 +721,7 @@ class Hwp5Field(FieldBase):
 
     @property
     def guide(self) -> str:
-        data = self.ctrl.payload
-        if len(data) < 11:
-            return ""
-        (n,) = struct.unpack_from("<H", data, 9)
-        return parse_guide(data[11 : 11 + 2 * n].decode("utf-16-le", "replace"))
+        return parse_guide(_field_command(self.ctrl))
 
     def _span(self, tokens: list[Token]) -> tuple[int, int | None]:
         """Index of the start token and of its own end (fields nest: hwp2hwpx ``field``)."""
@@ -776,7 +785,9 @@ class Hwp5Field(FieldBase):
         self.para._commit(tokens[: start + 1] + new + kept + tokens[end:])
 
 
-class Hwp5Document(ListDocumentMixin, StyleDocumentMixin, FormDocumentMixin, RenderMixin):
+class Hwp5Document(
+    ListDocumentMixin, StyleDocumentMixin, FormDocumentMixin, FieldDocumentMixin, RenderMixin
+):
     format = "hwp5"
 
     def __init__(self, file: Hwp5File):
@@ -1812,6 +1823,31 @@ class Hwp5Paragraph(te.TextEditMixin, ListParagraphMixin, StyleParagraphMixin):
             for c in self.controls
             if _ctrl_id(c) in (hf.CTRL_HEAD, hf.CTRL_FOOT)
         ]
+
+    @property
+    def field_spans(self) -> list[FieldSpan]:
+        """Fields (of every kind) whose start mark is in this paragraph, in text order
+        (``pyhangeul.fields``)."""
+        out, open_, pos = [], [], 0
+        for t in self._tokens():
+            if t.code == _FIELD_START and t.ctrl is not None:
+                kind = _FIELD_KINDS.get(_ctrl_id(t.ctrl))
+                if kind is not None:
+                    open_.append((kind, t.ctrl, pos))
+            elif t.code == _FIELD_END and open_:
+                kind, ctrl, start = open_.pop()
+                out.append((start, kind, ctrl, pos, True))
+            pos += len(t.visible_text)
+        out += [(start, kind, ctrl, pos, False) for kind, ctrl, start in open_]
+        out.sort(key=lambda x: x[0])
+        result = []
+        for start, kind, ctrl, end, ends_here in out:
+            command = _field_command(ctrl)
+            if kind == "UNKNOWN" and command.startswith("MEMO/"):
+                kind = "MEMO"  # Hancom's HWP 5 memo is an '%unk' field (HWPX type MEMO)
+            name = _param_string(ctrl.child(Tag.CTRL_DATA))
+            result.append(FieldSpan(kind, name, command, self, start, end, ends_here))
+        return result
 
     @property
     def notes(self) -> list[Hwp5Note]:

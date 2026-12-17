@@ -25,6 +25,7 @@ from .._tables import (
 from .._xml import Element, child, children, localname
 from ..borders import Border, BorderFill, Borders, Margins
 from ..errors import UnsupportedFileError
+from ..fields import FieldDocumentMixin, FieldSpan
 from ..forms import FieldBase, FormDocumentMixin, parse_guide
 from ..lists import (
     KINDS,
@@ -695,6 +696,14 @@ class HwpxStyle(StyleMixin):
         self.doc.header.dirty = True
 
 
+def _field_command(begin: Element) -> str:
+    """A ``hp:fieldBegin``'s ``Command`` parameter (a bookmark has none)."""
+    for el in begin.iter():
+        if localname(el.tag) == "stringParam" and el.get("name") == "Command":
+            return el.text or ""
+    return ""
+
+
 class HwpxField(FieldBase):
     """A click-here field: ``hp:fieldBegin type="CLICK_HERE"`` … ``hp:fieldEnd`` (matched
     by ``beginIDRef``), each inside an ``hp:ctrl`` of a run."""
@@ -708,10 +717,7 @@ class HwpxField(FieldBase):
 
     @property
     def guide(self) -> str:
-        for el in self.begin.iter():
-            if localname(el.tag) == "stringParam" and el.get("name") == "Command":
-                return parse_guide(el.text or "")
-        return ""
+        return parse_guide(_field_command(self.begin))
 
     def _end(self) -> Element | None:
         bid = self.begin.get("id")
@@ -790,7 +796,9 @@ class HwpxField(FieldBase):
         HwpxParagraph(self.doc, para)._touched()
 
 
-class HwpxDocument(ListDocumentMixin, StyleDocumentMixin, FormDocumentMixin, RenderMixin):
+class HwpxDocument(
+    ListDocumentMixin, StyleDocumentMixin, FormDocumentMixin, FieldDocumentMixin, RenderMixin
+):
     format = "hwpx"
 
     def __init__(self, pkg: HwpxPackage):
@@ -1895,6 +1903,38 @@ class HwpxParagraph(te.TextEditMixin, ListParagraphMixin, StyleParagraphMixin):
         if placement is not None:
             shape.placement = placement
         return shape
+
+    @property
+    def field_spans(self) -> list[FieldSpan]:
+        """Fields (of every kind) whose start mark is in this paragraph, in text order
+        (``pyhangeul.fields``)."""
+        opened, out, pos = {}, [], 0
+        for run in children(self.element, "run"):
+            for e in run:
+                name = localname(e.tag)
+                if name == "t":
+                    pos += len(_t_text(e))
+                elif name == "ctrl":
+                    for m in e:
+                        if localname(m.tag) == "fieldBegin":
+                            opened[m.get("id")] = (m, pos)
+                        elif localname(m.tag) == "fieldEnd" and m.get("beginIDRef") in opened:
+                            begin, start = opened.pop(m.get("beginIDRef"))
+                            out.append((start, begin, pos, True))
+        out += [(start, begin, pos, False) for begin, start in opened.values()]
+        out.sort(key=lambda x: x[0])
+        return [
+            FieldSpan(
+                begin.get("type", ""),
+                begin.get("name", ""),
+                _field_command(begin),
+                self,
+                start,
+                end,
+                ends_here,
+            )
+            for start, begin, end, ends_here in out
+        ]
 
     @property
     def notes(self) -> list[HwpxNote]:

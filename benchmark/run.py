@@ -86,7 +86,6 @@ NOT_MODELLED = {
     "memo",
     "multi_column",
     "vertical_text",
-    "field",  # fields other than click-here (formula, date, …): no reading API
 }
 # not features of the content
 IGNORED = {"preview_image", "scripts", "columns", "drawing_object", "doc_history"}
@@ -168,7 +167,16 @@ def model_counts(doc, md: str, page_html: str) -> dict[str, dict[str, int]]:
         "chart": {"model": len(doc.charts)},
         "text_box": {"model": text_boxes},
         "click_here": {"model": len(doc.fields)},
-        "hyperlink": {"model": len(re.findall(r"\]\((?:https?|mailto):", md))},
+        "hyperlink": {
+            "model": len(doc.hyperlinks),
+            "markdown": len(re.findall(r"\]\((?:https?|mailto):", md)),
+        },
+        # fields other than click-here and hyperlinks (formula, date, memo …), as the tagger
+        "field": {
+            "model": sum(
+                1 for f in doc.iter_field_spans() if f.kind not in ("CLICK_HERE", "HYPERLINK")
+            )
+        },
         "equation": {"model": len(re.findall(r"(?<!`)`[^`\n]+`(?!`)", md))},
         "page_number": {"model": sum(1 for s in doc.sections if s.page_number)},
     }

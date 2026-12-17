@@ -369,6 +369,31 @@ def _captions(h: Hancom) -> None:
     leave_object(h)
 
 
+@recipe(
+    "hyperlinks",
+    "하이퍼링크 둘: '앞 [누리집] 뒤'(https://example.com/a), '메일 [메일 주소]'(mailto:)",
+)
+def _hyperlinks(h: Hancom) -> None:
+    for lead, text, command, tail in (
+        ("앞 ", "누리집", "https://example.com/a;1;0;0;", " 뒤\n"),
+        ("메일 ", "메일 주소", "mailto:someone@example.com;2;0;0;", ""),
+    ):
+        h.type(lead)
+        h.execute("InsertHyperlink", "HHyperLink", Text=text, Command=command, NoLInk=0)
+        h.type(tail)
+
+
+@recipe("formula", "1x3 표: '1', '2', 계산식 '=SUM(A1:B1)'(결과 3)")
+def _formula(h: Hancom) -> None:
+    h.execute("TableCreate", "HTableCreation", Rows=1, Cols=3, WidthType=0, HeightType=0)
+    h.type("1")
+    h.run("TableRightCell")
+    h.type("2")
+    h.run("TableRightCell")
+    h.execute("TableFormula", "HFieldCtrl", Command="=SUM(A1:B1)??%g;;", Editable=0)
+    leave_object(h)
+
+
 @recipe("caption_table", "아래 캡션에 글 없이 범례 1x2 표('범례 가', '범례 나')만 든 2x2 표")
 def _caption_table(h: Hancom) -> None:
     table(h, 2, 2, ["가", "나", "다", "라"])

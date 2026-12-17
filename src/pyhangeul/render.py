@@ -76,6 +76,70 @@ def _pieces(p):
         yield None, n
 
 
+def _links(p) -> list[tuple[int, int, str]]:
+    """``p``'s hyperlinks with a target, as (start, end, target) offsets in its text."""
+    return [
+        (f.start, f.end, f.target)
+        for f in p.field_spans
+        if f.kind == "HYPERLINK" and f.target and f.end > f.start
+    ]
+
+
+def _linked_pieces(p):
+    """``_pieces(p)`` as ``(run, text, target)``: text split where a hyperlink starts or
+    ends, ``target`` the link's ("" outside links; a note or an equation takes the target of
+    where it sits)."""
+    links = _links(p)
+    if not links:
+        for run, t in _pieces(p):
+            yield run, t, ""
+        return
+
+    def at(pos: int) -> tuple[str, float]:
+        """The target at ``pos`` and where it changes next."""
+        for start, end, target in links:
+            if start <= pos < end:
+                return target, end
+        return "", min((s for s, _, _ in links if s > pos), default=float("inf"))
+
+    pos = 0
+    for run, t in _pieces(p):
+        if run is None:
+            yield run, t, at(pos)[0]
+            continue
+        while t:
+            target, stop = at(pos)
+            n = int(min(len(t), stop - pos))
+            yield run, t[:n], target
+            t, pos = t[n:], pos + n
+
+
+def _group_links(parts: list[tuple[str, str]], wrap) -> str:
+    """``parts`` (target, rendered text) joined, each run of one target wrapped by ``wrap``
+    (target, inner)."""
+    out, i = [], 0
+    while i < len(parts):
+        target = parts[i][0]
+        j = i
+        while j < len(parts) and parts[j][0] == target:
+            j += 1
+        inner = "".join(x for _, x in parts[i:j])
+        out.append(wrap(target, inner) if target and inner.strip() else inner)
+        i = j
+    return "".join(out)
+
+
+def _md_link(target: str, inner: str) -> str:
+    """``[inner](target)``, spaces kept inside the brackets' text."""
+    dest = target.replace(" ", "%20").replace("(", "%28").replace(")", "%29").replace("<", "%3C")
+    lead, trail = inner[: len(inner) - len(inner.lstrip())], inner[len(inner.rstrip()) :]
+    return f"{lead}[{inner.strip()}]({dest}){trail}"
+
+
+def _html_link(target: str, inner: str) -> str:
+    return f'<a href="{html.escape(target)}">{inner}</a>'
+
+
 class _Notes:
     """Labels of the footnotes and endnotes met while rendering, in order."""
 
@@ -231,10 +295,11 @@ class _Markdown:
 
     def runs(self, p) -> str:
         parts = []
-        for run, t in _pieces(p):
+        for run, t, target in _linked_pieces(p):
             if run is None:
                 is_note = not type(t).__name__.endswith("Equation")
-                parts.append(f"[^{self.notes.label(t)}]" if is_note else _code_span(t.script))
+                ref = f"[^{self.notes.label(t)}]" if is_note else _code_span(t.script)
+                parts.append(("", ref))  # a footnote reference cannot sit in a link's text
                 continue
             f = run.char_format
             t = _md_escape(t).replace("\t", " ")
@@ -246,8 +311,8 @@ class _Markdown:
                     core = f"~~{core}~~"
                 lead, trail = t[: len(t) - len(t.lstrip())], t[len(t.rstrip()) :]
                 t = lead + core + trail
-            parts.append(t)
-        return "".join(parts).replace("\n", "  \n")
+            parts.append((target, t))
+        return _group_links(parts, _md_link).replace("\n", "  \n")
 
     def object(self, o) -> str:
         kind = type(o).__name__
@@ -379,14 +444,18 @@ class _Markdown:
 
     def plain(self, p) -> str:
         """``p``'s text, HTML-escaped, with its note references (for an HTML table cell)."""
-        return "".join(
-            html.escape(t)
-            if run is not None
-            else _html_code(t.script)
-            if type(t).__name__.endswith("Equation")
-            else self.html_note_ref(t)
-            for run, t in _pieces(p)
-        )
+        parts = [
+            (
+                target,
+                html.escape(t)
+                if run is not None
+                else _html_code(t.script)
+                if type(t).__name__.endswith("Equation")
+                else self.html_note_ref(t),
+            )
+            for run, t, target in _linked_pieces(p)
+        ]
+        return _group_links(parts, _html_link)
 
     def html_note_ref(self, note) -> str:
         label = self.notes.label(note)
@@ -719,13 +788,13 @@ class _Html:
 
     def runs(self, p) -> str:
         out = []
-        for run, text in _pieces(p):
+        for run, text, target in _linked_pieces(p):
             if run is None and type(text).__name__.endswith("Equation"):
-                out.append(self.equation(text))
+                out.append((target, self.equation(text)))
                 continue
             if run is None:
                 self.pending[text.kind].append(text)
-                out.append(f'<sup class="ref">{text.number})</sup>')
+                out.append((target, f'<sup class="ref">{text.number})</sup>'))
                 continue
             f = run.char_format
             size = f.size * f.relative_size / 100
@@ -757,8 +826,8 @@ class _Html:
                 css.append(f"letter-spacing:{f.spacing / 100:g}em")
             if f.superscript or f.subscript:
                 css.append(f"vertical-align:{'super' if f.superscript else 'sub'};font-size:70%")
-            out.append(f'<span style="{";".join(css)}">{html.escape(text)}</span>')
-        return "".join(out).replace("\n", "<br>")
+            out.append((target, f'<span style="{";".join(css)}">{html.escape(text)}</span>'))
+        return _group_links(out, _html_link).replace("\n", "<br>")
 
     def object(self, o) -> str:
         kind = type(o).__name__

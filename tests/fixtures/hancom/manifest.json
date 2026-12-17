@@ -39,8 +39,16 @@
     "about": "누름틀 안의 누름틀: '가나[다라마[바사]아자]카타', 안내 '필드_out', '필드_in'",
     "hancom": "13.0.0.4307"
   },
+  "formula": {
+    "about": "1x3 표: '1', '2', 계산식 '=SUM(A1:B1)'(결과 3)",
+    "hancom": "13.0.0.4307"
+  },
   "header_footer": {
     "about": "본문, 머리말(양쪽) 'Header', 머리말(홀수 쪽) 'header2', 꼬리말(양쪽) '풋터'",
+    "hancom": "13.0.0.4307"
+  },
+  "hyperlinks": {
+    "about": "하이퍼링크 둘: '앞 [누리집] 뒤'(https://example.com/a), '메일 [메일 주소]'(mailto:)",
     "hancom": "13.0.0.4307"
   },
   "linebreak": {
