@@ -282,6 +282,26 @@ def _fields(h: Hancom) -> None:
 
 
 @recipe(
+    "fields_emptied",
+    "누름틀 셋: '채움'(안내 '안내 가', 값 '값'), 채웠다 비운 '비움'(안내 '안내 나'), "
+    "글자를 쳐서 채운 '침'(안내 '안내 다', 값 '친 값')",
+)
+def _fields_emptied(h: Hancom) -> None:
+    for name, guide in (("채움", "안내 가"), ("비움", "안내 나")):
+        h.type(f"{name}: ")
+        h.app.CreateField(guide, "", name)
+        h.app.PutFieldText(name, "값")
+        h.run("MoveDocEnd")
+        h.type("\n")
+    h.app.PutFieldText("비움", "")
+    h.run("MoveDocEnd")
+    h.type("침: ")
+    h.app.CreateField("안내 다", "", "침")
+    h.type("친 값")
+    h.run("MoveDocEnd")
+
+
+@recipe(
     "fields_nested", "누름틀 안의 누름틀: '가나[다라마[바사]아자]카타', 안내 '필드_out', '필드_in'"
 )
 def _fields_nested(h: Hancom) -> None:

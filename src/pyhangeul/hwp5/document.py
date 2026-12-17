@@ -640,6 +640,9 @@ class Hwp5Style(StyleMixin):
 
 CTRL_CLICK_HERE = make_ctrl_id("%clk")
 _FIELD_START, _FIELD_END = 3, 4  # control codes of a field's start (extended) and end (inline)
+# field CTRL_HEADER property (UINT32 after the control id) bit 15: the field was filled in;
+# Hancom writes an untouched one's guide as its text (HWPX ``dirty``, #74)
+_FIELD_DIRTY = 1 << 15
 
 
 def _param_string(ctrl_data: Record | None, item_id: int = 0x40000000) -> str:
@@ -664,6 +667,31 @@ def _param_string(ctrl_data: Record | None, item_id: int = 0x40000000) -> str:
         if iid == item_id:
             return text
     return ""
+
+
+def _field_dirty(ctrl: Record) -> bool:
+    data = ctrl.payload
+    return len(data) < 8 or bool(struct.unpack_from("<I", data, 4)[0] & _FIELD_DIRTY)
+
+
+def _without_guides(tokens: list[Token]) -> list[Token]:
+    """``tokens`` less what untouched click-here fields in them hold: their guide (#74)."""
+    out, skip = [], 0
+    for t in tokens:
+        if skip:
+            skip += t.code == _FIELD_START
+            skip -= t.code == _FIELD_END
+            continue
+        if (
+            t.code == _FIELD_START
+            and t.ctrl is not None
+            and _ctrl_id(t.ctrl) == CTRL_CLICK_HERE
+            and not _field_dirty(t.ctrl)
+        ):
+            skip = 1
+            continue
+        out.append(t)
+    return out
 
 
 class Hwp5Field(FieldBase):
@@ -700,10 +728,25 @@ class Hwp5Field(FieldBase):
         return start, None
 
     @property
+    def _dirty(self) -> bool:
+        return _field_dirty(self.ctrl)
+
+    def _mark_dirty(self) -> None:
+        data = bytearray(self.ctrl.payload)
+        if len(data) >= 8:
+            struct.pack_into("<I", data, 4, struct.unpack_from("<I", data, 4)[0] | _FIELD_DIRTY)
+            self.ctrl.payload = bytes(data)
+
+    @property
     def value(self) -> str:
+        """The field's text; "" while it is untouched (its text is then the guide Hancom
+        shows in its place, #74)."""
+        if not self._dirty:
+            return ""
         tokens = self.para._tokens()
         start, end = self._span(tokens)
-        out = [t.visible_text for t in tokens[start + 1 : end] if t.code != PARA_BREAK]
+        inside = _without_guides(tokens[start + 1 : end])
+        out = [t.visible_text for t in inside if t.code != PARA_BREAK]
         if end is None and self.para.container is not None:  # continues in later paragraphs
             paras = self.para.container.paras()
             i = next(k for k, r in enumerate(paras) if r is self.para.record)
@@ -724,7 +767,9 @@ class Hwp5Field(FieldBase):
             raise ValueError(f"field {self.name!r} spans paragraphs; only one-paragraph fields "
                              "can be filled")  # fmt: skip
         inside = [t for t in tokens[start + 1 : end] if t.is_text]
-        cs = inside[0].cs if inside else tokens[start].cs
+        # an untouched field's text is the guide, in Hancom's guide char shape (red)
+        cs = inside[0].cs if inside and self._dirty else tokens[start].cs
+        self._mark_dirty()  # as Hancom marks a field filled in, or emptied
         new = text_tokens(str(text), cs, self.para._tab_data(tokens)) if text else []
         # the text goes; marks of fields nested inside stay (as in HWPX)
         kept = [t for t in tokens[start + 1 : end] if not t.is_text and t.code not in _TEXTLIKE]

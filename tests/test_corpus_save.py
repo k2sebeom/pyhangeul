@@ -11,7 +11,7 @@ from pyhangeul.hwp5.cfb_check import check_compound_file
 from pyhangeul.hwp5.file import Hwp5File
 from pyhangeul.hwpx.package import HwpxPackage
 
-from .corpus import hwp_files, hwpx_files, params, skip_read_only
+from .corpus import hancom_changes, hwp_files, hwpx_files, params, skip_read_only
 from .hancom import needs_hancom
 from .independent import independent_open
 
@@ -75,5 +75,4 @@ def test_hwpx_save_preserves_parts(path):
 def test_hwpx_saved_file_opens_in_hancom(path):
     """The package pyhangeul writes back is one Hancom opens and reads alike."""
     pkg = _open(HwpxPackage, path)
-    # pyhangeul reads the chart in Hancom's HWP save as an OLE object (#76)
-    independent_open("hwpx", pkg.to_bytes(), ignore=("shapes",) if path.stem == "chart" else ())
+    independent_open("hwpx", pkg.to_bytes(), ignore=hancom_changes(path))

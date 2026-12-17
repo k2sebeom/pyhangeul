@@ -23,6 +23,20 @@ def hwpx_files() -> list[Path]:
     return [p for p in all_files() if p.suffix == ".hwpx"]
 
 
+# what Hancom changes when it opens and saves a fixture again (``summary`` keys for
+# ``independent_open``), with why
+HANCOM_CHANGES: dict[str, tuple[str, ...]] = {
+    # pyhangeul reads the chart in Hancom's HWP save as an OLE object (#76)
+    "chart": ("shapes",),
+    # Hancom writes the guide of the emptied field '비움' as its text (untouched again, #74)
+    "fields_emptied": ("text", "paragraphs"),
+}
+
+
+def hancom_changes(path: Path) -> tuple[str, ...]:
+    return HANCOM_CHANGES.get(path.stem, ())
+
+
 def params(paths: list[Path]) -> list:
     """Turn paths into pytest params with readable ids."""
     return [pytest.param(p, id=p.name) for p in paths]

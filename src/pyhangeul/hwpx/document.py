@@ -743,11 +743,22 @@ class HwpxField(FieldBase):
 
     @property
     def value(self) -> str:
+        """The field's text; "" while it is untouched (``dirty="0"``: its text is then the
+        guide Hancom shows in its place, #74)."""
+        if self.begin.get("dirty") == "0":
+            return ""
         out: list[str] = []
         seen_p = False
+        guide = None  # id of an untouched field inside: its text is its guide, no value
         for el in self._between():
             name = localname(el.tag)
-            if name == "p":
+            if guide is not None:
+                if name == "fieldEnd" and el.get("beginIDRef") == guide:
+                    guide = None
+                continue
+            if name == "fieldBegin" and el.get("type") == "CLICK_HERE" and el.get("dirty") == "0":
+                guide = el.get("id")
+            elif name == "p":
                 if seen_p or out:
                     out.append("\n")
                 seen_p = True
@@ -765,12 +776,17 @@ class HwpxField(FieldBase):
         if para is not end_para:
             raise ValueError(f"field {self.name!r} spans paragraphs; only one-paragraph fields "
                              "can be filled")  # fmt: skip
-        for el in list(self._between()):
+        run = ctrl.getparent()
+        between = list(self._between())
+        for el in between:
             if localname(el.tag) == "t" and el.getparent() is not None:
                 el.getparent().remove(el)
+        for el in between:  # the guide's own run (Hancom's guide char shape) goes with it
+            if localname(el.tag) == "run" and el is not run and len(el) == 0:
+                el.getparent().remove(el)
         if text:
-            run = ctrl.getparent()
             ctrl.addnext(_make_t(run, str(text)))
+        self.begin.set("dirty", "1")  # as Hancom marks a field filled in, or emptied
         HwpxParagraph(self.doc, para)._touched()
 
 

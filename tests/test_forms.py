@@ -144,8 +144,9 @@ def test_fill_hancom_fields(fmt, tmp_path):
     assert doc.fields[0].value.startswith("다라마")
     doc.fields[0].value = ""
     data = doc.to_bytes()
-    # Hancom shows the emptied inner field's guide, and an HWPX save keeps it as text (#74)
-    independent_open(fmt, data, ignore=("text", "paragraphs", "fields"))
+    # Hancom shows the emptied inner field's guide and saves it as the text of an untouched
+    # field, which reads as no value (#74): only the text differs
+    independent_open(fmt, data, ignore=("text", "paragraphs"))
     back = pyhangeul.open(data)
     # clearing the outer field clears the nested one too, but keeps its marks
     assert [f.value for f in back.fields] == ["", ""]
@@ -186,3 +187,71 @@ def test_hancom_reads_filled_forms(fmt, tmp_path):
     doc.save(path)
     got = assert_hancom_keeps(path, tmp_path)
     assert "주무관 홍길동" in got.text and "■ 개인정보" in got.text and "바꾼 글" in got.text
+
+
+def _field_runs(doc, lead):
+    """(text, colour) of the runs of the paragraph that starts with ``lead``."""
+    p = next(q for q in doc.iter_paragraphs() if q.text.startswith(lead))
+    return [(r.text, r.char_format.color) for r in p.runs if r.text]
+
+
+@pytest.mark.parametrize("fmt", FORMATS)
+def test_untouched_field_has_no_value(fmt):
+    """Hancom writes an untouched field's guide as its text (in red, its guide char shape)
+    and marks it so (HWPX dirty="0", HWP 5 property bit 15 clear): no value (#74)."""
+    fields = pyhangeul.open(fixture("fields", fmt)).fields
+    assert [(f.name, f.guide, f.value) for f in fields] == [
+        ("이름", "성명", "홍길동"), ("칸", "칸 안내", "테이블안"), ("빈칸", "안내", ""),
+    ]  # fmt: skip
+    # a field Hancom filled and emptied is touched and empty
+    fields = pyhangeul.open(fixture("fields_emptied", fmt)).fields
+    assert [(f.name, f.value) for f in fields] == [("채움", "값"), ("비움", ""), ("침", "친 값")]
+
+
+@pytest.mark.parametrize("fmt", FORMATS)
+def test_fill_untouched_field(fmt):
+    """Filling an untouched field replaces its guide text and marks it filled; the value
+    takes the field's char shape, not the red one of the guide (#74)."""
+    doc = pyhangeul.open(fixture("fields", fmt))
+    assert ("안내", "#FF0000") in _field_runs(doc, "빈 누름틀")
+    doc.fields["빈칸"].value = "새 값"
+    back = reopen(doc)
+    assert back.fields["빈칸"].value == "새 값"
+    # the guide (and its red char shape) is gone: the value is in the text's char shape
+    assert _field_runs(back, "빈 누름틀") == [("빈 누름틀: 새 값", "#000000")]
+    assert back.validate() == []
+    independent_open(fmt, doc.to_bytes())
+
+
+@pytest.mark.parametrize("fmt", FORMATS)
+def test_empty_field_as_hancom_does(fmt):
+    """Emptied, a field stays marked filled with no text, as Hancom's PutFieldText("")
+    leaves it (fixture fields_emptied, '비움'); Hancom shows its guide again."""
+    hancom = pyhangeul.open(fixture("fields_emptied", fmt))
+    doc = pyhangeul.open(fixture("fields_emptied", fmt))
+    doc.fields["채움"].value = ""
+    back = reopen(doc)
+    assert back.fields["채움"].value == ""
+    assert _field_runs(back, "채움") == [("채움: ", "#000000")]
+    assert _field_runs(hancom, "비움") == [("비움: ", "#000000")]
+    if fmt == "hwpx":
+        assert back.fields["채움"].begin.get("dirty") == hancom.fields["비움"].begin.get("dirty")
+    else:
+        assert back.fields["채움"]._dirty and hancom.fields["비움"]._dirty
+
+
+@needs_hancom
+@pytest.mark.parametrize("fmt", FORMATS)
+def test_hancom_keeps_filled_and_emptied_fields(fmt, tmp_path):
+    doc = pyhangeul.open(fixture("fields", fmt))
+    doc.fields["빈칸"].value = "새 값"
+    doc.fields["이름"].value = ""
+    p = tmp_path / f"fields.{fmt}"
+    doc.save(p)
+    # Hancom writes the emptied field's guide back as its text: the text differs, the values
+    # (summary "fields") do not
+    got = assert_hancom_keeps(p, tmp_path, ignore=("text", "paragraphs"))
+    for saved in (got.hwp, got.hwpx):
+        assert [(f.name, f.value) for f in saved.fields] == [
+            ("이름", ""), ("칸", "테이블안"), ("빈칸", "새 값"),
+        ]  # fmt: skip

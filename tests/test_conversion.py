@@ -21,7 +21,7 @@ from pyhangeul.errors import PyHangeulError, UnsupportedFileError
 from pyhangeul.hwp5.file import Hwp5File
 from pyhangeul.hwp5.tags import Tag
 
-from .corpus import hwp_files, params
+from .corpus import hancom_changes, hwp_files, params
 from .fixtures import fixture, pair_params, pairs
 from .hancom import needs_hancom, resave, summary
 from .independent import independent_open
@@ -179,7 +179,7 @@ def test_corpus_converts_without_loss(path):
     result = convert(path.read_bytes())  # validates
     assert result.warnings == []
     # an HWP chart is converted as the OLE object it is stored as; Hancom makes it hp:chart (#76)
-    independent_open("hwpx", result.data, ignore=("shapes",) if path.stem == "chart" else ())
+    independent_open("hwpx", result.data, ignore=hancom_changes(path))
     missing = _hwp5_chars(f) - _hwpx_chars(result.data)
     assert not missing, "".join(chr(c) for c in list(missing)[:40])
     if path.stat().st_size > 2_000_000:
