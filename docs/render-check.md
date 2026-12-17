@@ -56,8 +56,9 @@ uv run --group render python scripts/pdf_compare.py a.pdf b.pdf --diff out/
 
 ## 정부 문서 정답 PDF
 
-`benchmark/gov/`(git 제외, 공공누리 유형이 섞여 있어 배포하지 않는다)에 korea.kr 보도자료 첨부 HWP/HWPX를
-모으고, 기능이 고르게 퍼진 100개를 골라 PDF로 찍는다. 만드는 법은 [benchmark/README.md](../benchmark/README.md).
+`benchmark/set/`에 korea.kr 보도자료 첨부 HWP/HWPX 20개(공공누리 제1유형, 개인정보·이미지를 지운 것)와
+한컴 뷰어 PDF를 커밋했다(`benchmark/set.py pdf`로 찍는다). `benchmark/run.py`가 `to_html`과 쪽마다 비교해 HTML
+보고서를 만든다. 자세한 것은 [benchmark/README.md](../benchmark/README.md).
 
 ## 뷰어가 하는 일, 알아 둘 점
 

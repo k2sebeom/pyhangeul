@@ -1,0 +1,357 @@
+{
+ "2015-11-weather-management.hwp": {
+  "sha256": "074dd29f2806096002a4931824aa607a73f5843aa4a0683dca05640ae4dd6937",
+  "strings_taken_out": 6,
+  "images_replaced": 5,
+  "pdf": {
+   "sha256": "074dd29f2806096002a4931824aa607a73f5843aa4a0683dca05640ae4dd6937",
+   "viewer": "13.0.0.692",
+   "fonts": {
+    "맑은 고딕": "7a183cf1c6c56b96",
+    "옥수수": "missing",
+    "한양신명조": "missing",
+    "한양중고딕": "missing",
+    "휴먼명조": "d033df71fa41de48"
+   },
+   "status": "ok"
+  }
+ },
+ "2016-06-korea-mongolia-culture.hwp": {
+  "sha256": "bfd88286a521c209cec1feab8ed01b4fdcffcaefbabb1191876eec106f2cc3c6",
+  "strings_taken_out": 50,
+  "images_replaced": 5,
+  "pdf": {
+   "sha256": "bfd88286a521c209cec1feab8ed01b4fdcffcaefbabb1191876eec106f2cc3c6",
+   "viewer": "13.0.0.692",
+   "fonts": {
+    "HCI Poppy": "missing",
+    "HY울릉도M": "missing",
+    "HY헤드라인M": "missing",
+    "Times New Roman": "fbb57cdb0079137a",
+    "굴림": "05a38ff214ee932c",
+    "맑은 고딕": "7a183cf1c6c56b96",
+    "함초롬바탕": "0dbeb7b129fcec63",
+    "휴먼고딕": "missing",
+    "휴먼명조": "d033df71fa41de48"
+   },
+   "status": "ok"
+  }
+ },
+ "2017-02-mpss-personnel.hwp": {
+  "sha256": "bc0effa8e2e492b7fd42790a68b091d85672db92ff0cb908589162d0466037da",
+  "strings_taken_out": 12,
+  "images_replaced": 4,
+  "pdf": {
+   "sha256": "bc0effa8e2e492b7fd42790a68b091d85672db92ff0cb908589162d0466037da",
+   "viewer": "13.0.0.692",
+   "fonts": {
+    "HY헤드라인M": "missing",
+    "굴림체": "05a38ff214ee932c",
+    "한컴 윤체 B": "missing",
+    "휴먼명조": "d033df71fa41de48"
+   },
+   "status": "ok"
+  }
+ },
+ "2018-11-weather-october.hwp": {
+  "sha256": "1216cd193d153d04caf572d4f068d114fe78369f035cdffb9cb1c4f19dccf79b",
+  "strings_taken_out": 4,
+  "images_replaced": 19,
+  "pdf": {
+   "sha256": "1216cd193d153d04caf572d4f068d114fe78369f035cdffb9cb1c4f19dccf79b",
+   "viewer": "13.0.0.692",
+   "fonts": {
+    "HCI Poppy": "missing",
+    "맑은 고딕": "7a183cf1c6c56b96",
+    "옥수수": "missing",
+    "한양신명조": "missing",
+    "한양중고딕": "missing",
+    "휴먼명조": "d033df71fa41de48"
+   },
+   "status": "ok (PrintMethod 4 -> 0)"
+  }
+ },
+ "2021-04-kmooc-courses.hwp": {
+  "sha256": "781ea3e4991691969db9cf3f9346b14f7a57c4da3fe11ad4a92b3f44f772edc8",
+  "strings_taken_out": 75,
+  "images_replaced": 7,
+  "pdf": {
+   "sha256": "781ea3e4991691969db9cf3f9346b14f7a57c4da3fe11ad4a92b3f44f772edc8",
+   "viewer": "13.0.0.692",
+   "fonts": {
+    "HCI Poppy": "missing",
+    "HY견고딕": "missing",
+    "HY헤드라인M": "missing",
+    "굴림체": "05a38ff214ee932c",
+    "맑은 고딕": "7a183cf1c6c56b96",
+    "한양신명조": "missing",
+    "한양중고딕": "missing",
+    "휴먼명조": "d033df71fa41de48"
+   },
+   "status": "ok (PrintMethod 4 -> 0)"
+  }
+ },
+ "2021-11-csat-weather.hwp": {
+  "sha256": "d15081d28c3f17086f651c82807e72ecbf371dfdfbfc828c2ab77dca9ceb0a4d",
+  "strings_taken_out": 5,
+  "images_replaced": 5,
+  "pdf": {
+   "sha256": "d15081d28c3f17086f651c82807e72ecbf371dfdfbfc828c2ab77dca9ceb0a4d",
+   "viewer": "13.0.0.692",
+   "fonts": {
+    "나눔고딕": "76f45ef4a6bcff34",
+    "맑은 고딕": "7a183cf1c6c56b96",
+    "옥수수": "missing",
+    "한양신명조": "missing",
+    "한양중고딕": "missing",
+    "휴먼명조": "d033df71fa41de48"
+   },
+   "status": "ok"
+  }
+ },
+ "2023-02-unhrc-speech.hwpx": {
+  "sha256": "41e4bdf46e5c9423b2558db6f8be858d03077fca892f3cc17221be83e35de069",
+  "strings_taken_out": 3,
+  "images_replaced": 0,
+  "pdf": {
+   "sha256": "41e4bdf46e5c9423b2558db6f8be858d03077fca892f3cc17221be83e35de069",
+   "viewer": "13.0.0.692",
+   "fonts": {
+    "HY헤드라인M": "missing",
+    "맑은 고딕": "7a183cf1c6c56b96",
+    "휴먼명조": "d033df71fa41de48"
+   },
+   "status": "ok"
+  }
+ },
+ "2023-06-rda-latin-america.hwp": {
+  "sha256": "357dae87313ca6cd54bc158166b50f3b8e464adc75631eb78f8c5a7273fa1d67",
+  "strings_taken_out": 15,
+  "images_replaced": 6,
+  "pdf": {
+   "sha256": "357dae87313ca6cd54bc158166b50f3b8e464adc75631eb78f8c5a7273fa1d67",
+   "viewer": "13.0.0.692",
+   "fonts": {
+    "HY헤드라인M": "missing",
+    "돋움체": "05a38ff214ee932c",
+    "함초롬바탕": "0dbeb7b129fcec63"
+   },
+   "status": "ok"
+  }
+ },
+ "2023-06-rda-latin-america.hwpx": {
+  "sha256": "2b5660f6c69a3fc76bbcefc1914d0236ddf118fbdfed34391eeb729ec2f552eb",
+  "strings_taken_out": 15,
+  "images_replaced": 6,
+  "pdf": {
+   "sha256": "2b5660f6c69a3fc76bbcefc1914d0236ddf118fbdfed34391eeb729ec2f552eb",
+   "viewer": "13.0.0.692",
+   "fonts": {
+    "HY헤드라인M": "missing",
+    "돋움체": "05a38ff214ee932c",
+    "함초롬바탕": "0dbeb7b129fcec63"
+   },
+   "status": "ok"
+  }
+ },
+ "2024-04-kostat-ai-lecture.hwp": {
+  "sha256": "d94fe54ed9884f86f8bb27831154c9e5c66c36198d15316c0974ed007c0730b6",
+  "strings_taken_out": 5,
+  "images_replaced": 8,
+  "pdf": {
+   "sha256": "d94fe54ed9884f86f8bb27831154c9e5c66c36198d15316c0974ed007c0730b6",
+   "viewer": "13.0.0.692",
+   "fonts": {
+    "HY헤드라인M": "missing",
+    "돋움체": "05a38ff214ee932c",
+    "맑은 고딕": "7a183cf1c6c56b96",
+    "함초롬돋움": "38126c8212411cfc",
+    "함초롬바탕": "0dbeb7b129fcec63",
+    "휴먼명조": "d033df71fa41de48"
+   },
+   "status": "ok"
+  }
+ },
+ "2024-04-kostat-ai-lecture.hwpx": {
+  "sha256": "93e7ec305f9f9e6a916cb0ea7c012107d7cacb3e2d7870d0b2073f693ed793ca",
+  "strings_taken_out": 5,
+  "images_replaced": 8,
+  "pdf": {
+   "sha256": "93e7ec305f9f9e6a916cb0ea7c012107d7cacb3e2d7870d0b2073f693ed793ca",
+   "viewer": "13.0.0.692",
+   "fonts": {
+    "HY헤드라인M": "missing",
+    "돋움체": "05a38ff214ee932c",
+    "맑은 고딕": "7a183cf1c6c56b96",
+    "함초롬돋움": "38126c8212411cfc",
+    "함초롬바탕": "0dbeb7b129fcec63",
+    "휴먼명조": "d033df71fa41de48"
+   },
+   "status": "ok"
+  }
+ },
+ "2024-04-meister-schools.hwpx": {
+  "sha256": "a5852e102631d6ac9dd01c89d424a413e8d8c1c0010602e2cd6b7e49ab696159",
+  "strings_taken_out": 6,
+  "images_replaced": 5,
+  "pdf": {
+   "sha256": "a5852e102631d6ac9dd01c89d424a413e8d8c1c0010602e2cd6b7e49ab696159",
+   "viewer": "13.0.0.692",
+   "fonts": {
+    "HCI Poppy": "missing",
+    "HY헤드라인M": "missing",
+    "돋움": "05a38ff214ee932c",
+    "돋움체": "05a38ff214ee932c",
+    "맑은 고딕": "7a183cf1c6c56b96",
+    "바탕": "missing",
+    "한양신명조": "missing",
+    "함초롬돋움": "38126c8212411cfc",
+    "함초롬바탕": "0dbeb7b129fcec63",
+    "휴먼명조": "d033df71fa41de48"
+   },
+   "status": "ok"
+  }
+ },
+ "2024-04-vocational-soc.hwpx": {
+  "sha256": "51d9dd400cca2b8c4661e537153c5cd11cea82dee527e10aea9501457ae8b7ba",
+  "strings_taken_out": 6,
+  "images_replaced": 8,
+  "pdf": {
+   "sha256": "51d9dd400cca2b8c4661e537153c5cd11cea82dee527e10aea9501457ae8b7ba",
+   "viewer": "13.0.0.692",
+   "fonts": {
+    "HCI Poppy": "missing",
+    "HY헤드라인M": "missing",
+    "돋움": "05a38ff214ee932c",
+    "돋움체": "05a38ff214ee932c",
+    "맑은 고딕": "7a183cf1c6c56b96",
+    "한양신명조": "missing",
+    "함초롬돋움": "38126c8212411cfc",
+    "함초롬바탕": "0dbeb7b129fcec63",
+    "휴먼명조": "d033df71fa41de48"
+   },
+   "status": "ok"
+  }
+ },
+ "2024-11-education-reform.hwpx": {
+  "sha256": "aa3c25cbf90ca3067d15433e530d72342a737f8d8cdc8780b1fde799e456cb1c",
+  "strings_taken_out": 73,
+  "images_replaced": 28,
+  "pdf": {
+   "sha256": "aa3c25cbf90ca3067d15433e530d72342a737f8d8cdc8780b1fde799e456cb1c",
+   "viewer": "13.0.0.692",
+   "fonts": {
+    "HY헤드라인M": "missing",
+    "돋움": "05a38ff214ee932c",
+    "돋움체": "05a38ff214ee932c",
+    "맑은 고딕": "7a183cf1c6c56b96",
+    "한컴 윤고딕 230": "missing",
+    "함초롬돋움": "38126c8212411cfc",
+    "함초롬바탕": "0dbeb7b129fcec63"
+   },
+   "status": "ok"
+  }
+ },
+ "2024-11-research-awards.hwpx": {
+  "sha256": "5444ad4498481a53d6684b9a033dff862ffe4747a09032aac09252f55068143e",
+  "strings_taken_out": 63,
+  "images_replaced": 5,
+  "pdf": {
+   "sha256": "5444ad4498481a53d6684b9a033dff862ffe4747a09032aac09252f55068143e",
+   "viewer": "13.0.0.692",
+   "fonts": {
+    "HCI Poppy": "missing",
+    "HY헤드라인M": "missing",
+    "돋움": "05a38ff214ee932c",
+    "돋움체": "05a38ff214ee932c",
+    "맑은 고딕": "7a183cf1c6c56b96",
+    "함초롬돋움": "38126c8212411cfc",
+    "함초롬바탕": "0dbeb7b129fcec63",
+    "휴먼명조": "d033df71fa41de48"
+   },
+   "status": "ok (PrintMethod 4 -> 0)"
+  }
+ },
+ "2025-02-kasa-personnel.hwp": {
+  "sha256": "eb46c2aedc734679204a853391b97dbf37a62828d74fbcb652bb3cb444f6c281",
+  "strings_taken_out": 6,
+  "images_replaced": 6,
+  "pdf": {
+   "sha256": "eb46c2aedc734679204a853391b97dbf37a62828d74fbcb652bb3cb444f6c281",
+   "viewer": "13.0.0.692",
+   "fonts": {
+    "돋움체": "05a38ff214ee932c",
+    "함초롬돋움": "38126c8212411cfc",
+    "함초롬바탕": "0dbeb7b129fcec63",
+    "휴먼명조": "d033df71fa41de48"
+   },
+   "status": "ok"
+  }
+ },
+ "2025-02-kasa-personnel.hwpx": {
+  "sha256": "06f412c2257550eea391cd43cfed5b8075d1392e76c0a4d4c6e544522fcbe723",
+  "strings_taken_out": 6,
+  "images_replaced": 6,
+  "pdf": {
+   "sha256": "06f412c2257550eea391cd43cfed5b8075d1392e76c0a4d4c6e544522fcbe723",
+   "viewer": "13.0.0.692",
+   "fonts": {
+    "돋움체": "05a38ff214ee932c",
+    "함초롬돋움": "38126c8212411cfc",
+    "함초롬바탕": "0dbeb7b129fcec63",
+    "휴먼명조": "d033df71fa41de48"
+   },
+   "status": "ok"
+  }
+ },
+ "2026-10-saemangeum-visit.hwpx": {
+  "sha256": "8ddb0bed4929a52a0aaa14c3c7fa1aa24dcdff08f659c19e9d748b430b7dde86",
+  "strings_taken_out": 17,
+  "images_replaced": 6,
+  "pdf": {
+   "sha256": "8ddb0bed4929a52a0aaa14c3c7fa1aa24dcdff08f659c19e9d748b430b7dde86",
+   "viewer": "13.0.0.692",
+   "fonts": {
+    "돋움체": "05a38ff214ee932c",
+    "맑은 고딕": "7a183cf1c6c56b96",
+    "함초롬돋움": "38126c8212411cfc",
+    "함초롬바탕": "0dbeb7b129fcec63"
+   },
+   "status": "ok"
+  }
+ },
+ "2026-11-gov-innovation-fair.hwp": {
+  "sha256": "32d2909430be0071850d9deadc54144d4e4b95b052b90e4818cac07ac561a984",
+  "strings_taken_out": 5,
+  "images_replaced": 7,
+  "pdf": {
+   "sha256": "32d2909430be0071850d9deadc54144d4e4b95b052b90e4818cac07ac561a984",
+   "viewer": "13.0.0.692",
+   "fonts": {
+    "돋움체": "05a38ff214ee932c",
+    "맑은 고딕": "7a183cf1c6c56b96",
+    "함초롬돋움": "38126c8212411cfc",
+    "함초롬바탕": "0dbeb7b129fcec63",
+    "휴먼명조": "d033df71fa41de48"
+   },
+   "status": "ok"
+  }
+ },
+ "2026-11-gov-innovation-fair.hwpx": {
+  "sha256": "ac6593d66f876bb1998ca2caaedc89d4db75c7bc25abd371a97f7ee11c8f6fd6",
+  "strings_taken_out": 5,
+  "images_replaced": 7,
+  "pdf": {
+   "sha256": "ac6593d66f876bb1998ca2caaedc89d4db75c7bc25abd371a97f7ee11c8f6fd6",
+   "viewer": "13.0.0.692",
+   "fonts": {
+    "돋움체": "05a38ff214ee932c",
+    "맑은 고딕": "7a183cf1c6c56b96",
+    "함초롬돋움": "38126c8212411cfc",
+    "함초롬바탕": "0dbeb7b129fcec63",
+    "휴먼명조": "d033df71fa41de48"
+   },
+   "status": "ok"
+  }
+ }
+}

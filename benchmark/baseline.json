@@ -1,0 +1,145 @@
+{
+ "commit": "5309f6e",
+ "docs": {
+  "2018-11-weather-october.hwp": {
+   "problems": 2,
+   "letter_gap": 33,
+   "features_ok": 8,
+   "render_mean": 0.4176,
+   "render_tiles": 3960
+  },
+  "2025-02-kasa-personnel.hwp": {
+   "problems": 0,
+   "letter_gap": 0,
+   "features_ok": 4,
+   "render_mean": 0.3877,
+   "render_tiles": 170
+  },
+  "2025-02-kasa-personnel.hwpx": {
+   "problems": 0,
+   "letter_gap": 0,
+   "features_ok": 5,
+   "render_mean": 0.397,
+   "render_tiles": 175
+  },
+  "2024-04-kostat-ai-lecture.hwp": {
+   "problems": 0,
+   "letter_gap": 0,
+   "features_ok": 3,
+   "render_mean": 0.3873,
+   "render_tiles": 885
+  },
+  "2024-04-kostat-ai-lecture.hwpx": {
+   "problems": 0,
+   "letter_gap": 0,
+   "features_ok": 3,
+   "render_mean": 0.3912,
+   "render_tiles": 892
+  },
+  "2021-11-csat-weather.hwp": {
+   "problems": 2,
+   "letter_gap": 0,
+   "features_ok": 6,
+   "render_mean": 0.5353,
+   "render_tiles": 1463
+  },
+  "2024-04-meister-schools.hwpx": {
+   "problems": 1,
+   "letter_gap": 0,
+   "features_ok": 6,
+   "render_mean": 0.6969,
+   "render_tiles": 1690
+  },
+  "2023-06-rda-latin-america.hwp": {
+   "problems": 0,
+   "letter_gap": 0,
+   "features_ok": 2,
+   "render_mean": 0.5367,
+   "render_tiles": 1616
+  },
+  "2023-06-rda-latin-america.hwpx": {
+   "problems": 0,
+   "letter_gap": 0,
+   "features_ok": 2,
+   "render_mean": 0.5367,
+   "render_tiles": 1616
+  },
+  "2017-02-mpss-personnel.hwp": {
+   "problems": 0,
+   "letter_gap": 0,
+   "features_ok": 7,
+   "render_mean": 0.3196,
+   "render_tiles": 142
+  },
+  "2021-04-kmooc-courses.hwp": {
+   "problems": 2,
+   "letter_gap": 0,
+   "features_ok": 5,
+   "render_mean": 0.6118,
+   "render_tiles": 6103
+  },
+  "2024-11-research-awards.hwpx": {
+   "problems": 1,
+   "letter_gap": 0,
+   "features_ok": 8,
+   "render_mean": 0.7028,
+   "render_tiles": 6651
+  },
+  "2015-11-weather-management.hwp": {
+   "problems": 1,
+   "letter_gap": 0,
+   "features_ok": 5,
+   "render_mean": 0.5126,
+   "render_tiles": 1340
+  },
+  "2024-04-vocational-soc.hwpx": {
+   "problems": 1,
+   "letter_gap": 0,
+   "features_ok": 4,
+   "render_mean": 0.6613,
+   "render_tiles": 1245
+  },
+  "2023-02-unhrc-speech.hwpx": {
+   "problems": 0,
+   "letter_gap": 0,
+   "features_ok": 2,
+   "render_mean": 0.573,
+   "render_tiles": 934
+  },
+  "2016-06-korea-mongolia-culture.hwp": {
+   "problems": 0,
+   "letter_gap": 0,
+   "features_ok": 4,
+   "render_mean": 0.5474,
+   "render_tiles": 1595
+  },
+  "2026-10-saemangeum-visit.hwpx": {
+   "problems": 1,
+   "letter_gap": 0,
+   "features_ok": 3,
+   "render_mean": 0.7748,
+   "render_tiles": 1784
+  },
+  "2026-11-gov-innovation-fair.hwp": {
+   "problems": 0,
+   "letter_gap": 0,
+   "features_ok": 3,
+   "render_mean": 0.4936,
+   "render_tiles": 833
+  },
+  "2026-11-gov-innovation-fair.hwpx": {
+   "problems": 0,
+   "letter_gap": 0,
+   "features_ok": 3,
+   "render_mean": 0.4934,
+   "render_tiles": 841
+  },
+  "2024-11-education-reform.hwpx": {
+   "problems": 0,
+   "letter_gap": 0,
+   "features_ok": 8,
+   "render_mean": 0.5511,
+   "render_tiles": 9907
+  }
+ }
+}

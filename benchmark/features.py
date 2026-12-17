@@ -1,9 +1,10 @@
-"""Tag every file in benchmark/gov/manifest.jsonl with the features it uses.
+"""Tag HWP 5/HWPX files with the features they use: the coverage half of the benchmark
+report (``run.py`` compares it with what pyhangeul shows).
 
 Reads the files with olefile/zipfile/lxml only (not pyhangeul), so a pyhangeul bug cannot hide a
-feature. Writes benchmark/gov/features.jsonl (one line per file) and prints a coverage table.
+feature.
 
-    uv run python -I benchmark/features.py
+    uv run python -I benchmark/features.py [FILE ...]   # default: benchmark/set/*
 """
 
 from __future__ import annotations
@@ -20,7 +21,6 @@ import olefile
 from lxml import etree
 
 ROOT = Path(__file__).resolve().parent.parent
-OUT = ROOT / "benchmark" / "gov"
 MAX_PART = 200 * 1024 * 1024  # refuse zip members that inflate beyond this
 
 # HWP5 tags (HWPTAG_BEGIN = 0x10)
@@ -168,7 +168,8 @@ def hwp5(path: Path) -> dict:
                     elif cid == "gso ":
                         f["drawing_object"] += 1
                     elif cid.startswith("%"):
-                        f["hyperlink" if cid == "%hlk" else "field"] += 1
+                        kind = {"%hlk": "hyperlink", "%clk": "click_here"}.get(cid, "field")
+                        f[kind] += 1
                 elif tag == SHAPE_COMPONENT:
                     cid = _ctrl_id(payload)
                     if cid in HWP5_SHAPE:
@@ -224,7 +225,8 @@ def hwpx(path: Path) -> dict:
                 elif tag == "colPr" and int(el.get("colCount", "1")) > 1:
                     f["multi_column"] += 1
                 elif tag == "fieldBegin":
-                    f["hyperlink" if el.get("type") == "HYPERLINK" else "field"] += 1
+                    kind = {"HYPERLINK": "hyperlink", "CLICK_HERE": "click_here"}
+                    f[kind.get(el.get("type"), "field")] += 1
                 elif tag == "textDirection" or el.get("textDirection") == "VERTICAL":
                     f["vertical_text"] += 1
                 if tag in HWPX_TAG:
@@ -251,20 +253,18 @@ def analyze(path: Path) -> dict:
 
 def main() -> None:
     sys.stdout.reconfigure(encoding="utf-8")
-    entries = [json.loads(x) for x in (OUT / "manifest.jsonl").read_text("utf-8").splitlines() if x]
-    results = []
-    for e in entries:
+    paths = [Path(x) for x in sys.argv[1:]] or sorted(
+        p for p in (ROOT / "benchmark" / "set").iterdir() if p.suffix in (".hwp", ".hwpx")
+    )
+    files_with: collections.Counter = collections.Counter()
+    for path in paths:
         try:
-            info = analyze(OUT / e["path"])
+            info = analyze(path)
         except Exception as exc:
             info = {"format": "error", "error": f"{type(exc).__name__}: {exc}"}
-        results.append({"path": e["path"], "date": e["date"], **info})
-    with (OUT / "features.jsonl").open("w", encoding="utf-8") as fh:
-        for r in results:
-            fh.write(json.dumps(r, ensure_ascii=False) + "\n")
-    fmt = collections.Counter(r["format"] for r in results)
-    files_with = collections.Counter(k for r in results for k in r.get("features", {}))
-    print(f"{len(results)} files: {dict(fmt)}")
+        print(json.dumps({"path": path.name, **info}, ensure_ascii=False))
+        files_with.update(info.get("features", {}).keys())
+    print(f"{len(paths)} files")
     for feature, n in sorted(files_with.items(), key=lambda kv: -kv[1]):
         print(f"  {feature:16} {n}")
 

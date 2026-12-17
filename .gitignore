@@ -205,6 +205,6 @@ pyrightconfig.json
 # End of https://www.toptal.com/developers/gitignore/api/python,osx
 hancom-check/
 
-# Government documents collected by benchmark/fetch.py (not redistributed)
-benchmark/gov/
+# benchmark results and report (benchmark/run.py)
+benchmark/out/
 .render-test/
