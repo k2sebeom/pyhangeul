@@ -143,6 +143,52 @@ def _control_order(fmt, section) -> list[str]:
     return out
 
 
+def _page_number_places(fmt, section) -> list[str]:
+    """Text of every paragraph holding a 쪽 번호 control, body and nested, in order."""
+    from pyhangeul.hwp5.document import CTRL_PAGE_NUMBER, _ctrl_id
+
+    places = []
+    for b in section.paragraphs:
+        for p in (b, *b.iter_nested()):
+            if fmt == "hwp":
+                n = sum(_ctrl_id(c) == CTRL_PAGE_NUMBER for c in p.controls)
+            else:
+                n = sum(e.tag.endswith("}pageNum") for e in p.element.iterfind("{*}run/{*}ctrl/*"))
+            places += [p.text] * n
+    return places
+
+
+@pytest.mark.parametrize("fmt", FORMATS)
+def test_page_number_in_cell(fmt):
+    # 공문서 put the page number in a cell of the heading box; Hancom keeps it there (#89)
+    d = pyhangeul.open(fixture("page_number_in_cell", fmt))
+    s = d.sections[0]
+    assert s.page_number == PageNumber("bottom-center", "digit", "-")
+    assert d.to_html().count("- 1 -") == 1
+    assert _page_number_places(fmt, s) == ["머리 상자"]
+    s.page_number = PageNumber("top-right", "roman_small", "")  # changes the one in the cell
+    s2 = _reread(fmt, d).sections[0]
+    assert s2.page_number == PageNumber("top-right", "roman_small", "")
+    assert _page_number_places(fmt, s2) == ["머리 상자"]
+    s2.page_number = None
+    s3 = _reread(fmt, s2.doc).sections[0]
+    assert (s3.page_number, _page_number_places(fmt, s3)) == (None, [])
+    assert s3.doc.tables[0].cell(0, 0).text == "머리 상자"
+
+
+@needs_hancom
+@pytest.mark.parametrize("fmt", FORMATS)
+def test_hancom_reads_page_number_in_cell(fmt, tmp_path):
+    d = pyhangeul.open(fixture("page_number_in_cell", fmt))
+    d.sections[0].page_number = PageNumber("top-right", "roman_small", "")
+    path = tmp_path / f"cell.{fmt}"
+    d.save(path)
+    got = assert_hancom_keeps(path, tmp_path)
+    for saved, doc in (("hwp", got.hwp), ("hwpx", got.hwpx)):
+        assert doc.sections[0].page_number == PageNumber("top-right", "roman_small", "")
+        assert _page_number_places(saved, doc.sections[0]) == ["머리 상자"]
+
+
 @pytest.mark.parametrize("fmt", FORMATS)
 def test_start_page(fmt):
     d = pyhangeul.new(fmt)

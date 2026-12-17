@@ -556,6 +556,33 @@ def _page_controls(h: Hancom) -> None:
     h.execute("PageHiding", "HPageHiding", Fields=0b100001)  # header, page number
 
 
+def _page_number_in_cell_seed():
+    """A 1x1 table whose cell holds the 쪽 번호 control (pyhangeul): Hancom's 쪽 번호 매기기
+    puts it at the section start, but keeps one found in a cell (공문서 머리 상자, #89)."""
+    d = pyhangeul.new("hwpx")
+    d.paragraphs[0].text = "본문"
+    t = d.add_table(1, 1)
+    t.cell(0, 0).text = "머리 상자"
+    s = d.sections[0]
+    s.page_number = pyhangeul.PageNumber()
+    ctrl = next(e for e in s.root.iter() if e.tag.endswith("}pageNum")).getparent()
+    run = ctrl.getparent()
+    run.remove(ctrl)
+    cell_run = next(e for e in t.cell(0, 0).paragraphs[0].element if e.tag.endswith("}run"))
+    cell_run.insert(0, ctrl)
+    return d
+
+
+@recipe(
+    "page_number_in_cell",
+    "쪽 번호(아래 가운데, '- 1 -') 컨트롤이 1x1 표('머리 상자') 셀 문단에 있는 문서(pyhangeul)를 "
+    "한컴이 저장",
+    seed=_page_number_in_cell_seed,
+)
+def _page_number_in_cell(h: Hancom) -> None:
+    pass
+
+
 @recipe("sections", "구역 둘: 첫 구역 A4 세로, 둘째 구역 가로")
 def _sections(h: Hancom) -> None:
     h.type("첫 구역")

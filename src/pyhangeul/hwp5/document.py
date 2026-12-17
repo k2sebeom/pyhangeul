@@ -1296,7 +1296,9 @@ class Hwp5Section(PageSetupMixin):
     # -- page numbers ----------------------------------------------------------
 
     def _page_number_ctrl(self) -> tuple[Hwp5Paragraph, Record] | None:
-        for p in self.paragraphs:
+        # Hancom keeps a pgnp wherever it was put, often in a cell of the heading box:
+        # look in every paragraph list of the section, as HWPX finds hp:pageNum (#89)
+        for p in (q for b in self.paragraphs for q in (b, *b.iter_nested())):
             for c in p.controls:
                 if _ctrl_id(c) == CTRL_PAGE_NUMBER:
                     return p, c
@@ -1304,7 +1306,8 @@ class Hwp5Section(PageSetupMixin):
 
     @property
     def page_number(self) -> PageNumber | None:
-        """쪽 번호 매기기 of this section (the ``pgnp`` control), None when there is none."""
+        """쪽 번호 매기기 of this section (the ``pgnp`` control, in the body or in a cell, text
+        box …), None when there is none."""
         found = self._page_number_ctrl()
         if found is None or len(found[1].payload) < 16:
             return None
