@@ -2,7 +2,9 @@
 using measured widths for line breaks, text box heights and HTML ``@font-face`` rules.
 The fonts are written by the test (``fontfile.make_font``), so this runs anywhere."""
 
+import base64
 import itertools
+import json
 import re
 
 import pytest
@@ -127,7 +129,34 @@ def test_html_font_faces(fonts):
     assert "font-family:'함초롬바탕',serif" in page  # no face for it: no family of ours
     assert "@page { size: 595.28pt 841.88pt; margin: 0; }" in page  # A4, for printing
     embedded = to_html(d, fonts=fonts, embed_fonts=True)
-    assert "data:font/truetype;base64," in embedded and "file:" not in embedded
+    assert "@font-face" not in embedded and "file:" not in embedded  # faces by script
+
+
+def test_html_embeds_each_font_file_once(fonts, tmp_path):
+    """Substituted names, bold drawn with the regular file and a file in several families
+    all share one copy of it (#99: a page held a 30 MB font four times)."""
+    d = pyhangeul.new("hwpx")
+    p = d.add_paragraph("")
+    p.add_run("가a", font="휴먼명조")  # → Narrow
+    p.add_run("가a", font="Narrow")
+    p.add_run("가a", font="휴먼명조", bold=True)  # no bold Narrow: the regular file
+    p.add_run("나", font="넓은글꼴", bold=True)
+    wide = dict.fromkeys(("hangul", "hanja", "japanese", "other", "symbol", "user"), "넓은글꼴")
+    p.add_run("다b", fonts=Fonts(**wide, latin="Narrow"))
+    page = to_html(d, fonts=fonts, embed_fonts=True)
+    script = re.search(r"<script>\(function\(\)\{var files=\[(.*?)\],faces=(.*?),data=", page)
+    files = script[1].split(",")
+    assert sorted(len(f) for f in files) == sorted(
+        len(base64.b64encode((tmp_path / n).read_bytes())) + 2
+        for n in ("narrow.ttf", "wide.ttf", "wide-bold.ttf")
+    )
+    faces = json.loads(script[2])
+    # the faces of the @font-face rules without embedding, Narrow's file four times
+    assert len(re.findall(r"@font-face\{", to_html(d, fonts=fonts))) == len(faces) == 6
+    assert [f[1] for f in faces] == [0, 0, 0, 1, 2, 0]
+    assert faces[2] == ["pyhangeul-f3", 0, {"weight": "bold"}]  # not drawn bolder
+    assert faces[5] == ["pyhangeul-f5", 0, {"unicodeRange": "U+0000-024F, U+1E00-1EFF"}]
+    assert len(page) < sum(len(f) for f in files) + len(to_html(d, fonts=fonts))
 
 
 def test_saves_do_not_depend_on_installed_fonts_by_default():

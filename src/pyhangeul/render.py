@@ -19,6 +19,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import html
+import json
 import os
 import re
 from pathlib import Path
@@ -561,9 +562,14 @@ def to_html(
 
     With ``fonts`` (a ``pyhangeul.fonts.FontSet``), each character format's faces — one
     per script slot, a substitute where a face is not installed, as Hancom substitutes —
-    become ``@font-face`` rules pointing at the font files (``file://`` URLs; embedded as
-    data URLs with ``embed_fonts``, which makes the page large but portable). Without, the
-    face names are given and the browser picks what it has.
+    become ``@font-face`` rules pointing at the font files (``file://`` URLs). With
+    ``embed_fonts`` the files are put in the page instead, so that it shows the same on
+    another machine: each file once, however many faces use it (substituted names, bold
+    drawn with the regular file), loaded by a script (``FontFace``), so they show only
+    where scripts run. The whole file goes in, not just the characters used: a Korean
+    font is 2–30 MB (함초롬돋움 about 30 MB), and the page is about 4/3 of the files it
+    uses. A face of a collection (``.ttc``) is named (``local()``), not embedded. Without
+    ``fonts``, the face names are given and the browser picks what it has.
     """
     r = _Html(doc, fonts, embed_fonts, Anchors(doc) if anchors else None)
     body = [r.section(s) for s in doc.sections]
@@ -578,10 +584,22 @@ def to_html(
         r.font_css.insert(0, f"@page {{ size: {_pt(w)} {_pt(h)}; margin: 0; }}")
     return (
         '<!DOCTYPE html>\n<html lang="ko">\n<head><meta charset="utf-8">'
-        f"{head}<style>{_CSS}\n{chr(10).join(r.font_css + r.image_css)}</style></head>\n<body>\n"
-        + "\n".join(body)
-        + "\n</body>\n</html>\n"
+        f"{head}<style>{_CSS}\n{chr(10).join(r.font_css + r.image_css)}</style>"
+        f"{r.font_script()}</head>\n<body>\n" + "\n".join(body) + "\n</body>\n</html>\n"
     )
+
+
+# decodes each embedded font file once and adds the faces made of it to the page, in the
+# order of their rules (a face from binary data is loaded at once, before the body is laid
+# out; a collection's face is named: local())
+_FONT_SCRIPT = (
+    "(function(){var files=[%s],faces=%s,data=[];"
+    "function file(n){if(!data[n]){var s=atob(files[n]),b=new Uint8Array(s.length);"
+    "for(var i=0;i<s.length;i++)b[i]=s.charCodeAt(i);data[n]=b.buffer;files[n]=null}"
+    "return data[n]}"
+    "faces.forEach(function(f){var src=typeof f[1]=='string'?f[1]:file(f[1]);"
+    "document.fonts.add(new FontFace(f[0],src,f[2]))})})();"
+)
 
 
 class _Html:
@@ -592,6 +610,9 @@ class _Html:
         self.families: dict = {}  # (Fonts, bold) → CSS font-family
         self.font_urls: dict = {}  # Face → src of its @font-face rules
         self.font_css: list[str] = []
+        self.font_files: dict = {}  # embedded: Face → number of its file in the script
+        # embedded: (family, file number or src of a collection's face, descriptors)
+        self.font_faces: list[tuple] = []
         self.markers = doc.list_markers()
         self.images: dict = {}  # binary item → CSS class, for one copy per image
         self.image_css: list[str] = []
@@ -628,11 +649,19 @@ class _Html:
             # one rule per face: the "other" slot's face first, for everything (a browser
             # tries the faces of a family last rule first), then the others by range
             for face, names in slots.items():
+                desc = {"weight": "bold"} if f.bold else {}
+                if "other" not in names:
+                    desc["unicodeRange"] = ", ".join(SLOT_RANGES[s] for s in names)
+                if self.embed_fonts:  # each file once (#99); all faces by script, in order
+                    src = self.font_src(face) if face.index else None
+                    n = src or self.font_files.setdefault(face, len(self.font_files))
+                    self.font_faces.append((family, n, desc))
+                    continue
                 rule = [f"font-family:'{family}'", f"src:{self.font_src(face)}"]
                 if f.bold:
                     rule.append("font-weight:bold")
-                if "other" not in names:
-                    rule.append("unicode-range:" + ", ".join(SLOT_RANGES[s] for s in names))
+                if "unicodeRange" in desc:
+                    rule.append(f"unicode-range:{desc['unicodeRange']}")
                 self.font_css.append(f"@font-face{{{';'.join(rule)}}}")
             fallback = f"'{f.font}'," if f.font else ""
             ours = f"'{family}'," if slots else ""  # no face found: the system's
@@ -663,14 +692,22 @@ class _Html:
             return 0.0
         return 0.5 - face.advance(" ") / face.units_per_em
 
+    def font_script(self) -> str:
+        """The embedded font files, each once, and the faces made of them (``FontFace``,
+        the same faces the ``@font-face`` rules would make: a data URL in each rule would
+        repeat a file for every family using it, #99)."""
+        if not self.font_faces:
+            return ""
+        files = ",".join(f'"{base64.b64encode(face.path.read_bytes()).decode()}"'
+                         for face in self.font_files)  # fmt: skip
+        faces = json.dumps(self.font_faces, separators=(",", ":")).replace("<", "\\u003c")
+        return f"<script>{_FONT_SCRIPT % (files, faces)}</script>"
+
     def font_src(self, face) -> str:
         if face not in self.font_urls:
             fmt = "opentype" if face.path.suffix.lower() == ".otf" else "truetype"
             if face.index:  # a face of a collection: a URL cannot pick it, its name can
                 src = f"local('{face.full_name or face.families[0]}')"
-            elif self.embed_fonts:
-                data = base64.b64encode(face.path.read_bytes()).decode()
-                src = f"url(data:font/{fmt};base64,{data}) format('{fmt}')"
             else:
                 src = f"url('{face.path.resolve().as_uri()}') format('{fmt}')"
             self.font_urls[face] = src

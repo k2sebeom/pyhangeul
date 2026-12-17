@@ -87,3 +87,17 @@ def test_cases_are_reproducible():
     for key in KEYS:
         name, fmt = key.rsplit(".", 1)
         assert build(name, fmt) == build(name, fmt), key
+
+
+def test_embedded_fonts_draw_like_linked_ones(chromium, fonts):
+    """``embed_fonts`` makes each file's faces by script, once per file (#99): the page
+    must look as with the files linked by ``@font-face`` rules."""
+    import pyhangeul
+
+    d = pyhangeul.open(build("characters", "hwp"))
+    linked = chromium.pdf(d.to_html(fonts=fonts), pixels.OUT / "embed.linked.pdf")
+    html = d.to_html(fonts=fonts, embed_fonts=True)
+    assert "file:" not in html
+    embedded = chromium.pdf(html, pixels.OUT / "embed.embedded.pdf")
+    got = pixels.compare(linked, embedded)
+    assert got.pages_actual == got.pages_expected and got.score == 0
