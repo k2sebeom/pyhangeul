@@ -23,6 +23,7 @@ import os
 import re
 from pathlib import Path
 
+from .anchors import AnchorMixin, Anchors
 from .compose import Compose
 from .fonts import SLOT_RANGES
 from .lists import format_number
@@ -163,14 +164,16 @@ class _Notes:
         return label
 
 
-class RenderMixin:
+class RenderMixin(AnchorMixin):
     """``to_markdown`` / ``to_html`` on a document (see the module docstring)."""
 
-    def to_markdown(self, *, images: str | os.PathLike[str] = "omit") -> str:
-        return to_markdown(self, images=images)
+    def to_markdown(self, *, images: str | os.PathLike[str] = "omit", anchors: bool = False) -> str:
+        return to_markdown(self, images=images, anchors=anchors)
 
-    def to_html(self, *, title: str = "", fonts=None, embed_fonts: bool = False) -> str:
-        return to_html(self, title=title, fonts=fonts, embed_fonts=embed_fonts)
+    def to_html(
+        self, *, title: str = "", fonts=None, embed_fonts: bool = False, anchors: bool = False
+    ) -> str:
+        return to_html(self, title=title, fonts=fonts, embed_fonts=embed_fonts, anchors=anchors)
 
 
 def _code_span(text: str) -> str:
@@ -198,7 +201,7 @@ def _heading_level(p) -> int | None:
 # -- Markdown ------------------------------------------------------------------------------
 
 
-def to_markdown(doc, *, images: str | os.PathLike[str] = "omit") -> str:
+def to_markdown(doc, *, images: str | os.PathLike[str] = "omit", anchors: bool = False) -> str:
     """The document as Markdown (GitHub flavour), content first and lossy.
 
     Styles "개요 1" … become headings, bullets ``-`` items, numbers ``1.`` items (Hangul and
@@ -210,7 +213,7 @@ def to_markdown(doc, *, images: str | os.PathLike[str] = "omit") -> str:
     the end. ``images``: ``"omit"`` writes ``![그림 N]()``, ``"inline"`` embeds data URIs,
     a directory writes the image files there and links them.
     """
-    r = _Markdown(doc, images)
+    r = _Markdown(doc, images, Anchors(doc) if anchors else None)
     blocks = []
     for section in doc.sections:
         blocks += r.paragraphs(section.paragraphs)
@@ -230,8 +233,10 @@ def _md_escape(text: str) -> str:
 
 
 class _Markdown:
-    def __init__(self, doc, images):
+    def __init__(self, doc, images, anchors: Anchors | None = None):
         self.doc = doc
+        self.anchors = anchors
+        self.depth = 0  # > 0 inside an object or a note: blocks there are not marked
         self.markers = doc.list_markers()
         self.images = images
         self.n_images = 0
@@ -246,7 +251,9 @@ class _Markdown:
             label, note = self.notes.found[done]
             done += 1
             saved, self.list_level = (self.list_level, self.list_columns), -1
+            self.depth += 1
             blocks = [b for b in self.paragraphs(note.paragraphs) if b.strip()]
+            self.depth -= 1
             self.list_level, self.list_columns = saved
             body = "\n\n".join(blocks).strip() or " "
             if label in self.notes.in_html:
@@ -262,6 +269,17 @@ class _Markdown:
         for p in paras:
             out += self.paragraph(p)
         return out
+
+    def mark(self, obj, block: str) -> str:
+        """``block`` after an ``<!-- anchor -->`` line (at its indent, inside a list item),
+        for blocks of the body text when rendering with anchors."""
+        if self.anchors is None or self.depth or not block:
+            return block
+        a = self.anchors.get(obj)
+        if a is None:
+            return block
+        lead = block[: len(block) - len(block.lstrip(" "))]
+        return f"{lead}<!-- {a} -->\n{block}"
 
     def paragraph(self, p) -> list[str]:
         text = self.runs(p)
@@ -291,10 +309,14 @@ class _Markdown:
                 lead = _md_escape(marker.text) + " " if marker is not None else ""
                 blocks.append(lead + text.strip())
                 self.list_level = -1
+        if blocks:
+            blocks[0] = self.mark(p, blocks[0])
         for o in _objects(p):
+            self.depth += 1
             block = self.object(o)
+            self.depth -= 1
             if block:
-                blocks.append(block)
+                blocks.append(self.mark(o, block))
                 self.list_level = -1
         if len(blocks) > 1 and self.list_level >= 0:
             return ["\n".join(blocks)]
@@ -525,7 +547,9 @@ def _border_css(side: str, b) -> str:
     return f"border-{side}:{max(b.width / 100, 0.5):g}pt {_LINE_CSS.get(b.type, 'solid')} {b.color}"
 
 
-def to_html(doc, *, title: str = "", fonts=None, embed_fonts: bool = False) -> str:
+def to_html(
+    doc, *, title: str = "", fonts=None, embed_fonts: bool = False, anchors: bool = False
+) -> str:
     """The document as one self-contained HTML page for previewing.
 
     Each section is a sheet of its paper size and margins (a new sheet at each hard page
@@ -541,7 +565,7 @@ def to_html(doc, *, title: str = "", fonts=None, embed_fonts: bool = False) -> s
     data URLs with ``embed_fonts``, which makes the page large but portable). Without, the
     face names are given and the browser picks what it has.
     """
-    r = _Html(doc, fonts, embed_fonts)
+    r = _Html(doc, fonts, embed_fonts, Anchors(doc) if anchors else None)
     body = [r.section(s) for s in doc.sections]
     endnotes = r.note_list("endnote")
     if endnotes:
@@ -561,8 +585,9 @@ def to_html(doc, *, title: str = "", fonts=None, embed_fonts: bool = False) -> s
 
 
 class _Html:
-    def __init__(self, doc, fonts=None, embed_fonts=False):
+    def __init__(self, doc, fonts=None, embed_fonts=False, anchors: Anchors | None = None):
         self.doc = doc
+        self.anchors = anchors
         self.fonts, self.embed_fonts = fonts, embed_fonts
         self.families: dict = {}  # (Fonts, bold) → CSS font-family
         self.font_urls: dict = {}  # Face → src of its @font-face rules
@@ -572,6 +597,11 @@ class _Html:
         self.image_css: list[str] = []
         self.pending: dict[str, list] = {"footnote": [], "endnote": []}  # notes to list
         self.page_no = 0  # number of the last sheet drawn (sections continue it)
+
+    def at(self, obj) -> str:
+        """``obj``'s anchor attribute (`` data-pyh-anchor="…"``), "" without anchors."""
+        a = self.anchors.get(obj) if self.anchors is not None else None
+        return f' data-pyh-anchor="{a}"' if a else ""
 
     def note_list(self, kind: str) -> str:
         """The notes of ``kind`` met since the last list (and the notes inside them)."""
@@ -804,7 +834,7 @@ class _Html:
         marker = self.markers.get(p._list_key) if p._heading() is not None else None
         lead = f'<span class="marker">{html.escape(marker.text)} </span>' if marker else ""
         inner = lead + self.runs(p) + "".join(self.object(o) for o in _objects(p))
-        return f'<div class="p" style="{";".join(css)}">{inner or "<br>"}</div>'
+        return f'<div class="p"{self.at(p)} style="{";".join(css)}">{inner or "<br>"}</div>'
 
     def runs(self, p) -> str:
         out = []
@@ -878,14 +908,17 @@ class _Html:
         if eq.color != "#000000":
             css += f";color:{eq.color}"
         script = html.escape(" ".join(eq.script.split()))
-        return f'<span class="obj eq" title="{script}" style="{css}">{script}</span>'
+        return f'<span class="obj eq"{self.at(eq)} title="{script}" style="{css}">{script}</span>'
 
     def picture(self, pic) -> str:
         size = f"width:{_pt(pic.width)};height:{_pt(pic.height)}"
         cls, ext = self.image_class(pic)
         if cls is None:
-            return f'<span class="obj missing" style="{size}">그림 ({html.escape(ext)})</span>'
-        return f'<span class="obj {cls}" role="img" style="{size}"></span>'
+            return (
+                f'<span class="obj missing"{self.at(pic)} style="{size}">'
+                f"그림 ({html.escape(ext)})</span>"
+            )
+        return f'<span class="obj {cls}"{self.at(pic)} role="img" style="{size}"></span>'
 
     def shape(self, s) -> str:
         size = f"width:{_pt(s.width)};height:{_pt(s.height)}"
@@ -893,10 +926,10 @@ class _Html:
             return self.picture(s.picture)
         if s.kind == "group":
             inner = "".join(self.shape(c) for c in s.children)
-            return f'<span class="obj" style="{size};position:relative">{inner}</span>'
+            return f'<span class="obj"{self.at(s)} style="{size};position:relative">{inner}</span>'
         if s.kind == "line":
             border = _border_css("top", s.line)
-            return f'<span class="obj" style="width:{_pt(s.width)};{border}"></span>'
+            return f'<span class="obj"{self.at(s)} style="width:{_pt(s.width)};{border}"></span>'
         css = [size]
         if s.kind in ("rect", "ellipse"):
             css.append(_border_css("left", s.line).replace("border-left", "border"))
@@ -912,7 +945,7 @@ class _Html:
             css.append("padding:2pt;text-indent:0")
         elif s.kind not in ("rect", "ellipse"):
             inner = f'<span class="missing">{html.escape(s.kind)}</span>'
-        return f'<span class="obj" style="{";".join(css)}">{inner}</span>'
+        return f'<span class="obj"{self.at(s)} style="{";".join(css)}">{inner}</span>'
 
     def table(self, t) -> str:
         widths = t.col_widths
@@ -920,12 +953,13 @@ class _Html:
         rows: dict[int, list] = {}
         for c in t.cells:
             rows.setdefault(c.row, []).append(c)
-        out = [f'<table class="t" style="width:{_pt(sum(widths))}">']
+        out = [f'<table class="t"{self.at(t)} style="width:{_pt(sum(widths))}">']
         cap = t.caption
         if _shown(cap):
             side = "top" if cap.side in ("top", "left") else "bottom"
             out.append(
-                f'<caption style="caption-side:{side}">{self.paragraphs(cap.paragraphs)}</caption>'
+                f'<caption{self.at(cap)} style="caption-side:{side}">'
+                f"{self.paragraphs(cap.paragraphs)}</caption>"
             )
         out.append(f"<colgroup>{cols}</colgroup>")
         for r in range(t.rows):
@@ -947,7 +981,8 @@ class _Html:
                 if c.fill:
                     css.append(f"background:{c.fill}")
                 out.append(
-                    f'<td{span} style="{";".join(css)}">{self.paragraphs(c.paragraphs)}</td>'
+                    f'<td{span}{self.at(c)} style="{";".join(css)}">'
+                    f"{self.paragraphs(c.paragraphs)}</td>"
                 )
             out.append("</tr>")
         out.append("</table>")
