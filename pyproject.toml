@@ -23,6 +23,11 @@ dev = [
     "pywin32>=308 ; sys_platform == 'win32'",
     "ruff>=0.6",
 ]
+docs = [
+    "furo>=2025.12.19",
+    "myst-parser>=4",
+    "sphinx>=8",
+]
 # rasterize and compare PDFs printed by the Hancom viewer (scripts/pdf_compare.py)
 render = [
     "pillow>=11",

@@ -176,7 +176,7 @@ pyhangeul.convert("보고서.hwp", "보고서.hwpx")  # Conversion(data, warning
 hx = doc.to_hwpx()  # 메모리에서 HwpxDocument로, hx.conversion_warnings
 ```
 
-### Markdown·HTML로 내보내기
+## Markdown·HTML로 내보내기
 
 ```python
 doc = pyhangeul.open("보도자료.hwp")
@@ -205,7 +205,7 @@ HWP 5 → HWPX로 바꿔도 Markdown이 같다(코퍼스 테스트). Markdown이
 멀쩡해 보인다. 한컴 확인(아래)의 앞 단계다. 쪽 나눔(쪽 나누기 말고)과 한컴과 같은 줄 나눔은 계산하지 않고, 쪽에
 떠 있는 개체는 그 문단 자리에 그린다. 장평·글자 위치는 반영하지 않는다.
 
-### 예제: 보도자료·개조식 보고서·기안문
+## 예제: 보도자료·개조식 보고서·기안문
 
 `scripts/examples/`에 공무원 문서 세 가지를 공개 API만으로 만드는 예제가 있다(XML·레코드를 직접 고치지 않는다).
 두 포맷 모두 검증기와 한컴 판정을 통과하는지 `tests/test_examples.py`가 확인한다.
@@ -216,7 +216,7 @@ uv run python scripts/examples/report.py out/         # 개조식 보고서: 제
 uv run python scripts/examples/draft.py out/          # 기안문(별지 제1호서식): 수신·제목, 1. 가. 1) 항목, 붙임, 발신명의, 결재 칸
 ```
 
-### 한글 호환성 검증
+## 한글 호환성 검증
 
 정답은 한컴 오피스다. 한컴 오피스 2024가 있는 Windows에서 COM으로 한컴을 움직인다([docs/hancom-fixtures.md](docs/hancom-fixtures.md)).
 
@@ -231,9 +231,9 @@ uv run python scripts/examples/draft.py out/          # 기안문(별지 제1호
   HWP 3.x, HWPML(.hml), 암호 문서는 지원하지 않는다(`UnsupportedFileError`).
 - 의존성: lxml (Python ≥ 3.13).
 
-개발 자료는 [docs/](docs/README.md), 기여 방법은 [CONTRIBUTING.md](CONTRIBUTING.md)에 있다.
+개발 자료는 [docs/](docs/README.md), 기여 방법은 [CONTRIBUTING.md](https://github.com/k2sebeom/pyhangeul/blob/main/CONTRIBUTING.md)에 있다.
 
 ## 고지
 
 본 제품은 한컴의 HWP 문서 파일(.hwp) 공개 문서를 참고하여 개발하였습니다.
-번들 템플릿과 참고 구현의 출처는 [NOTICE](NOTICE)에 있다.
+번들 템플릿과 참고 구현의 출처는 [NOTICE](https://github.com/k2sebeom/pyhangeul/blob/main/NOTICE)에 있다.

@@ -79,7 +79,7 @@ hh:head version=… secCnt=…
 
 ## 4. section*.xml (= HWP5 BodyText/SectionN)
 
-```xml
+```text
 <hs:sec ...>
   <hp:p id="…" paraPrIDRef="3" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0">
     <hp:run charPrIDRef="0">

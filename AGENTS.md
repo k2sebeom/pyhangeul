@@ -27,6 +27,11 @@ Notes for coding agents working on pyhangeul.
   them with `manifest.json`; the script empties the author and dates Hancom writes. Don't add
   files made by other tools or other people. pyhwp is AGPL: read it, never copy from it.
 - Run `uv run ruff check . && uv run ruff format --check . && uv run pytest -q -n auto` before committing.
+- Docs: Sphinx builds the API reference from the docstrings (reST: ``` ``code`` ```, `:class:`) and
+  the notes in `docs/` (`docs/conf.py`, pages in `docs/api/`). Check with
+  `uv run --group docs sphinx-build -W -b html docs docs/_build/html`; `.github/workflows/docs.yml`
+  builds it on every push and PR and publishes main to GitHub Pages. A new public class goes in
+  `docs/api/`.
 - CI (`.github/workflows/ci.yml`): `fast` runs lint and the whole suite over the fixtures on Linux,
   Windows and macOS (the Hancom tests skip); `render` compares `to_html` with the Hancom viewer's
   PDFs. The suite must pass anywhere without Hancom: a test that drives Hancom is `@needs_hancom`.
