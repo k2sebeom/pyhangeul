@@ -30,7 +30,7 @@ new.save("새문서.hwpx")  # save는 제 형식으로 쓴다(다른 확장자�
 from pyhangeul import Fonts
 from pyhangeul.units import mm, pt
 
-doc.paragraphs[0].text = "제목\t탭\n줄바꿈"
+doc.paragraphs[0].text = "제목\t탭\n줄바꿈"  # 문단 안 하이퍼링크·누름틀은 글과 함께 사라진다
 p = doc.add_paragraph("보통 ")
 p.add_run("굵게", bold=True, size=pt(14), color="#FF0000")
 

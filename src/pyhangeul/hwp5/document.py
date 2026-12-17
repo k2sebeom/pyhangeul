@@ -648,6 +648,7 @@ class Hwp5Style(StyleMixin):
 
 
 CTRL_CLICK_HERE = make_ctrl_id("%clk")
+CTRL_UNKNOWN_FIELD = make_ctrl_id("%unk")
 _FIELD_START, _FIELD_END = 3, 4  # control codes of a field's start (extended) and end (inline)
 # field CTRL_HEADER property (UINT32 after the control id) bit 15: the field was filled in;
 # Hancom writes an untouched one's guide as its text (HWPX ``dirty``, #74)
@@ -1422,8 +1423,13 @@ class Hwp5Run:
         tokens = self.paragraph._tokens()
         a, b = self._range(tokens)
         cs = tokens[a].cs
-        kept = [t for t in tokens[a:b] if not t.is_text and t.code not in _TEXTLIKE]
-        tokens[a:b] = kept + text_tokens(value, cs, self.paragraph._tab_data(tokens))
+        # the new text goes where the old text began: marks before it (a hyperlink's start
+        # after "앞 ") stay after it, so the text stays on its side of a field mark (#92)
+        first = next((i for i in range(a, b) if _is_textlike(tokens[i])), b)
+        before = [t for t in tokens[a:first] if not _is_textlike(t)]
+        after = [t for t in tokens[first:b] if not _is_textlike(t)]
+        new = text_tokens(value, cs, self.paragraph._tab_data(tokens))
+        tokens[a:b] = before + new + after
         self.paragraph._commit(tokens)
 
     @property
@@ -1441,6 +1447,31 @@ class Hwp5Run:
 
     def __repr__(self) -> str:
         return f"<Run {self.text!r} cs={self.char_shape_id}>"
+
+
+def _is_textlike(t: Token) -> bool:
+    return t.is_text or t.code in _TEXTLIKE
+
+
+def _is_memo(ctrl: Record) -> bool:
+    """Hancom's HWP 5 memo: an '%unk' field whose command starts with "MEMO/" (its text is
+    in a memo list of the section, not in the field)."""
+    return _ctrl_id(ctrl) == CTRL_UNKNOWN_FIELD and _field_command(ctrl).startswith("MEMO/")
+
+
+def _without_fields(tokens: list[Token]) -> list[Token]:
+    """``tokens`` less the start and end marks of the fields that start and end in them
+    (memos kept): what ``Paragraph.text = …`` drops with the text (#92)."""
+    drop, open_ = set(), []
+    for i, t in enumerate(tokens):
+        if t.code == _FIELD_START:
+            open_.append(i)
+        elif t.code == _FIELD_END and open_:
+            start = open_.pop()
+            ctrl = tokens[start].ctrl
+            if ctrl is None or not _is_memo(ctrl):
+                drop.update((start, i))
+    return [t for i, t in enumerate(tokens) if i not in drop]
 
 
 def _visible_groups(tokens: list[Token]) -> list[tuple[int, int]]:
@@ -1504,12 +1535,15 @@ class Hwp5Paragraph(te.TextEditMixin, ListParagraphMixin, StyleParagraphMixin):
     @text.setter
     def text(self, value: str) -> None:
         """Replace the text. Objects anchored in the paragraph (tables, pictures, section
-        definitions, fields …) are kept, in order, before the new text."""
+        definitions …) are kept, in order, before the new text. A field that starts and
+        ends in the paragraph (a hyperlink, a click-here field, a formula …) goes with the
+        text it held, as when the paragraph's text is overtyped in Hancom; memos and the
+        marks of fields reaching into other paragraphs are kept (#92)."""
         te.check_text(value)
-        tokens = self._tokens()
+        tokens = _without_fields(self._tokens())
         end_cs = tokens[-1].cs if tokens else 0
         text_cs = next((t.cs for t in tokens if t.is_text), end_cs)
-        kept = [t for t in tokens if not t.is_text and t.code not in _TEXTLIKE | {PARA_BREAK}]
+        kept = [t for t in tokens if not _is_textlike(t) and t.code != PARA_BREAK]
         new = kept + text_tokens(value, text_cs, self._tab_data(tokens))
         self._commit([*new, char_token(PARA_BREAK, end_cs)])
 

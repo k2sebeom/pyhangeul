@@ -445,6 +445,7 @@ def summary(doc) -> dict:
         "headers": [(h.page, h.text) for h in doc.headers],
         "footers": [(f.page, f.text) for f in doc.footers],
         "fields": [(f.name, f.guide, f.value) for f in doc.fields],
+        "links": [(f.paragraph.text, f.text, f.command) for f in doc.hyperlinks],
     }
 
 

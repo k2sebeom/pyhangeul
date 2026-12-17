@@ -1317,10 +1317,14 @@ class HwpxRun:
     @text.setter
     def text(self, value: str) -> None:
         te.check_text(value)
-        for t in children(self.element, "t"):
+        # the new text goes where the old text began, on its side of a field mark in the
+        # run (a hyperlink's fieldBegin after "앞 "), as in HWP 5 (#92)
+        ts = children(self.element, "t")
+        at = self.element.index(ts[0]) if ts else len(self.element)
+        for t in ts:
             self.element.remove(t)
         if value:
-            self.element.append(_make_t(self.element, value))
+            self.element.insert(at, _make_t(self.element, value))
         self.paragraph._touched()
 
     @property
@@ -1458,12 +1462,19 @@ class HwpxParagraph(te.TextEditMixin, ListParagraphMixin, StyleParagraphMixin):
     @text.setter
     def text(self, value: str) -> None:
         """Replace the text. Objects in the runs (section definition, tables, pictures,
-        controls …) are kept; the text goes into the first run that held text."""
+        controls …) are kept; the text goes into the first run that held text. A field
+        that starts and ends in the paragraph (a hyperlink, a click-here field, a formula …)
+        goes with the text it held, as when the paragraph's text is overtyped in Hancom;
+        memos and the marks of fields reaching into other paragraphs are kept, and the text
+        goes after them, as in HWP 5 (#92)."""
         te.check_text(value)
+        marks = self._drop_fields()
         runs = children(self.element, "run")
         if not runs:
             runs = [self._new_run(self._base_char_pr())]
         target = next((r for r in runs if child(r, "t") is not None), runs[-1])
+        if marks and runs.index(marks[-1]) >= runs.index(target):
+            target = marks[-1]
         for r in runs:
             for t in children(r, "t"):
                 r.remove(t)
@@ -1472,6 +1483,35 @@ class HwpxParagraph(te.TextEditMixin, ListParagraphMixin, StyleParagraphMixin):
         if value:
             target.append(_make_t(target, value))
         self._touched()
+
+    def _drop_fields(self) -> list[Element]:
+        """Remove the marks of the fields that start and end in this paragraph (memos
+        kept), and a ``hp:ctrl`` left empty; the runs that still hold a field mark."""
+        begins, pairs = {}, []
+        for run in children(self.element, "run"):
+            for c in children(run, "ctrl"):
+                for m in c:
+                    name = localname(m.tag)
+                    if name == "fieldBegin":
+                        begins[m.get("id")] = m
+                    elif name == "fieldEnd" and m.get("beginIDRef") in begins:
+                        begin = begins.pop(m.get("beginIDRef"))
+                        if begin.get("type") != "MEMO":
+                            pairs += [begin, m]
+        for m in pairs:
+            ctrl = m.getparent()
+            ctrl.remove(m)
+            if len(ctrl) == 0:
+                ctrl.getparent().remove(ctrl)
+        return [
+            run
+            for run in children(self.element, "run")
+            if any(
+                localname(m.tag) in ("fieldBegin", "fieldEnd")
+                for c in children(run, "ctrl")
+                for m in c
+            )
+        ]
 
     def add_run(self, text: str, **fmt) -> HwpxRun:
         """Append a run. Like HWP 5, it starts from the paragraph break's character shape,
