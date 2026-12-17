@@ -2881,7 +2881,7 @@ def rechain(paras: list[Record], start: Record, para_format, *, index: int | Non
     idx = index if index is not None else next((i for i, p in enumerate(paras) if p is start), None)
     if idx is None:
         return -1
-    prev_end = None
+    prev_end = None  # (where the previous paragraph's text ends, its objects' bottom)
     if idx > 0:
         prev_segs = _segs(paras[idx - 1])
         if prev_segs:
@@ -2906,7 +2906,7 @@ def rechain(paras: list[Record], start: Record, para_format, *, index: int | Non
             return idx + i
         if i > 0:
             prev_top = top
-        vpos = segs[0].vert_pos if new_page or prev_end is None else prev_end + fmt.space_before
+        vpos = segs[0].vert_pos if new_page or prev_end is None else _below(prev_end, fmt)
         changed = page_start = False
         out = []
         for k, seg in enumerate(segs):
@@ -2922,7 +2922,7 @@ def rechain(paras: list[Record], start: Record, para_format, *, index: int | Non
         p.child(Tag.PARA_LINE_SEG).payload = serialize_line_segs(out)
         if page_start:
             return idx + i + 1
-        prev_end = max(vpos, _object_bottom(p, out[0].vert_pos)) + fmt.space_after
+        prev_end = (vpos + fmt.space_after, _object_bottom(p, out[0].vert_pos - fmt.space_before))
     return len(paras)
 
 
@@ -2948,12 +2948,22 @@ def rechain_many(paras: list[Record], starts: list[Record], para_format) -> None
         reached = rechain(paras, paras[i], para_format, index=i)
 
 
-def _line_end(p: Record, segs: list, para_format) -> int:
-    """Where the next paragraph's first line starts, by ``p``'s cached lines."""
+def _line_end(p: Record, segs: list, para_format) -> tuple[int, int]:
+    """What the next paragraph starts below, by ``p``'s cached lines: the end of its text
+    and its space after, and the bottom of its 자리 차지 objects (see ``_below``)."""
     last = segs[-1]
-    after = para_format(struct.unpack_from("<H", p.payload, 8)[0]).space_after
+    fmt = para_format(struct.unpack_from("<H", p.payload, 8)[0])
     end = last.vert_pos + last.vert_size + last.spacing
-    return max(end, _object_bottom(p, segs[0].vert_pos)) + after
+    return end + fmt.space_after, _object_bottom(p, segs[0].vert_pos - fmt.space_before)
+
+
+def _below(prev_end: tuple[int, int], fmt) -> int:
+    """First line of a paragraph (format ``fmt``) after one that ends at ``prev_end``
+    (``_line_end``): below the text, its space after and this one's space before, and at
+    least below the objects; the spacing does not add to those (Hancom 2024, fixtures
+    placed_tables, table_after_heading, captions: #78)."""
+    text_end, object_bottom = prev_end
+    return max(text_end + fmt.space_before, object_bottom)
 
 
 def ctrl_placement(ctrl: Record) -> Placement:
@@ -2978,18 +2988,43 @@ def _is_object(ctrl: Record) -> bool:
 
 def _object_bottom(p: Record, top: int) -> int:
     """Lowest edge of the objects that take room in the flow (자리 차지 placed by the
-    paragraph), from the paragraph's first line at ``top``. Hancom starts the next
-    paragraph there (18 of 19 such anchors in the corpus: offset + height + outer top and
-    bottom margins), or below the paragraph's own lines when those end lower."""
+    paragraph), from the paragraph's top at ``top`` (its first line less its space before):
+    offset + height + outer top and bottom margins + a top or bottom caption. Hancom starts
+    the next paragraph there, or below the paragraph's own lines when those end lower."""
     bottom = top
     for c in p.children_of(Tag.CTRL_HEADER):
         if not _is_object(c):
             continue
         pl = ctrl_placement(c)
         if pl.pushes_text:
-            h = struct.unpack_from("<I", c.payload, 20)[0]
+            h = struct.unpack_from("<I", c.payload, 20)[0] + _caption_height(c)
             bottom = max(bottom, top + pl.vert_offset + h + pl.margins.top + pl.margins.bottom)
     return bottom
+
+
+def _caption_height(ctrl: Record) -> int:
+    """What a caption above or below an object adds to its height: the gap between them
+    (caption LIST_HEADER UINT16 @16) and the caption's lines (fixture captions: #78)."""
+    children = ctrl.children
+    for i, r in enumerate(children):
+        if r.tag == Tag.TABLE:
+            return 0
+        if r.tag != Tag.LIST_HEADER:
+            continue
+        data = r.payload
+        if len(data) < 18 or CAPTION_SIDES[struct.unpack_from("<I", data, 8)[0] & 3] not in (
+            "top",
+            "bottom",
+        ):
+            return 0
+        segs = []
+        for q in children[i + 1 :]:
+            if q.tag != Tag.PARA_HEADER:
+                break
+            segs += _segs(q)
+        text = segs[-1].vert_pos + segs[-1].vert_size if segs else 0
+        return struct.unpack_from("<H", data, 16)[0] + text
+    return 0
 
 
 def _refit_object_lines(para: Record, info: DocInfo) -> None:

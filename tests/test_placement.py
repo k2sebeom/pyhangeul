@@ -1,18 +1,19 @@
 import itertools
 import struct
+from dataclasses import replace
 
 import pytest
 
 import pyhangeul
 from pyhangeul import Margins, Placement
-from pyhangeul.hwp5.document import _line_end, _segs, ctrl_placement
+from pyhangeul.hwp5.document import _below, _line_end, _segs, ctrl_placement, rechain
 from pyhangeul.hwp5.file import Hwp5File
-from pyhangeul.hwp5.structs import ParaHeader
+from pyhangeul.hwp5.structs import ParaHeader, serialize_line_segs
 from pyhangeul.hwp5.tags import Tag, make_ctrl_id
 from pyhangeul.units import mm
 
 from .corpus import hwp_files
-from .fixtures import all_files, pairs
+from .fixtures import all_files, fixture, pairs
 from .hancom import assert_hancom_keeps, needs_hancom
 from .independent import independent_open
 from .test_picture import png
@@ -148,8 +149,10 @@ def test_hwp5_line_cache_below_a_top_and_bottom_table():
 
 
 def test_hwp5_line_end_matches_hancom_below_placed_objects():
-    """Where Hancom starts the paragraph after a 자리 차지 object anchored by its paragraph,
-    when neither paragraph has space before it (with space before: #78)."""
+    """Where Hancom starts the paragraph after a 자리 차지 object anchored by its paragraph:
+    the object hangs from the paragraph's top (above its space before), a top or bottom
+    caption adds its gap and lines, and the next paragraph starts below the object or below
+    the text, its space after and the next one's space before, whichever is lower (#78)."""
     tbl, gso = make_ctrl_id("tbl "), make_ctrl_id("gso ")
     hits = total = 0
     for f in hwp_files():
@@ -169,18 +172,33 @@ def test_hwp5_line_end_matches_hancom_below_placed_objects():
                 if len(objs) != 1 or not ctrl_placement(objs[0]).pushes_text:
                     continue
                 segs, nsegs = _segs(p), _segs(nxt)
-                if not segs or not nsegs or nsegs[0].vert_pos == 0:
-                    continue
+                if not segs or not nsegs or nsegs[0].vert_pos <= segs[0].vert_pos:
+                    continue  # on the next page
                 if info is None:
                     info = pyhangeul.open(f.read_bytes()).docinfo
                 nfmt = info.para_format(ParaHeader.parse(nxt.payload).para_shape_id)
-                here = info.para_format(ParaHeader.parse(p.payload).para_shape_id)
-                if here.space_before or nfmt.space_before:
-                    continue  # not this rule yet (#78)
                 total += 1
-                end = _line_end(p, segs, info.para_format) + nfmt.space_before
-                hits += end == nsegs[0].vert_pos
-    assert total >= 8 and hits >= total - 1, (hits, total)  # the miss: a caption (#78)
+                hits += _below(_line_end(p, segs, info.para_format), nfmt) == nsegs[0].vert_pos
+    assert total >= 25 and hits == total, (hits, total)
+
+
+@pytest.mark.parametrize("name", ["placed_tables", "table_after_heading", "captions"])
+def test_hwp5_rechain_puts_paragraphs_where_hancom_does(name):
+    """Re-chained from the top, the paragraphs around 자리 차지 tables (with space before
+    and after, and a caption) get the positions Hancom cached (#78)."""
+    doc = pyhangeul.open(fixture(name, "hwp"))
+    paras = [p.record for p in doc.sections[0].paragraphs]
+    want = [[g.vert_pos for g in _segs(r)] for r in paras]
+    for r in paras[1:]:  # all off by one
+        segs = _segs(r)
+        r.child(Tag.PARA_LINE_SEG).payload = serialize_line_segs(
+            [replace(g, vert_pos=g.vert_pos + 1) for g in segs]
+        )
+    stop = rechain(paras, paras[0], doc.docinfo.para_format)
+    page = next((i for i in range(1, len(want)) if want[i][0] <= want[i - 1][0]), len(want))
+    assert stop >= page  # the re-chain reached the first page's end
+    got = [[g.vert_pos for g in _segs(r)] for r in paras[:page]]
+    assert got == want[:page]
 
 
 @pytest.mark.parametrize("fmt", FORMATS)
