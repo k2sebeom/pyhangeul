@@ -66,3 +66,22 @@ def test_repeated_formatting_reuses_definitions():
         d.add_table(2, 2)
     assert (len(d.header.char_props), len(_fills(d.header))) == (n_char, n_fill)
     assert pyhangeul.open(d.to_bytes()).validate() == []
+
+
+def test_hwp5_border_fill_cache_sees_new_records():
+    """HWP 5 caches the BORDER_FILL records (#57): one interned after a lookup is found by
+    id, and interning it again reuses it, also after a save and reopen."""
+    d = pyhangeul.new("hwp")
+    di = d.docinfo
+    first = di.border_fill_payload(1)  # fills the cache
+    assert first is not None
+    n = len(di._border_fill_records())
+    new = bytes([first[0] ^ 1]) + first[1:]
+    bid = di.intern_border_fill(new)
+    assert bid == n + 1
+    assert di.border_fill_payload(bid) == new
+    assert di.border_fill_payload(n + 2) is None
+    assert di.intern_border_fill(new) == bid
+    assert di.intern_border_fill(first) == 1
+    back = pyhangeul.open(d.to_bytes()).docinfo
+    assert back.border_fill_payload(bid) == new
