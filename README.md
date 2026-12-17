@@ -65,8 +65,8 @@ p.add_run(" (중요)", bold=True, size=pt(14), color="#C00000")
 doc.form()["기안자"] = "주무관 ○○○"  # '기안자' 칸 옆 칸이나 누름틀을 채운다
 
 # 저장·변환·내보내기
-doc.save("보고서-최종.hwp")       # 저장 전에 검증한다(위반하면 ValidationError)
-doc.save_as("보고서-최종.hwpx")   # HWP 5 → HWPX, 옮기지 못한 개체는 경고로 돌려준다
+doc.save("보고서-최종.hwp")  # 저장 전에 검증한다(위반하면 ValidationError)
+doc.save_as("보고서-최종.hwpx")  # HWP 5 → HWPX, 옮기지 못한 개체는 경고로 돌려준다
 markdown = doc.to_markdown()
 ```
 

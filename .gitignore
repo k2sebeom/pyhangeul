@@ -208,3 +208,4 @@ hancom-check/
 # benchmark results and report (benchmark/run.py)
 benchmark/out/
 .render-test/
+.claude/worktrees/
