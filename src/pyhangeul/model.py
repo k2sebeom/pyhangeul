@@ -156,8 +156,10 @@ class Fonts:
         return [(lang, getattr(self, lang)) for lang in LANGS if getattr(self, lang)]
 
 
-# Ranges HWP 5 can store (CHAR_SHAPE byte arrays); HWPX uses the same.
+# Ranges HWP 5 can store (CHAR_SHAPE byte arrays); HWPX uses the same. ``size`` (HWPUNIT) is
+# what Hancom's 글자 모양 dialog takes: "1.0 ~ 4096.0 pt 사이의 숫자를 입력하세요."
 CHAR_RANGES = {
+    "size": (100, 409600),
     "spacing": (-50, 50),
     "ratio": (50, 200),
     "relative_size": (10, 250),
@@ -201,8 +203,19 @@ class CharFormat:
 CHAR_FORMAT_FIELDS = tuple(CharFormat.__dataclass_fields__)
 
 
+def check_char_changes(changes: dict) -> dict:
+    """Validate and normalize character format keywords (``set_format``, ``add_run``),
+    all of them before anything changes: TypeError for an unknown one, ValueError for a
+    value out of range."""
+    unknown = set(changes) - set(CHAR_FORMAT_FIELDS)
+    if unknown:
+        raise TypeError(f"unknown character format fields {sorted(unknown)}")
+    return {k: check_char_value(k, v) for k, v in changes.items()}
+
+
 def check_char_value(key: str, value):
-    """Validate one ``set_format`` keyword; returns the normalized value."""
+    """Validate one ``set_format`` keyword; returns the normalized value. Numbers out of
+    ``CHAR_RANGES`` (``size`` 1–4096 pt, as Hancom's dialog) raise ValueError."""
     if key in CHAR_RANGES:
         lo, hi = CHAR_RANGES[key]
         v = int(value)
@@ -341,8 +354,29 @@ class ParaFormat:
 PARA_FORMAT_FIELDS = tuple(ParaFormat.__dataclass_fields__)
 
 
-def check_para_changes(changes: dict) -> dict:
-    """Validate and normalize ``set_para_format`` keyword arguments."""
+# Line spacing in percent: what Hancom's 문단 모양 dialog takes ("0 ~ 500 % 사이의 숫자를
+# 입력하세요."). The other kinds are lengths; HWP 5 stores them doubled in an INT32.
+LINE_SPACING_PERCENT = (0, 500)
+_MAX_LENGTH = (1 << 31) // 2 - 1  # a doubled HWP 5 PARA_SHAPE length still fits an INT32
+
+
+@dataclass(frozen=True)
+class ParaRoom:
+    """What paragraph lengths may be, from the page: Hancom's 문단 모양 dialog keeps the
+    left and right margins and the indent within the body width (A4 with 30 mm margins:
+    −415 ~ 415 pt, indent 0 ~ 400.2 pt) and the space before and after within the paper
+    height (0 ~ 841.8 pt). pyhangeul allows the widest body and tallest paper of the
+    document, without Hancom's few points less."""
+
+    body_width: int
+    paper_height: int
+
+
+def check_para_changes(changes: dict, room: ParaRoom | None = None) -> dict:
+    """Validate and normalize ``set_para_format`` keyword arguments, all of them before
+    anything changes. ValueError for a value Hancom does not take: line spacing in percent
+    outside 0–500, a negative line spacing length or space before/after, and (with
+    ``room``) margins and indent wider than the body, spaces taller than the paper."""
     out = {}
     for key, value in changes.items():
         if key not in PARA_FORMAT_FIELDS:
@@ -351,12 +385,26 @@ def check_para_changes(changes: dict) -> dict:
             value = Align.coerce(value)
         elif key == "line_spacing":
             value = LineSpacing.coerce(value)
+            lo, hi = LINE_SPACING_PERCENT if value.kind == "percent" else (0, _MAX_LENGTH)
+            if not lo <= value.value <= hi:
+                unit = "%" if value.kind == "percent" else "HWPUNIT"
+                raise ValueError(
+                    f"{value.kind} line spacing must be between {lo} and {hi} {unit}, "
+                    f"not {value.value}"
+                )
         elif key == "word_break" and value not in WORD_BREAKS:
             raise ValueError(f"word_break must be one of {WORD_BREAKS}, not {value!r}")
         elif key == "latin_break" and value not in LATIN_BREAKS:
             raise ValueError(f"latin_break must be one of {LATIN_BREAKS}, not {value!r}")
         elif key in ("left", "right", "indent", "space_before", "space_after"):
             value = int(value)
+            spacing = key.startswith("space_")
+            hi = _MAX_LENGTH
+            if room is not None:
+                hi = room.paper_height if spacing else room.body_width
+            lo = 0 if spacing else -hi
+            if not lo <= value <= hi:
+                raise ValueError(f"{key} must be between {lo} and {hi} HWPUNIT, not {value}")
         elif key in ("keep_with_next", "keep_lines", "widow_orphan", "page_break_before"):
             value = bool(value)
         out[key] = value

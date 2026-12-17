@@ -48,6 +48,7 @@ from ..model import (
     ParaFormat,
     Underline,
     add_para_props,
+    check_char_changes,
     check_char_value,
     check_para_changes,
     color_from_hwpx,
@@ -66,6 +67,7 @@ from ..page import (
     check_page,
     from_hwpx_format,
     hwpx_position,
+    para_room,
 )
 from ..placement import Placement, hwpx_object_attrs, hwpx_pos_attrs
 from ..placement import from_hwpx as placement_from_hwpx
@@ -477,6 +479,7 @@ class Header:
         return el.get("id")
 
     def derive_char_pr(self, base_id: str | None, **changes) -> str:
+        changes = check_char_changes(changes)
         base = self._char_pr(base_id)
         if base is None:
             if not self.char_props:
@@ -1400,6 +1403,7 @@ class HwpxParagraph(te.TextEditMixin, ListParagraphMixin, StyleParagraphMixin):
 
     def set_para_format(self, **changes) -> None:
         """Change paragraph formatting, e.g. ``p.set_para_format(align="center")``."""
+        changes = check_para_changes(changes, para_room(self.doc))
         if not changes:
             return
         self._replace_para_ref(self.doc.header.derive_para_pr(self.para_pr_id, **changes))
@@ -1473,6 +1477,7 @@ class HwpxParagraph(te.TextEditMixin, ListParagraphMixin, StyleParagraphMixin):
         """Append a run. Like HWP 5, it starts from the paragraph break's character shape,
         not from the shape of the run before it; the break keeps that shape."""
         te.check_text(text)
+        fmt = check_char_changes(fmt)
         base = self._break_char_pr()
         cs = self.doc.header.derive_char_pr(base, **fmt) if fmt else base
         had_break_run = self._break_run() is not None
@@ -1579,7 +1584,9 @@ class HwpxParagraph(te.TextEditMixin, ListParagraphMixin, StyleParagraphMixin):
         """A new paragraph after this one, in its style. ``fmt`` may mix character format
         (``bold=True``) and paragraph format (``align="center"``) keywords;
         ``page_break=True`` starts it on a new page; ``bullet="-"`` / ``numbering=0`` (a level or
-        a ``Numbering``) give it a head, ``bullet=None`` drops the one it would inherit."""
+        a ``Numbering``) give it a head, ``bullet=None`` drops the one it would inherit.
+        Bad text or format values raise before anything changes, as in HWP 5
+        (``Hwp5Paragraph.insert_paragraph_after``)."""
         return self._new_paragraph(text, fmt, before=False)
 
     def insert_paragraph_before(self, text: str = "", **fmt) -> HwpxParagraph:
@@ -1603,6 +1610,8 @@ class HwpxParagraph(te.TextEditMixin, ListParagraphMixin, StyleParagraphMixin):
                 raise ValueError(f"{style.name!r} is a character style")
         fmt, bullet, numbering, has_list = split_list_keywords(fmt)
         fmt, para_fmt = split_format(fmt)
+        fmt = check_char_changes(fmt)  # before the paragraph goes in
+        para_fmt = check_para_changes(para_fmt, para_room(self.doc))
         el = _make(self.element, "p", id="0")  # Hancom's attribute order: id first
         for k in ("paraPrIDRef", "styleIDRef"):
             if self.element.get(k) is not None:

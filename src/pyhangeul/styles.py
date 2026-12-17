@@ -31,6 +31,7 @@ from .model import (
     check_char_value,
     check_para_changes,
 )
+from .page import para_room
 
 
 class StyleMixin:
@@ -51,7 +52,7 @@ class StyleMixin:
         """Change the style's paragraph format, and the paragraphs that use it as it is."""
         if self.kind != "para":
             raise ValueError(f"{self.name!r} is a character style; it has no paragraph format")
-        changes = check_para_changes(changes)
+        changes = check_para_changes(changes, para_room(self.doc))
         if not changes:
             return
         old = self._para_ref()
@@ -179,7 +180,7 @@ class StyleDocumentMixin:
         if unknown:
             raise TypeError(f"unknown format fields {sorted(unknown)}")
         char = {k: check_char_value(k, v) for k, v in char.items()}
-        para_ref = self._derive_para(b._para_ref(), **check_para_changes(para))
+        para_ref = self._derive_para(b._para_ref(), **check_para_changes(para, para_room(self)))
         char_ref = self._derive_char(b._char_ref(), **char) if char else b._char_ref()
         return self._create_style(name, eng_name, b, para_ref, char_ref)
 

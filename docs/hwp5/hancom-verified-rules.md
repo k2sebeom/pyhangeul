@@ -29,11 +29,13 @@ pyhangeul의 쓰기 경로와 `hwp5/validate.py`는 이 규칙을 지킨다.
 | HWPX `hh:paraPr` 분기 | 여백과 줄 간격은 `hp:switch` 안에 있다. `hp:case`(HwpUnitChar)가 실제 HWPUNIT, `hp:default`는 HWP5처럼 두 배(글자 단위는 2×값+1). 비율 줄 간격은 두 분기가 같다 | 코퍼스 여백 값 125,837개 모두. 검증기가 검사 |
 | HWPX switch 두 개 | `heading`을 담은 switch가 따로 있는 paraPr도 있다(3,639개). 여백은 `margin`을 담은 switch에서 찾는다 | 코퍼스 |
 | `intent` | OWPML은 들여쓰기를 `hc:intent`라고 쓴다(오타가 표준) | 스키마, 코퍼스 |
+| 값의 범위 | 한컴 문단 모양 대화상자: 비율 줄 간격 "0 ~ 500 % 사이의 숫자를 입력하세요", 왼쪽·오른쪽 여백은 본문 너비 안(A4·여백 30 mm: −415 ~ 415 pt, 가로 용지: −662 ~ 662 pt), 들여쓰기·내어쓰기 0 ~ 400.2 pt, 문단 위·아래 0 ~ 용지 높이(841.8 pt, 가로 595.2 pt). COM(`HParaShape`)은 아무 값이나 받는다(음수 줄 간격을 HWP로 저장하면 `4294967286` %). pyhangeul은 비율 0–500, 길이 줄 간격 ≥ 0, 여백·들여쓰기 ±(문서에서 가장 넓은 본문 너비), 문단 간격 0 ~ 가장 높은 용지 높이로 받고 그 밖은 문서를 바꾸기 전에 ValueError(#91). 검증기는 비율 0–500과 음수 아닌 길이 줄 간격을 본다(코퍼스 모두 통과). 고정 값·여백만·최소 줄 간격의 대화상자 상한은 확인하지 못했다 | 한컴 2024 대화상자(UI Automation으로 값을 넣고 설정), 코퍼스 |
 
 ## 글자 모양
 
 | 항목 | HWP5 `CHAR_SHAPE` | HWPX `hh:charPr` |
 |---|---|---|
+| 기준 크기 | `base_size` INT32, HWPUNIT. 한컴 글자 모양 대화상자는 "1.0 ~ 4096.0 pt 사이의 숫자를 입력하세요"(100–409600). COM은 0·음수도 받는다. pyhangeul은 그 밖을 ValueError로 거르고 검증기가 검사한다(#91, 코퍼스 최소 100) | `height`, 같은 범위 |
 | 자간·장평·상대 크기·글자 위치 | 언어 7개 바이트 배열(`spacings` −50…50, `ratios` 50…200, `rel_sizes` 10…250, `offsets` −100…100) | `hh:spacing`·`hh:ratio`·`hh:relSz`·`hh:offset`의 언어별 속성 |
 | 음영 | `shade_color`, 없으면 `0xFFFFFFFF` | `shadeColor`, 없으면 `"none"` |
 | 강조점 | 속성 bit 21–24, 0 없음 … 12 아래 점(hwplib `EmphasisSort`) | `symMark` 이름(`DOT_ABOVE` …), 같은 순서 |

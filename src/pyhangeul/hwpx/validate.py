@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 
 from .._tables import grid_problems
 from .._xml import child, children, localname
+from ..model import CHAR_RANGES, LINE_SPACING_PERCENT
 from ..page import PAGE_NUMBER_FORMATS, PAGE_NUMBER_POSITIONS
 from ..placement import HWPX_OBJECT_VALUES, HWPX_POS_VALUES
 from .extract import _t_text
@@ -61,8 +62,11 @@ def check_document(doc: HwpxDocument) -> list[str]:
         if cnt is not None and int(cnt) != len(fonts):
             problems.append(f"header: fontface {ff.get('lang')} fontCnt={cnt} but {len(fonts)}")
 
+    for cp in (e for e in header.iter() if localname(e.tag) == "charPr"):
+        _check_char_pr(cp, problems)
     for pp in (e for e in header.iter() if localname(e.tag) == "paraPr"):
         _check_para_pr(pp, problems)
+        _check_line_spacing(pp, problems)
         _check_heading(pp, ids, problems)
     _check_head_definitions(header, problems)
     _check_styles(header, ids, problems)
@@ -135,6 +139,33 @@ def _check_head_definitions(header, problems) -> None:
             problems.append(f"header: bullet {el.get('id')} char={el.get('char')!r}")
         elif name == "paraHead" and el.get("numFormat", "DIGIT") not in _NUM_FORMATS:
             problems.append(f"header: paraHead numFormat={el.get('numFormat')!r}")
+
+
+def _number(value: str | None) -> int | None:
+    try:
+        return int(value) if value is not None else None
+    except ValueError:
+        return None
+
+
+def _check_char_pr(cp, problems) -> None:
+    """``height`` is a size Hancom's dialog takes (1–4096 pt): every corpus charPr does."""
+    lo, hi = CHAR_RANGES["size"]
+    h = _number(cp.get("height"))
+    if h is None or not lo <= h <= hi:
+        problems.append(f"header: charPr {cp.get('id')} height {cp.get('height')!r} out of range")
+
+
+def _check_line_spacing(pp, problems) -> None:
+    """A percent line spacing is 0–500 (Hancom's dialog), a length is not negative (Hancom
+    saves a negative one to HWP 5 as 4294967286 %)."""
+    for ls in (e for e in pp.iter() if localname(e.tag) == "lineSpacing"):
+        v = _number(ls.get("value", "160"))
+        lo, hi = LINE_SPACING_PERCENT if ls.get("type", "PERCENT") == "PERCENT" else (0, None)
+        if v is None or v < lo or (hi is not None and v > hi):
+            problems.append(
+                f"header: paraPr {pp.get('id')} line spacing {ls.get('value')!r} out of range"
+            )
 
 
 def _check_para_pr(pp, problems) -> None:

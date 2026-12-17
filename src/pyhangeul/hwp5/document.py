@@ -45,6 +45,7 @@ from ..model import (
     ParaFormat,
     Underline,
     add_para_props,
+    check_char_changes,
     check_char_value,
     check_para_changes,
     color_from_colorref,
@@ -63,6 +64,7 @@ from ..page import (
     PageSetupMixin,
     PageSize,
     check_page,
+    para_room,
 )
 from ..placement import Placement, to_hwp5_attr
 from ..placement import from_hwp5 as placement_from_hwp5
@@ -232,6 +234,7 @@ class DocInfo:
             if 0 <= base_id < len(self.char_shapes)
             else (self.char_shapes[0])
         )
+        changes = check_char_changes(changes)
         cs = base.copy()
         for key, value in changes.items():
             if key == "font":
@@ -1524,6 +1527,7 @@ class Hwp5Paragraph(te.TextEditMixin, ListParagraphMixin, StyleParagraphMixin):
         The cached line layout follows: line positions and widths for the new margins, gaps
         for the new line spacing, and the vertical positions of this and later paragraphs.
         """
+        changes = check_para_changes(changes, para_room(self.doc))
         if not changes:
             return
         self._replace_para_ref(self.doc.docinfo.derive_para_shape(self.para_shape_id, **changes))
@@ -1611,6 +1615,7 @@ class Hwp5Paragraph(te.TextEditMixin, ListParagraphMixin, StyleParagraphMixin):
 
     def add_run(self, text: str, **fmt) -> Hwp5Run:
         te.check_text(text)
+        fmt = check_char_changes(fmt)
         tokens = self._tokens()
         end = tokens.pop() if tokens and tokens[-1].code == PARA_BREAK else None
         # New runs start from the paragraph's base shape (the one on its paragraph break),
@@ -2017,7 +2022,10 @@ class Hwp5Paragraph(te.TextEditMixin, ListParagraphMixin, StyleParagraphMixin):
 
         Like every method that takes text, it raises TypeError when ``text`` is not a ``str``
         and ValueError when it holds a lone surrogate (``"\\udc80"``), before anything
-        changes."""
+        changes. Format values Hancom does not take (``size`` outside 1–4096 pt,
+        ``line_spacing`` outside 0–500 %, margins wider than the body: see
+        ``check_para_changes``) raise ValueError, unknown keywords TypeError, also before
+        anything changes."""
         return self._new_paragraph(text, fmt, before=False)
 
     def insert_paragraph_before(self, text: str = "", **fmt) -> Hwp5Paragraph:
@@ -2041,6 +2049,8 @@ class Hwp5Paragraph(te.TextEditMixin, ListParagraphMixin, StyleParagraphMixin):
                 raise ValueError(f"{style.name!r} is a character style")
         fmt, bullet, numbering, has_list = split_list_keywords(fmt)
         fmt, para_fmt = split_format(fmt)
+        fmt = check_char_changes(fmt)  # before the paragraph goes in
+        para_fmt = check_para_changes(para_fmt, para_room(self.doc))
         rec = new_paragraph_record(self.record, self.record.level)
         if style is not None:
             h = ParaHeader.parse(rec.payload)

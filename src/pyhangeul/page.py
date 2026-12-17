@@ -9,6 +9,8 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from typing import NamedTuple
 
+from .model import ParaRoom
+
 
 class PageSize(NamedTuple):
     """Paper size, portrait (as both formats store it; ``landscape`` turns the page)."""
@@ -165,6 +167,23 @@ class PageSetupMixin:
         if margin_kw:
             margins = replace(margins, **margin_kw)
         self._set_page(size, landscape, margins)
+
+
+def para_room(doc) -> ParaRoom | None:
+    """The widest body and the tallest paper of ``doc``'s sections: how far paragraph
+    margins, indents and spaces may go (see ``ParaRoom``); None without a page setup."""
+    widths, heights = [], []
+    for section in doc.sections:
+        try:
+            size, landscape, m = section._page()
+        except ValueError:  # negative page margins in the file
+            continue
+        w, h = (size.height, size.width) if landscape else size
+        widths.append(w - m.left - m.right - m.gutter)
+        heights.append(h)
+    if not widths:
+        return None
+    return ParaRoom(max(max(widths), 0), max(heights))
 
 
 def check_page(size: PageSize, landscape: bool, m: PageMargins) -> None:

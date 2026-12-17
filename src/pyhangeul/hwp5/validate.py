@@ -12,6 +12,7 @@ import struct
 from typing import TYPE_CHECKING
 
 from .._tables import grid_problems
+from ..model import CHAR_RANGES, LINE_SPACING_PERCENT
 from ..placement import hwp5_attr_problems
 from . import heads
 from .document import CTRL_PAGE_NUMBER, section_tail_start
@@ -70,6 +71,7 @@ def check_document(doc: Hwp5Document) -> list[str]:
         if any(section_tail_start(p) is not None for p in body[:-1]):
             problems.append(f"{ctx}: memo list is not under the section's last paragraph")
     _check_heads(info, counts, problems)
+    _check_shape_values(info, problems)
     _check_faces(info, problems)
     _check_styles(info, limits, problems)
     _check_pictures(doc, problems)
@@ -110,6 +112,26 @@ def _check_pictures(doc: Hwp5Document, problems: list[str]) -> None:
     for p in doc.pictures:
         if not 1 <= p.bin_id <= len(entries):
             problems.append(f"picture refers to BIN_DATA {p.bin_id}, but there are {len(entries)}")
+
+
+def _check_shape_values(info, problems: list[str]) -> None:
+    """CHAR_SHAPE sizes are 1–4096 pt and PARA_SHAPE percent line spacings 0–500 % (what
+    Hancom's dialogs take); a line spacing length is not negative. True for every corpus
+    file."""
+    lo, hi = CHAR_RANGES["size"]
+    for i, cs in enumerate(info.char_shapes):
+        if not lo <= cs.base_size <= hi:
+            problems.append(f"DocInfo: CHAR_SHAPE {i} size {cs.base_size} out of range")
+    for i, r in enumerate(info._para_shape_records()):
+        ps = ParaShape.parse(r.payload)
+        kinds = [(ps.field(0, 1), ps.line_space)]
+        if ps.has("attr3") and ps.has("line_space2"):
+            kinds.append((ps.attr3 & 0x1F, ps.line_space2))
+        for kind, value in kinds:
+            low, high = LINE_SPACING_PERCENT if kind == 0 else (0, (1 << 31) - 1)
+            if not low <= value <= high:
+                problems.append(f"DocInfo: PARA_SHAPE {i} line spacing {value} out of range")
+                break
 
 
 def _check_heads(info, counts, problems: list[str]) -> None:
