@@ -103,20 +103,32 @@ class Hancom:
         return self._stage / f"{self._n}{suffix}"
 
     @staticmethod
-    def _in_temp(path: Path) -> bool:
-        return path.is_relative_to(Path(tempfile.gettempdir()).resolve())
+    def _in_temp(path: Path) -> Path | None:
+        """``path`` spelled under TEMP as TEMP spells itself, or None outside TEMP.
+
+        Hancom trusts the temp directory only in that spelling: with TEMP in 8.3 form
+        (``C:\\Users\\ADMINI~1\\...``), the long form of the same file gets the prompt.
+        """
+        temp = Path(tempfile.gettempdir())
+        resolved = path.resolve()
+        if not resolved.is_relative_to(temp.resolve()):
+            return None
+        return temp / resolved.relative_to(temp.resolve())
 
     def open(self, path: Path) -> bool:
-        path = Path(path).resolve()
+        path = Path(path)
         name = path.name
-        if not self._in_temp(path):
-            path = Path(shutil.copy(path, self._staging(path.suffix)))
+        path = self._in_temp(path) or Path(shutil.copy(path, self._staging(path.suffix)))
         with self._no_dialog(f"opening {name}"):
             return bool(self.app.Open(str(path), FORMATS[path.suffix.lower()], ""))
 
     def save(self, path: Path) -> bool:
         path = Path(path).resolve()
-        target = path if self._in_temp(path) else self._staging(path.suffix)
+        target = self._in_temp(path)
+        if target is not None:
+            path = target
+        else:
+            target = self._staging(path.suffix)
         with self._no_dialog(f"saving {path.name}"):
             if not self.app.SaveAs(str(target), FORMATS[path.suffix.lower()], ""):
                 return False
