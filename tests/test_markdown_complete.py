@@ -43,6 +43,33 @@ def test_missing_reports_what_is_left_out():
     assert missing(plain, r"\~\~\~ **a\*b** \[1\][^1]").missing == []
 
 
+def test_missing_reads_html_tables_as_a_reader_does():
+    """In an HTML table "~~" is text, not strike out, and a backtick after a nested table is
+    no code span (backticks there are text): neither may report a paragraph missing (#69)."""
+    paras = [SourceParagraph("(‘09.4~~12)", False), SourceParagraph("뒤 `가` 끝", False)]
+    md = (
+        "<table><tr><td>(‘09.4~~12)</td><td><table><tr><td>안</td></tr></table>"
+        "뒤 `가` 끝</td></tr></table>\n\n`x`\n"
+    )
+    assert missing(paras, md).missing == []
+    assert markdown_objects(md).equations == 1  # only the code span outside the table
+
+
+@pytest.mark.parametrize("fmt", FORMATS)
+def test_html_table_text_with_markdown_signs_is_complete(fmt):
+    """A merged table (written as HTML) holding "~~", a nested table and a backtick (#69)."""
+    d = pyhangeul.new(fmt)
+    t = d.add_table(2, 2)
+    t.merge(0, 0, 1, 0)
+    t.cell(0, 0).paragraphs[0].text = "(‘09.4~~12)"
+    outer = t.cell(0, 1)
+    outer.add_table(1, 1).cell(0, 0).paragraphs[0].text = "안"
+    outer.add_paragraph("뒤 `가` 끝")
+    md = d.to_markdown()
+    assert "<table" in md
+    check(d.to_bytes(), md)
+
+
 @pytest.mark.parametrize("fmt", FORMATS)
 def test_text_markdown_would_swallow(fmt):
     """Text that reads as Markdown syntax is escaped so a reader shows it (#64): a lone "-"
