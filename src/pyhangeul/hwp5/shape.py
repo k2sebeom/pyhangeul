@@ -28,6 +28,7 @@ import struct
 from ..borders import LINE_TYPES, Border
 from ..model import color_from_colorref, colorref_from_color
 from ..shapes import DEFAULT_LINE_WIDTH, HWP5_KINDS
+from ..shapes import group_box as shapes_group_box
 from .picture import CTRL_GSO
 from .records import Record
 from .tags import Tag, make_ctrl_id
@@ -150,6 +151,23 @@ def current_size(sc: Record) -> tuple[int, int]:
     if len(d) < b + 28:
         return 0, 0
     return struct.unpack_from("<II", d, b + 20)
+
+
+def group_box(sc: Record) -> tuple[int, int, int, int] | None:
+    """Where a group member is drawn in its group (``shapes.group_box``): its original size
+    mapped by its matrices, else its offset and current size."""
+    d, b = sc.payload, _base(sc)
+    if len(d) < b + _HEAD.size:
+        return None
+    x, y, _, _, org_w, org_h, cur_w, cur_h, *_, n = _HEAD.unpack_from(d, b)
+    count = 6 * (1 + 2 * n)
+    o = b + _HEAD.size
+    if len(d) >= o + 8 * count:
+        m = struct.unpack_from(f"<{count}d", d, o)
+        box = shapes_group_box(org_w, org_h, [m[i : i + 6] for i in range(0, count, 6)])
+        if box is not None:
+            return box
+    return x, y, cur_w, cur_h
 
 
 def _style_offset(sc: Record) -> int | None:

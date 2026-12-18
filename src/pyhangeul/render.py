@@ -947,8 +947,9 @@ class _Html:
         script = html.escape(" ".join(eq.script.split()))
         return f'<span class="obj eq"{self.at(eq)} title="{script}" style="{css}">{script}</span>'
 
-    def picture(self, pic) -> str:
-        size = f"width:{_pt(pic.width)};height:{_pt(pic.height)}"
+    def picture(self, pic, box: str = "") -> str:
+        """``box``: the CSS that places a member of a group (its size and position)."""
+        size = box or f"width:{_pt(pic.width)};height:{_pt(pic.height)}"
         cls, ext = self.image_class(pic)
         if cls is None:
             return (
@@ -958,15 +959,23 @@ class _Html:
         return f'<span class="obj {cls}"{self.at(pic)} role="img" style="{size}"></span>'
 
     def shape(self, s) -> str:
-        size = f"width:{_pt(s.width)};height:{_pt(s.height)}"
+        width, height, size = s.width, s.height, ""
+        box = s.box  # a member of a group: where (and how big) the group draws it
+        if box is not None:
+            x, y, width, height = box
+            size = f"position:absolute;left:{_pt(x)};top:{_pt(y)};"
+        size += f"width:{_pt(width)};height:{_pt(height)}"
         if s.kind == "picture" and s.picture is not None:  # a picture in a group
-            return self.picture(s.picture)
+            return self.picture(s.picture, size)
         if s.kind == "group":
             inner = "".join(self.shape(c) for c in s.children)
-            return f'<span class="obj"{self.at(s)} style="{size};position:relative">{inner}</span>'
+            if box is None:
+                size += ";position:relative"
+            return f'<span class="obj"{self.at(s)} style="{size}">{inner}</span>'
         if s.kind == "line":
             border = _border_css("top", s.line)
-            return f'<span class="obj"{self.at(s)} style="width:{_pt(s.width)};{border}"></span>'
+            size = size.rsplit(";height:", 1)[0]
+            return f'<span class="obj"{self.at(s)} style="{size};{border}"></span>'
         css = [size]
         if s.kind in ("rect", "ellipse"):
             css.append(_border_css("left", s.line).replace("border-left", "border"))

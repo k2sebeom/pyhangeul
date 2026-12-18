@@ -2796,17 +2796,15 @@ class HwpxPicture(_Placed):
     def __init__(self, doc: HwpxDocument, el: Element):
         self.doc, self.element = doc, el
 
-    def _size(self, attr: str) -> int:
-        sz = child(self.element, "sz")
-        return int(sz.get(attr, "0")) if sz is not None else 0
-
     @property
     def width(self) -> int:
-        return self._size("width")
+        """Width (HWPUNIT): ``hp:sz``; a member of a group has none, its own size is its
+        ``curSz`` (0 while not scaled) or ``orgSz``."""
+        return hwpx_shape.size(self.element)[0]
 
     @property
     def height(self) -> int:
-        return self._size("height")
+        return hwpx_shape.size(self.element)[1]
 
     @property
     def bin_ref(self) -> str | None:
@@ -2866,6 +2864,15 @@ class HwpxShape(ShapeMixin, _SubList, _Placed):
     @property
     def height(self) -> int:
         return hwpx_shape.size(self.element)[1]
+
+    @property
+    def box(self) -> tuple[int, int, int, int] | None:
+        """For a member of a group, where its group draws it: (x, y, width, height) in
+        HWPUNIT from the group's top-left corner, after the scaling the group gives its
+        members (``width``/``height`` are the member's own size); None for other shapes."""
+        if child(self.element, "pos") is not None:
+            return None
+        return hwpx_shape.group_box(self.element)
 
     @property
     def placement(self) -> Placement | None:

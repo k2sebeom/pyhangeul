@@ -24,6 +24,7 @@ from .._xml import Element, child, localname
 from ..borders import _HWPX_TYPES, LINE_TYPES, Border
 from ..model import color_from_hwpx
 from ..shapes import DEFAULT_LINE_WIDTH
+from ..shapes import group_box as shapes_group_box
 from .picture import _IDENTITY, HC
 
 VALIGNS = {"top": "TOP", "center": "CENTER", "bottom": "BOTTOM"}
@@ -198,3 +199,32 @@ def is_unscaled(el: Element) -> bool:
 
 def members(el: Element, kinds) -> list[Element]:
     return [c for c in el if localname(c.tag) in kinds] if localname(el.tag) == "container" else []
+
+
+def _signed(v: str | None) -> int:
+    """An ``hp:offset`` coordinate: Hancom writes a negative one as an unsigned 32-bit
+    number (-310 → 4294966986)."""
+    try:
+        n = int(v or 0)
+    except ValueError:
+        return 0
+    return n - (1 << 32) if n >= 1 << 31 else n
+
+
+def group_box(el: Element) -> tuple[int, int, int, int] | None:
+    """Where a group member is drawn in its group (``shapes.group_box``): its ``orgSz``
+    mapped by its ``hp:renderingInfo`` matrices, else its offset and size."""
+    org, ri = child(el, "orgSz"), child(el, "renderingInfo")
+    if org is not None and ri is not None:
+        try:
+            matrices = [tuple(float(m.get(f"e{i}", "")) for i in range(1, 7)) for m in ri]
+        except ValueError:
+            matrices = []
+        w, h = int(org.get("width", 0)), int(org.get("height", 0))
+        box = shapes_group_box(w, h, matrices)
+        if box is not None:
+            return box
+    off = child(el, "offset")
+    if off is None:
+        return None
+    return (_signed(off.get("x")), _signed(off.get("y")), *size(el))

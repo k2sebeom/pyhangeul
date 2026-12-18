@@ -1,8 +1,10 @@
 """Drawing objects: reading shapes, groups and charts; making lines, rectangles, text boxes."""
 
 import io
+import re
 import struct
 import zipfile
+from pathlib import Path
 
 import pytest
 from lxml import etree
@@ -350,3 +352,57 @@ def test_corpus_text_boxes_can_be_rewritten(path, tmp_path):
     assert [s.text for s in again] == [f"상자 {i}\n둘째 줄" for i in range(len(boxes))]
     if path.suffix.lower() == ".hwpx":
         assert zipfile.ZipFile(io.BytesIO(data)).testzip() is None
+
+
+# Fixtures cannot hold groups (COM cannot make them): the benchmark's Hancom-saved press
+# releases have a logo group (three pictures scaled into a 47509 × 3721 group) in a text box.
+BENCH = Path(__file__).parents[1] / "benchmark" / "set"
+LOGO_BOXES = [(0, 1133, 6860, 2388), (9360, 0, 27779, 3721), (38559, 474, 8950, 3163)]
+
+
+def _logo_group(path: Path):
+    return next(s for s in pyhangeul.open(path).iter_shapes() if s.kind == "group")
+
+
+@pytest.mark.parametrize("fmt", FORMATS)
+def test_group_members_are_read_with_their_size_and_place_in_the_group(fmt):
+    """#97: the pictures of an HWPX group have no ``hp:sz`` (``curSz`` 0 × 0): their size is
+    ``orgSz``, as in HWP 5; ``box`` is where the group draws them, after its matrices."""
+    g = _logo_group(BENCH / f"2025-02-kasa-personnel.{fmt}")
+    assert g.box is None and (g.width, g.height) == (47509, 3721)
+    sizes = [(9480, 3300), (53640, 8340), (6082, 2457)]
+    assert [(c.width, c.height) for c in g.children] == sizes
+    assert [(c.picture.width, c.picture.height) for c in g.children] == sizes
+    assert [c.box for c in g.children] == LOGO_BOXES
+
+
+def test_a_scaled_group_maps_its_members_into_its_current_size():
+    """A group Hancom shrank (its ``curSz`` height 3635): each member's first scale pair is
+    the group's, applied after its own; the boxes land in the group's current size."""
+    g = _logo_group(BENCH / "2024-11-research-awards.hwpx")
+    assert (g.width, g.height) == (47509, 3635)
+    boxes = [c.box for c in g.children]
+    assert boxes == [(0, 1107, 6860, 2333), (9360, 0, 27779, 3635), (38559, 463, 8950, 3090)]
+    assert all(x >= 0 and y >= 0 and x + w <= g.width and y + h <= g.height
+               for x, y, w, h in boxes)  # fmt: skip
+
+
+def test_group_box_composes_matrices_in_stored_order():
+    from pyhangeul.shapes import group_box
+
+    t, s1, s2 = (1, 0, 100, 0, 1, 50), (1, 0, 0, 0, 0.5, 0), (2, 0, 10, 0, 1, 0)
+    ident = (1, 0, 0, 0, 1, 0)
+    # x: 2·x + 10 then + 100; y: (0.5·y) + 50
+    assert group_box(10, 20, [t, s1, ident, s2, ident]) == (110, 50, 20, 10)
+    assert group_box(10, 20, []) is None
+    assert group_box(10, 20, [(float("nan"),) * 6]) is None
+
+
+@pytest.mark.parametrize("name", ["2025-02-kasa-personnel", "2024-04-kostat-ai-lecture"])
+def test_to_html_draws_group_members_where_the_group_puts_them(name):
+    """Both formats draw the logos of the group alike, scaled into it (#97)."""
+    hwp, hwpx = (pyhangeul.open(BENCH / f"{name}.{f}").to_html() for f in FORMATS)
+    assert hwp == hwpx
+    assert "width:0pt" not in hwpx
+    middle = "position:absolute;left:93.6pt;top:0pt;width:277.79pt;height:37.21pt"
+    assert re.search(rf'<span class="obj img\d+" role="img" style="{middle}">', hwpx)

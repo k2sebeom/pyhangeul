@@ -3408,6 +3408,13 @@ class Hwp5Shape(ShapeMixin, _SubList, _Placed):
         return shp.current_size(self.sc)[1]
 
     @property
+    def box(self) -> tuple[int, int, int, int] | None:
+        """For a member of a group, where its group draws it: (x, y, width, height) in
+        HWPUNIT from the group's top-left corner, after the scaling the group gives its
+        members (``width``/``height`` are the member's own size); None for other shapes."""
+        return shp.group_box(self.sc) if self.ctrl is None else None
+
+    @property
     def placement(self) -> Placement | None:
         """Where the shape sits (None for a member of a group: the group places it)."""
         return ctrl_placement(self.ctrl) if self.ctrl is not None else None

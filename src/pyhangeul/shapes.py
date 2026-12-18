@@ -204,6 +204,33 @@ def text_box_height(paragraphs: list[tuple], inner_width: int, margins: int) -> 
     return max(total - last_gap, 0) + margins + mm(1)
 
 
+def group_box(
+    width: int, height: int, matrices: list[tuple[float, ...]]
+) -> tuple[int, int, int, int] | None:
+    """Where a member of a group is drawn in its group: (x, y, width, height) of the
+    member's original ``width`` × ``height`` box mapped by its rendering matrices (the
+    translation, then each scale and rotation pair, 6 numbers ``e1``…``e6`` each: x' =
+    e1·x + e2·y + e3, y' = e4·x + e5·y + e6). Hancom's member matrices compose in the
+    order stored, the translation outermost (T·S1·R1·S2·R2…), and map into the group's
+    current size (docs/hwp5/hancom-verified-rules.md, "묶음 개체의 크기와 자리"). None
+    without a translation matrix."""
+    if not matrices or any(len(m) != 6 for m in matrices):
+        return None
+    a, b, c, d, e, f = 1.0, 0.0, 0.0, 0.0, 1.0, 0.0  # the product so far
+    for m1, m2, m3, m4, m5, m6 in matrices:
+        a, b, c, d, e, f = (
+            a * m1 + b * m4, a * m2 + b * m5, a * m3 + b * m6 + c,
+            d * m1 + e * m4, d * m2 + e * m5, d * m3 + e * m6 + f,
+        )  # fmt: skip
+    corners = [(0, 0), (width, 0), (0, height), (width, height)]
+    xs = [a * x + b * y + c for x, y in corners]
+    ys = [d * x + e * y + f for x, y in corners]
+    if not all(math.isfinite(v) for v in (*xs, *ys)):
+        return None
+    x, y = round(min(xs)), round(min(ys))
+    return x, y, round(max(xs)) - x, round(max(ys)) - y
+
+
 class ShapeMixin:
     """What both backends' shapes share; they provide ``kind``, ``width``, ``height``,
     ``children``, ``paragraphs``, ``is_text_box``, ``_text_room()`` and ``set_size()``."""
