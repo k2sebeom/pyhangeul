@@ -24,6 +24,7 @@ from dataclasses import dataclass, field
 from os import PathLike
 from pathlib import Path
 
+from .._paths import refuse_same_file, target_suffix
 from ..errors import UnsupportedFileError
 from ..hwp5.file import Hwp5File, inflate
 from ..hwp5.records import Record
@@ -507,8 +508,13 @@ def convert(
 ) -> Conversion:
     """Convert an HWP 5 document (path or bytes) to HWPX; write it to ``target`` if given.
 
-    With ``validate`` (the default) the result is checked by the HWPX validator and a
+    ``target`` must end in ``.hwpx`` (any case) and must not be the source file; otherwise
+    :class:`ValueError` is raised before anything is converted or written, as ``save_as``
+    does. With ``validate`` (the default) the result is checked by the HWPX validator and a
     :class:`~pyhangeul.ValidationError` is raised instead of writing a bad file."""
+    if target is not None:
+        target_suffix(target, (".hwpx",), "convert")  # not a ZIP named .hwp or .txt (#95)
+        refuse_same_file(source, target, "convert")
     data = bytes(source) if isinstance(source, (bytes, bytearray)) else Path(source).read_bytes()
     result = hwp5_to_hwpx(Hwp5File(data))
     if validate:

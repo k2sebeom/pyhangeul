@@ -243,8 +243,9 @@ def test_save_as_by_suffix(tmp_path):
     doc = _press_release_hwp5()
     assert doc.save_as(tmp_path / "same.hwp") == []
     assert pyhangeul.open(tmp_path / "same.hwp").format == "hwp5"
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match=r"save_as: use a \.hwp or \.hwpx file name"):
         doc.save_as(tmp_path / "x.docx")
+    assert doc.save_as(str(tmp_path / "upper.HWPX")) == []
     hwpx = doc.to_hwpx()
     assert hwpx.conversion_warnings == []
     assert hwpx.save_as(tmp_path / "again.hwpx") == []
@@ -261,6 +262,36 @@ def test_convert_function(tmp_path):
     assert pyhangeul.convert(src.read_bytes()).data == result.data  # deterministic
     with pytest.raises(UnsupportedFileError):
         pyhangeul.convert(result.data)  # already HWPX
+    assert pyhangeul.convert(src, str(tmp_path / "upper.HWPX")).data == result.data
+
+
+@pytest.mark.parametrize("name", ["out.hwp", "out.HWP", "out.txt", "out.pdf", "out.docx", "out"])
+def test_convert_refuses_a_target_that_is_not_hwpx(tmp_path, name):
+    """convert writes HWPX, so like save_as it refuses any other name before writing
+    anything: a ZIP named .hwp or .txt would pass for another format (#95)."""
+    src = tmp_path / "in.hwp"
+    _press_release_hwp5().save(src)
+    original = src.read_bytes()
+    for convert_ in (pyhangeul.convert, convert):
+        with pytest.raises(ValueError, match=r"convert: use a \.hwpx file name"):
+            convert_(src, tmp_path / name)
+        with pytest.raises(ValueError, match=r"convert: use a \.hwpx file name"):
+            convert_(original, str(tmp_path / name))
+    with pytest.raises(ValueError, match=r"convert: use a \.hwpx"):
+        pyhangeul.convert(src, src)  # convert(p, p) must not overwrite the HWP 5 original
+    assert not (tmp_path / name).exists()
+    assert src.read_bytes() == original
+
+
+def test_convert_refuses_to_overwrite_its_source(tmp_path):
+    """An HWP 5 file misnamed .hwpx converted onto itself is refused, not replaced (#95)."""
+    src = tmp_path / "misnamed.hwpx"
+    src.write_bytes(_press_release_hwp5().to_bytes())
+    original = src.read_bytes()
+    for convert_ in (pyhangeul.convert, convert):
+        with pytest.raises(ValueError, match="the target is the source"):
+            convert_(src, str(src))
+    assert src.read_bytes() == original
 
 
 def test_unconvertible_controls_are_reported():

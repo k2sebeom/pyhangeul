@@ -12,6 +12,7 @@ from .. import _textedit as te
 from .. import image as img
 from .._ids import IdSource
 from .._linebreak import Metrics
+from .._paths import target_suffix
 from .._tables import (
     CellFormatMixin,
     TableFormatMixin,
@@ -1058,9 +1059,14 @@ class Hwp5Document(
         return self.file.to_bytes()
 
     def save(self, path: str | Path, *, validate: bool = True) -> None:
-        """Write this HWP 5 document to ``path`` (``save_as`` converts by file name)."""
+        """Write this HWP 5 document to ``path``, which must end in ``.hwp`` (any case).
+
+        A ``.hwpx`` name raises :class:`ValueError` pointing to ``save_as`` (which converts),
+        and so does any other name (``.txt``, ``.pdf``, none): an HWP 5 file under that name
+        is not what the name claims. ``to_bytes`` gives the bytes for other targets."""
         if Path(path).suffix.lower() == ".hwpx":  # an HWP 5 file named .hwpx (#68)
             raise ValueError("save writes HWP 5: use save_as to convert to .hwpx")
+        target_suffix(path, (".hwp",), "save")  # .txt, .pdf, no extension (#95)
         Path(path).write_bytes(self.to_bytes(validate=validate))
 
     def to_hwpx(self, *, validate: bool = True):
@@ -1083,14 +1089,13 @@ class Hwp5Document(
         return doc
 
     def save_as(self, path: str | Path, *, validate: bool = True) -> list[str]:
-        """Save in the format the file name asks for: ``.hwp`` as is, ``.hwpx`` converted.
-        Returns the conversion warnings (empty when nothing was lost)."""
-        suffix = Path(path).suffix.lower()
+        """Save in the format the file name asks for: ``.hwp`` as is, ``.hwpx`` converted
+        (any case); any other name raises :class:`ValueError`. Returns the conversion
+        warnings (empty when nothing was lost)."""
+        suffix = target_suffix(path, (".hwp", ".hwpx"), "save_as")
         if suffix == ".hwp":
             self.save(path, validate=validate)
             return []
-        if suffix != ".hwpx":
-            raise ValueError(f"save_as: use a .hwp or .hwpx file name, not {suffix or path!r}")
         doc = self.to_hwpx(validate=validate)
         Path(path).write_bytes(doc.pkg.source)
         return list(doc.conversion_warnings)

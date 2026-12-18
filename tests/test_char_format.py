@@ -272,8 +272,26 @@ def test_save_refuses_the_other_formats_extension(tmp_path):
         pyhangeul.new("hwp").save(tmp_path / "x.hwpx")
     with pytest.raises(ValueError, match="not supported"):
         pyhangeul.new("hwpx").save(tmp_path / "x.HWP")
-    pyhangeul.new("hwp").save(tmp_path / "x.tmp")  # other names: as asked
     assert not (tmp_path / "x.hwpx").exists()
+
+
+@pytest.mark.parametrize("fmt", FORMATS)
+@pytest.mark.parametrize("name", ["x.txt", "x.pdf", "x.docx", "x.tmp", "x"])
+def test_save_refuses_names_of_no_hangul_format(tmp_path, fmt, name):
+    """save, save_as and convert share one rule: only the format's own extension, any
+    case, str or Path; other names would leave a file that claims another format (#95)."""
+    d = pyhangeul.new(fmt)
+    own = ".hwp" if fmt == "hwp" else ".hwpx"
+    for save in (d.save, d.save_as):
+        with pytest.raises(ValueError, match=f"use a {own}"):
+            save(tmp_path / name)
+        with pytest.raises(ValueError, match=f"use a {own}"):
+            save(str(tmp_path / name))
+    assert not (tmp_path / name).exists()
+    d.save(tmp_path / f"upper{own.upper()}")
+    d.save(str(tmp_path / f"str{own}"))
+    for p in (tmp_path / f"upper{own.upper()}", tmp_path / f"str{own}"):
+        assert pyhangeul.open(p).format == d.format
 
 
 @pytest.mark.parametrize("fmt", FORMATS)

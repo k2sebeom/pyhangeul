@@ -98,9 +98,16 @@ def extract_text(source: Source, *, markers: bool = False) -> str:
 def convert(source: Source, target: str | PathLike[str] | None = None, *, validate: bool = True):
     """Convert an HWP 5 document to HWPX, keeping the formatting; write it to ``target``
     if given. Returns a :class:`~pyhangeul.conversion.Conversion` with the HWPX bytes
-    (``data``) and ``warnings`` for anything that could not be carried over."""
+    (``data``) and ``warnings`` for anything that could not be carried over.
+
+    ``target`` must end in ``.hwpx`` (any case) and must not be the source file; otherwise
+    :class:`ValueError` is raised before anything is read or written, as ``save_as`` does."""
+    from ._paths import refuse_same_file, target_suffix
     from .conversion import convert as _convert
 
+    if target is not None:
+        target_suffix(target, (".hwpx",), "convert")  # not a ZIP named .hwp or .txt (#95)
+        refuse_same_file(source, target, "convert")
     data = _read(source)
     if detect(data) is not Format.HWP5:
         raise UnsupportedFileError("convert: the source is not an HWP 5 document")

@@ -15,6 +15,7 @@ from .. import _textedit as te
 from .. import _xml
 from .. import image as img
 from .._ids import IdSource
+from .._paths import target_suffix
 from .._tables import (
     CellFormatMixin,
     TableFormatMixin,
@@ -1033,25 +1034,30 @@ class HwpxDocument(
         return self.pkg.to_bytes()
 
     def save(self, path: str | Path, *, validate: bool = True) -> None:
-        """Write this HWPX document to ``path``."""
+        """Write this HWPX document to ``path``, which must end in ``.hwpx`` (any case).
+
+        A ``.hwp`` name, or any other (``.txt``, ``.pdf``, none), raises :class:`ValueError`
+        instead of leaving a ZIP under a name that claims another format. ``to_bytes`` gives
+        the bytes for other targets."""
         if Path(path).suffix.lower() == ".hwp":  # a ZIP named .hwp (#68)
             raise ValueError("save writes HWPX: converting HWPX to HWP 5 is not supported yet")
+        target_suffix(path, (".hwpx",), "save")  # .txt, .pdf, no extension (#95)
         Path(path).write_bytes(self.to_bytes(validate=validate))
 
     #: What a conversion from HWP 5 could not carry over (see ``Hwp5Document.to_hwpx``).
     conversion_warnings: list[str] = []  # noqa: RUF012 (replaced per instance, never mutated)
 
     def save_as(self, path: str | Path, *, validate: bool = True) -> list[str]:
-        """Save as ``.hwpx``. Converting HWPX to HWP 5 is not supported yet."""
-        suffix = Path(path).suffix.lower()
-        if suffix == ".hwpx":
-            self.save(path, validate=validate)
-            return []
-        if suffix == ".hwp":
+        """Save as ``.hwpx`` (any case). Converting HWPX to HWP 5 is not supported yet
+        (:class:`~pyhangeul.UnsupportedFileError` for ``.hwp``); any other name raises
+        :class:`ValueError`."""
+        if Path(path).suffix.lower() == ".hwp":
             from ..errors import UnsupportedFileError
 
             raise UnsupportedFileError("converting HWPX to HWP 5 is not supported yet")
-        raise ValueError(f"save_as: use a .hwpx file name, not {suffix or path!r}")
+        target_suffix(path, (".hwpx",), "save_as")
+        self.save(path, validate=validate)
+        return []
 
     @property
     def preview_text(self) -> str:

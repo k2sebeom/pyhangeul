@@ -806,7 +806,7 @@ def main() -> None:
         if path.suffix == ".hwpx":
             pairs.append(("hwp-hwpx", path.with_suffix(".hwp").name, path.name))
     for name, d, what in [*corpus_edits(), *field_edits(), *section_start_edits()]:
-        path = out / f"edited_{name}"
+        path = out / f"edited_{name}.{'hwpx' if d.format == 'hwpx' else 'hwp'}"  # save: #95
         d.save(path)
         lines.append(f"| {path.name} | {what} |")
         if source := SOURCES.pop(id(d), None):  # only the edited places should differ
