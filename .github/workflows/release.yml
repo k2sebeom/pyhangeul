@@ -62,7 +62,8 @@ jobs:
         shell: bash
         working-directory: sdist
         run: |
-          py=$(ls ../.venv/bin/python ../.venv/Scripts/python.exe 2>/dev/null | head -n 1)
+          py=../.venv/bin/python
+          [ -x "$py" ] || py=../.venv/Scripts/python.exe  # Windows
           "$py" -m pytest -q -n auto -p no:cacheprovider
 
   publish:
