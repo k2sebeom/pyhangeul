@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import atexit
 import contextlib
+import dataclasses
 import functools
 import importlib.util
 import os
@@ -351,6 +352,34 @@ def resave(path: Path, out_dir: Path) -> Resaved:
     )
 
 
+@functools.cache
+def _font_set():
+    from pyhangeul.fonts import FontSet
+
+    return FontSet()
+
+
+@functools.cache
+def _face_name(name: str | None) -> str | None:
+    """One name for every family name of an installed font, ``name`` itself for the rest.
+
+    Hancom saves a face it uses under the installed font's family name in the Windows
+    display language: under en-US, 함초롬돋움 comes back as HCR Dotum, 맑은 고딕 as Malgun
+    Gothic, 돋움 as Dotum (a face no run uses keeps its name, with the English one as
+    ``hh:substFont``). Both names are in the same font file's name table, so it is one font;
+    a face that is not installed is compared as written (#93)."""
+    face = _font_set().find(name) if name else None
+    return min(face.families) if face is not None and face.families else name
+
+
+def _char_format(f):
+    """``f`` with face names as ``_face_name`` spells them."""
+    fonts = {k.name: _face_name(getattr(f.fonts, k.name)) for k in dataclasses.fields(f.fonts)}
+    return dataclasses.replace(
+        f, font=_face_name(f.font), fonts=dataclasses.replace(f.fonts, **fonts)
+    )
+
+
 def summary(doc) -> dict:
     """What a document holds, as pyhangeul reads it, in a form two documents compare by."""
 
@@ -359,7 +388,7 @@ def summary(doc) -> dict:
         for r in p.runs:
             if not r.text:
                 continue
-            f = r.char_format
+            f = _char_format(r.char_format)
             if merged and merged[-1][1] == f:
                 merged[-1] = (merged[-1][0] + r.text, f)
             else:

@@ -377,3 +377,12 @@ HWP5 `PrvImage`는 그대로 둔다: 코퍼스의 한컴 저장본은 `PrvText`�
 - `FontMap.dat` `[Font Class]`/`[Map Fonts]`: 이름 갈래(HEADLINE = HY헤드라인M, HY동녘M, 백묵 헤드라인 …)와
   같은 글꼴의 다른 이름(HY중고딕 = 한양중고딕 = 중고딕).
 - 한컴 PDF에는 글꼴 이름이 `CIDFont+F1`처럼 지워져 있어 실제로 무엇을 썼는지는 PDF에서 알 수 없다.
+
+## 저장할 때의 글꼴 이름 (Windows 표시 언어)
+
+한컴 오피스 2024는 문서가 쓰는 글꼴을, 설치된 글꼴 파일의 이름 표에서 Windows 표시 언어의 이름으로 바꿔 저장한다(HWP와 HWPX 둘 다).
+en-US Windows에서는 함초롬돋움 → HCR Dotum, 맑은 고딕 → Malgun Gothic, 돋움 → Dotum이 된다. 어느 글자도 쓰지 않는 글꼴은
+이름을 그대로 두고 영문 이름을 `hh:substFont`로 붙인다(함초롬바탕 + `substFont face="HCR Batang"`). 한국어 Windows에서 만든
+코퍼스 문서를 그대로 열어 저장해도 그렇다(`test_hwpx_saved_file_opens_in_hancom`). 두 이름은 한 글꼴 파일(`HANDotum.ttf`의
+`HCR Dotum`/`함초롬돋움`)에 함께 들어 있으므로 같은 글꼴이다. `tests/hancom.py`의 `summary`는 설치된 글꼴의 이름을 하나로 맞춰
+비교하고, 설치되지 않은 글꼴은 쓴 그대로 비교한다(#93).
