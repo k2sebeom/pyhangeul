@@ -68,7 +68,9 @@ def detect_format(source: Source) -> Format:
 
 
 def extract_text(source: Source, *, markers: bool = False) -> str:
-    """Plain text of every paragraph, one per line, including tables and text boxes.
+    """Plain text of every paragraph, one per line, including tables, text boxes, headers
+    and footers. Memo contents are left out (the text the memo is attached to stays), in
+    both formats and with or without ``markers``, as in Hancom's own text export.
 
     ``markers=True`` puts each paragraph's bullet or number ("•", "1.", "가.") in front,
     counted as Hancom does (this goes through the document model, so it is slower).

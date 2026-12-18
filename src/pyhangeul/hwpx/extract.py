@@ -27,7 +27,9 @@ def paragraph_lines(el: Element) -> Iterator[str]:
     """Yield the text of every <hp:p> below ``el``, depth-first.
 
     Paragraphs nested in a run's objects (tables, text boxes, …) follow the
-    paragraph that contains them, mirroring the HWP 5 extractor.
+    paragraph that contains them, mirroring the HWP 5 extractor. Memo bodies (the
+    paragraphs inside a MEMO ``<hp:fieldBegin>``) are annotations and left out, as HWP 5
+    keeps them in the section's memo list and Hancom's own text export drops them (#96).
     """
     for c in el:
         if localname(c.tag) == "p":
@@ -44,6 +46,8 @@ def paragraph_lines(el: Element) -> Iterator[str]:
             yield "".join(parts)
             for item in nested:
                 yield from paragraph_lines(item)
+        elif localname(c.tag) == "fieldBegin" and c.get("type") == "MEMO":
+            continue
         else:
             yield from paragraph_lines(c)
 

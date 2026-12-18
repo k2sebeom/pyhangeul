@@ -148,6 +148,16 @@ def test_paragraph_text_keeps_a_memo(fmt):
 
 
 @pytest.mark.parametrize("fmt", FORMATS)
+def test_extract_text_leaves_memo_contents_out(fmt):
+    # Hancom's own text export (GetTextFile) leaves the memo out of both saves too (#96)
+    expected = "앞 문단\n메모 달 글\n뒤 문단"
+    path = fixture("memo", fmt)
+    assert pyhangeul.extract_text(path) == expected
+    assert pyhangeul.extract_text(path, markers=True) == expected
+    assert pyhangeul.open(path).text == expected
+
+
+@pytest.mark.parametrize("fmt", FORMATS)
 def test_run_text_stays_on_its_side_of_the_link(fmt):
     d = pyhangeul.open(fixture("hyperlinks", fmt))
     p = d.paragraphs[0]
