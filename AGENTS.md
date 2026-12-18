@@ -32,9 +32,12 @@ Notes for coding agents working on pyhangeul.
   `uv run --group docs sphinx-build -W -b html docs docs/_build/html`; `.github/workflows/docs.yml`
   builds it on every push and PR and publishes main to GitHub Pages. A new public class goes in
   `docs/api/`.
-- CI (`.github/workflows/ci.yml`): `fast` runs lint and the whole suite over the fixtures on Linux,
-  Windows and macOS (the Hancom tests skip); `render` compares `to_html` with the Hancom viewer's
-  PDFs. The suite must pass anywhere without Hancom: a test that drives Hancom is `@needs_hancom`.
+- CI (`.github/workflows/ci.yml`): `fast` runs lint and the whole suite over the fixtures on Linux
+  (Python 3.11-3.14) and Windows (the Hancom tests skip); `render` compares `to_html` with the
+  Hancom viewer's PDFs. The suite must pass anywhere without Hancom: a test that drives Hancom is
+  `@needs_hancom`.
+- Release (`.github/workflows/release.yml`, `CONTRIBUTING.md`): a `v*` tag matching `__version__`
+  tests the sdist against the wheel (also on macOS) and uploads to PyPI by Trusted Publishing.
 
 ## Next milestones
 

@@ -4,8 +4,6 @@ on:
   push:
     branches: [main]
   pull_request:
-  schedule:
-    - cron: "17 18 * * *"  # nightly, 03:17 KST
   workflow_dispatch:
 
 concurrency:
@@ -14,13 +12,13 @@ concurrency:
 
 jobs:
   # Lint and the whole suite, over the Hancom-made fixtures in tests/fixtures/hancom/. The
-  # tests that drive Hancom Office (tests/hancom.py) skip: there is none here. Every OS, so
-  # the suite works anywhere.
+  # tests that drive Hancom Office (tests/hancom.py) skip: there is none here. Linux and
+  # Windows; macOS (slow to get a runner) only in release.yml, before each upload.
   fast:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-latest, windows-latest]
         python: ["3.13"]
         include:  # every other Python requires-python allows (classifiers in pyproject.toml)
           - os: ubuntu-latest
