@@ -347,6 +347,10 @@
     "about": "table_insert_row_vmerge_c1r01_base의 (2, 0) 칸에서 한컴이 위에 1개 넣음",
     "hancom": "13.0.0.4307"
   },
+  "table_layout_width": {
+    "about": "표 셋(pyhangeul, 표 너비는 0행 셀 너비의 합)을 한컴이 저장: 병합 셀만 걸친 40 너비 열(2x4), 안 여백 + 1 mm보다 좁은 60 너비 셀 둘(1x4, 여백 0/141, 510/0), 둘째 행 가운데 셀만 500 넓은 2x3 표",
+    "hancom": "13.0.0.4307"
+  },
   "table_merge_2x2_whole": {
     "about": "2x2 표(셀 글 'R0C0' …)의 (0, 0, 1, 1) 칸을 한컴이 병합",
     "hancom": "13.0.0.4307"

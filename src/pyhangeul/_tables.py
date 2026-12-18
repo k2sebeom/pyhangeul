@@ -7,6 +7,7 @@ Backends supply storage primitives (``_border_fill`` / ``_set_border_fill``, ``_
 from __future__ import annotations
 
 from dataclasses import replace
+from itertools import pairwise
 
 from .borders import Border, BorderFill, Borders, Margins
 
@@ -95,6 +96,24 @@ class TableFormatMixin:
         rest = (self.width - sum(known)) // max(1, widths.count(None))
         return [w if w is not None else rest for w in widths]
 
+    def _layout_edges(self) -> list[int]:
+        """The column edges Hancom draws this table with (``layout_edges``)."""
+        cells = [(c.col, c.col_span, c.width, c.margin.left + c.margin.right) for c in self.cells]
+        return layout_edges(self.cols, cells)
+
+    def _grid_widths(self) -> list[int]:
+        """Width of each column as Hancom draws it: what splitting and inserting/deleting
+        columns size the cells by, so that the rows keep their column edges in one place."""
+        x = self._layout_edges()
+        return [b - a for a, b in pairwise(x)]
+
+    def _fit_width(self) -> None:
+        """Store the width Hancom lays the table out to (it recomputes it on opening, #98):
+        after cells changed, a cell narrower than its margins + 1 mm widens its column."""
+        width = self._layout_edges()[-1]
+        if width != self.width:
+            self._set_size(width, self.height)
+
     @col_widths.setter
     def col_widths(self, widths: list[int]) -> None:
         widths = [int(w) for w in widths]
@@ -103,6 +122,7 @@ class TableFormatMixin:
         for c in self.cells:
             c._set_size(sum(widths[c.col : c.col + c.col_span]), c.height)
         self._set_size(sum(widths), self.height)
+        self._fit_width()
 
     @property
     def row_heights(self) -> list[int]:
@@ -191,6 +211,7 @@ class TableFormatMixin:
         top._set_span(r2 - r1 + 1, c2 - c1 + 1)
         top._set_size(width, height)
         self._fold(range(r1 + 1, r2 + 1), range(c1 + 1, c2 + 1))
+        self._fit_width()
         return self.cell(r1, c1)
 
     def split(self, row: int, col: int, rows: int | None = None, cols: int | None = None) -> list:
@@ -199,6 +220,9 @@ class TableFormatMixin:
 
         As Hancom does: the content stays in the first cell, the new cells are empty with
         the same borders, fill and margins, sized from the column widths / row heights.
+        The table keeps its width unless a new cell is narrower than its inner margins +
+        1 mm: Hancom draws that cell's column wider and saves the wider table, so pyhangeul
+        stores that width too (a sliver column between two near edges, #98).
         """
         cell = self.cell(row, col)
         rs, cs = cell.row_span, cell.col_span
@@ -211,7 +235,7 @@ class TableFormatMixin:
         if rows == cols == 1:
             return [cell]
         pr, pc = rs // rows, cs // cols
-        widths = _fit(self.col_widths[cell.col : cell.col + cs], cell.width)
+        widths = _fit(self._grid_widths()[cell.col : cell.col + cs], cell.width)
         heights = _fit(self.row_heights[cell.row : cell.row + rs], cell.height)
         r0, c0 = cell.row, cell.col
         pieces = []
@@ -226,6 +250,7 @@ class TableFormatMixin:
         for r, c, w, h in pieces[1:]:
             cell._clone_blank(r, c, pr, pc, w, h)
         self._grid_changed([], [])
+        self._fit_width()
         return [self.cell(r, c) for r, c, _, _ in pieces]
 
     # -- inserting and deleting rows and columns --------------------------------
@@ -277,7 +302,7 @@ class TableFormatMixin:
             )  # fmt: skip
         return (
             self.cols, lambda c: c.col, lambda c: c.col_span,
-            lambda c: c.row, lambda c: c.row_span, self.col_widths,
+            lambda c: c.row, lambda c: c.row_span, self._grid_widths(),
         )  # fmt: skip
 
     def _insert(self, rows: bool, at: int, count: int, copy_from: int | None) -> list:
@@ -291,7 +316,7 @@ class TableFormatMixin:
         if not 0 <= src < n:
             raise IndexError(f"no {'row' if rows else 'column'} {src} to copy")
         other = self.cols if rows else self.rows
-        other_sizes = self.col_widths if rows else self.row_heights
+        other_sizes = self._grid_widths() if rows else self.row_heights
         cells = self.cells
         crossing = [c for c in cells if pos(c) < at < pos(c) + span(c)]
         covered = {k for c in crossing for k in range(opos(c), opos(c) + ospan(c))}
@@ -350,8 +375,7 @@ class TableFormatMixin:
                 c.header = at < header_rows
         if rows:
             self._set_size(self.width, self.height + grow * count)
-        else:
-            self._set_size(self.width + line * count, self.height)
+        self._fit_width()  # columns: wider by the copied column's width
         return new
 
     def _delete(self, rows: bool, first: int, last: int | None) -> None:
@@ -367,7 +391,7 @@ class TableFormatMixin:
             raise ValueError(
                 f"cannot delete every {'row' if rows else 'column'}; delete the table instead"
             )
-        shrink = sum(self._extent(rows, i) for i in range(first, last + 1))
+        shrink = sum(self._extent(i) for i in range(first, last + 1)) if rows else 0
         for c in self.cells:
             p, s = pos(c), span(c)
             end = p + s - 1
@@ -399,19 +423,16 @@ class TableFormatMixin:
             self._set_size(self.width, max(self.height - shrink, 1))
         else:
             self._reshape(self.rows, self.cols - gone, _keep, fix)
-            self._set_size(max(self.width - shrink, 1), self.height)
         # cells spanning past the deleted ones may leave a row that no cell starts in: fold
         # it into them, as after a merge (Hancom never saves one, #62). Such columns Hancom
         # does save (kordoc textbox-nested): they stay.
         self._fold(range(1, self.rows), range(0))
+        self._fit_width()
 
-    def _extent(self, rows: bool, i: int) -> int:
-        """Drawn size of row/column ``i``: a row is as tall as its tallest single-row cell
-        or that cell's cached lines (Hancom's stored cell heights can be smaller)."""
-        sizes = self.row_heights if rows else self.col_widths
-        if not rows:
-            return sizes[i]
-        tallest = sizes[i]
+    def _extent(self, i: int) -> int:
+        """Drawn height of row ``i``: as tall as its tallest single-row cell or that cell's
+        cached lines (Hancom's stored cell heights can be smaller)."""
+        tallest = self.row_heights[i]
         for c in self.cells:
             if c.row == i and c.row_span == 1:
                 tallest = max(tallest, c.height, c._content_height() or 0)
@@ -458,6 +479,29 @@ def _shrink_range(start: int, end: int, dropped: list[int]) -> tuple[int, int]:
     start -= sum(1 for i in dropped if i < start)
     end -= sum(1 for i in dropped if i <= end)
     return start, max(start, end)
+
+
+# Hancom lays a table out by its cells and stores the width it gets (all 380 tables of the
+# fixtures and the benchmark set, #98): a column is at least 100 wide, a cell at least its
+# left + right inner margins + 283 (1 mm of text), whatever width it stores.
+MIN_COLUMN = 100
+MIN_CELL_TEXT = 283
+
+
+def layout_edges(cols: int, cells: list[tuple[int, int, int, int]]) -> list[int]:
+    """Where Hancom puts the ``cols + 1`` column edges of a table with cells ``(col,
+    col_span, width, left + right margin)``: each edge as far left as every cell ending
+    there allows (a cell is at least ``margins + MIN_CELL_TEXT`` wide, a column at least
+    ``MIN_COLUMN``). Where the cells' widths disagree the longer way wins; a cell stores a
+    lower bound, not its drawn width. The last edge is the table width Hancom saves."""
+    ends: dict[int, list[tuple[int, int]]] = {}
+    for col, span, width, margins in cells:
+        if 0 <= col < col + span <= cols:
+            ends.setdefault(col + span, []).append((col, max(width, margins + MIN_CELL_TEXT)))
+    x = [0] * (cols + 1)
+    for b in range(1, cols + 1):
+        x[b] = max([x[b - 1] + MIN_COLUMN] + [x[a] + w for a, w in ends.get(b, ())])
+    return x
 
 
 def _fit(sizes: list[int], total: int) -> list[int]:

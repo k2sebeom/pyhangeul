@@ -621,6 +621,43 @@ def _linebreak(h: Hancom) -> None:
         h.type(LINES[i % 5] * (1 + i % 3))
 
 
+def _table_layout_width_seed():
+    """Three tables (pyhangeul) whose stored widths are the plain sums of their cells, which
+    Hancom does not keep: it lays the columns out again (#98)."""
+    from pyhangeul.borders import Margins
+
+    d = pyhangeul.new("hwpx")
+    d.paragraphs[0].text = "표 너비"
+    # a 40 wide column only merged cells span
+    a = d.add_table(2, 4)
+    a.col_widths = [10000, 3000, 40, 20000]
+    a.merge(0, 2, 0, 3)
+    a.merge(1, 1, 1, 2)
+    # single cells narrower than their inner margins + 1 mm
+    b = d.add_table(1, 4)
+    b.col_widths = [10000, 60, 60, 10000]
+    b.cell(0, 1).margin = Margins(0, 141, 141, 141)
+    b.cell(0, 2).margin = Margins(510, 0, 141, 141)
+    # rows that disagree: the second row's middle cell is stored 500 wider
+    c = d.add_table(2, 3)
+    c.col_widths = [10000, 10000, 10000]
+    c.cell(1, 1)._set_size(10500, c.cell(1, 1).height)
+    for t in (a, b, c):
+        t._set_size(sum(x.width for x in t.cells if x.row == 0), t.height)
+    return d
+
+
+@recipe(
+    "table_layout_width",
+    "표 셋(pyhangeul, 표 너비는 0행 셀 너비의 합)을 한컴이 저장: 병합 셀만 걸친 40 너비 열(2x4), "
+    "안 여백 + 1 mm보다 좁은 60 너비 셀 둘(1x4, 여백 0/141, 510/0), 둘째 행 가운데 셀만 500 넓은 "
+    "2x3 표",
+    seed=_table_layout_width_seed,
+)
+def _table_layout_width(h: Hancom) -> None:
+    pass
+
+
 # -- recipes: rows and columns Hancom inserts (tests/test_table_rows.py) --------------------
 
 

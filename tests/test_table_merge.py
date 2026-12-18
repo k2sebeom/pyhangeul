@@ -7,7 +7,8 @@ import pytest
 import pyhangeul
 from pyhangeul.hwp5.tags import Tag
 
-from .fixtures import fixture
+from .corpus import params
+from .fixtures import all_files, fixture
 from .hancom import assert_hancom_keeps, needs_hancom
 from .independent import independent_open
 
@@ -181,6 +182,81 @@ def test_split_back(fmt):
     assert [t2.cell(r, c).text for r, c in ((0, 1), (1, 0), (1, 1))] == ["", "", ""]
     assert all(t2.cell(r, c).fill == "#FFFF00" for r in range(2) for c in range(2))
     assert t2.cell(1, 2).text == "R1C2"
+
+
+def _sliver(fmt):
+    """A 2x4 table whose third column (40 wide) only merged cells span: two near column
+    edges, as under the '지점' header of 2018-11-weather-october.hwp (#98)."""
+    d = pyhangeul.new(fmt)
+    t = d.add_table(2, 4)
+    t.col_widths = [10000, 3000, 40, 20000]
+    t.merge(0, 2, 0, 3)
+    t.merge(1, 1, 1, 2)
+    t.cell(0, 2).text = "지점"
+    return d, t
+
+
+@pytest.mark.parametrize("fmt", FORMATS)
+def test_table_width_as_hancom_lays_it_out(fmt):
+    """Hancom saves the width it lays the cells out to (``table_layout_width``): a column at
+    least 100 wide, a cell at least its inner margins + 283, the wider of rows that
+    disagree. pyhangeul stores the same (#98)."""
+    hancom = pyhangeul.open(fixture("table_layout_width", fmt)).tables
+    assert [t.width for t in hancom] == [33100, 21217, 30500]
+    assert [t._layout_edges()[-1] for t in hancom] == [33100, 21217, 30500]
+    d, t = _sliver(fmt)
+    assert t.width == 33100  # the sliver column is drawn 100 wide
+    b = d.add_table(1, 4)
+    b.cell(0, 1).margin = pyhangeul.Margins(0, 141, 141, 141)
+    b.cell(0, 2).margin = pyhangeul.Margins(510, 0, 141, 141)
+    b.col_widths = [10000, 60, 60, 10000]
+    assert b.width == 21217  # 10000 + (141 + 283) + (510 + 283) + 10000
+    _reread(fmt, d)
+
+
+@pytest.mark.parametrize("path", params(all_files()))
+def test_hancom_tables_are_as_wide_as_their_layout(path):
+    """The layout rule holds for every table Hancom saved (calibration of ``layout_edges``;
+    the 20 benchmark documents agree too: 380 tables)."""
+    doc = pyhangeul.open(path)
+    for t in doc.iter_tables():
+        assert t.width == t._layout_edges()[-1]
+
+
+@pytest.mark.parametrize("fmt", FORMATS)
+def test_split_across_a_sliver_column(fmt):
+    """Splitting the cell over the sliver column makes a 100 wide cell, narrower than its
+    margins + 283: Hancom draws its column wider and saves a wider table, so pyhangeul
+    stores that width and the other cells keep theirs (#98)."""
+    d, t = _sliver(fmt)
+    m = t.cell(0, 2).margin
+    pieces = t.cell(0, 2).split()
+    assert [(c.col, c.width) for c in pieces] == [(2, 100), (3, 19940)]
+    assert [(c.col, c.width) for c in t.cells if c.row == 1] == [(0, 10000), (1, 3040), (3, 20000)]
+    assert t.width == 13000 + m.left + m.right + 283 + 20000
+    again = _reread(fmt, d).tables[0]
+    assert again.width == t.width
+
+
+@needs_hancom
+@pytest.mark.parametrize("fmt", FORMATS)
+def test_hancom_keeps_split_sliver_and_inserted_columns(fmt, tmp_path):
+    d, t = _sliver(fmt)
+    t.cell(0, 2).split()
+    t2 = d.add_table(2, 4)
+    t2.col_widths = [10000, 3000, 40, 20000]
+    t2.merge(0, 2, 0, 3)
+    t2.merge(1, 1, 1, 2)
+    t2.insert_rows(1, copy_from=0)  # the copied row has a single cell over the sliver
+    t2.insert_cols(3)
+    t2.delete_cols(1)
+    widths = [x.width for x in d.tables]
+    path = tmp_path / f"sliver.{fmt}"
+    d.save(path)
+    got = assert_hancom_keeps(path, tmp_path)
+    for back in (got.hwp, got.hwpx):
+        assert [x.width for x in back.tables] == widths
+        assert [x._layout_edges()[-1] for x in back.tables] == widths
 
 
 @pytest.mark.parametrize("fmt", FORMATS)
