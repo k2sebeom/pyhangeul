@@ -6,7 +6,7 @@ import lxml.html
 import pytest
 
 import pyhangeul
-from pyhangeul.anchors import Anchors, walk
+from pyhangeul.anchors import Anchors, _wrapped, walk
 from pyhangeul.conversion import convert
 
 from .corpus import hwp_files, hwpx_files, params
@@ -82,6 +82,7 @@ def test_corpus_anchors(path):
     assert len(once) == len(set(once)), "an element repeats an anchor"
     for a in in_html:
         assert index.get(by_anchor[a]) == a  # resolves, and back
+    _agrees(d, found)
     # off: the same bytes as before; on: only the attributes / comments added
     plain = d.to_html()
     assert "data-pyh-anchor" not in plain and _ATTR.sub("", html) == plain
@@ -118,3 +119,98 @@ def test_conversion_keeps_the_body_anchors(pair):
         return [a for a, _ in walk(doc) if a.startswith("s")]
 
     assert body(out) == body(src)
+
+
+def _agrees(d, found=None):
+    """``resolve`` (which follows the steps) and ``anchor_of`` (which keeps an index) give
+    what a fresh walk of the document gives, for every anchor."""
+    found = list(walk(d)) if found is None else found
+    for a, obj in found:
+        assert _wrapped(d.resolve(a)) is _wrapped(obj), a
+        assert d.anchor_of(obj) == a
+    return found
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "",
+        "s",
+        "s0",
+        "s1/p0",
+        "s0/p01",
+        "s0/p-1",
+        "s0/t0",
+        "s0/p0/p0",
+        "s0/p1/t0/r9c9",
+        "s0/p1/t0/cap",
+        "s0/p1/t0/r0c0/t0",
+        "s0/p1/s0",
+        "h9",
+        "n9",
+        "s0/p0/",
+        "x",
+        3,
+    ],
+)
+def test_resolve_refuses_what_walk_does_not_give(bad):
+    d = pyhangeul.open(fixture("table", "hwpx"))
+    with pytest.raises(KeyError):
+        d.resolve(bad)
+
+
+@pytest.mark.parametrize("fmt", FORMATS)
+def test_anchors_follow_edits(fmt):
+    # anchor_of keeps an index between calls (#94): every edit must show at once
+    d = pyhangeul.open(fixture("table", fmt))
+    first, last = d.paragraphs[0], d.paragraphs[2]
+    t = d.tables[0]
+    corner = t.cells[-1]
+    _agrees(d)
+    assert d.anchor_of(last) == "s0/p2"
+    first.insert_paragraph_after("넣은 문단")
+    assert d.anchor_of(last) == "s0/p3" and d.anchor_of(t) == "s0/p2/t0"
+    assert d.resolve("s0/p1").text == "넣은 문단"
+    _agrees(d)
+    t.insert_rows(0)
+    assert d.anchor_of(d.tables[0].cells[-1]) == "s0/p2/t0/r3c3"
+    _agrees(d)
+    t.delete_rows(0)
+    _agrees(d)
+    d.paragraphs[1].delete()
+    assert d.anchor_of(last) == "s0/p2"
+    _agrees(d)
+    first.text = "고친 문단"
+    assert d.anchor_of(first) == "s0/p0" and d.resolve("s0/p0").text == "고친 문단"
+    gone = d.paragraphs[2]
+    gone.delete()
+    with pytest.raises(KeyError):
+        d.anchor_of(gone)
+    with pytest.raises(KeyError):
+        d.resolve("s0/p2")
+    d.add_paragraph("끝에 더한 문단")
+    assert d.resolve("s0/p2").text == "끝에 더한 문단"
+    _agrees(d)
+    d.add_header("머리말")
+    assert d.anchor_of(d.headers[-1]) == f"h{len(d.headers) - 1}"
+    _agrees(d)
+    assert corner.text == d.resolve("s0/p1/t0/r2c3").text
+
+
+@pytest.mark.parametrize("fmt", FORMATS)
+def test_note_anchors_follow_edits(fmt):
+    d = pyhangeul.open(fixture("notes", fmt))
+    found = _agrees(d)
+    notes = [obj for a, obj in found if a[0] in "ne" and "/" not in a]
+    d.paragraphs[0].insert_paragraph_after("새 문단")
+    _agrees(d)
+    assert [d.anchor_of(n) for n in notes] == [a for a, _ in found if a[0] in "ne" and "/" not in a]
+
+
+@pytest.mark.corpus
+@pytest.mark.parametrize("path", params(hwp_files()))
+def test_hwp5_cell_position_is_the_list_header_one(path):
+    # Hwp5Cell.row / col read the payload directly (anchors look cells up by them, #94)
+    for t in _open(path).iter_tables():
+        for c in t.cells:
+            assert (c.row, c.col) == (c.props.row, c.props.col)

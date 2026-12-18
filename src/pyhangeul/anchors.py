@@ -35,6 +35,7 @@ agree for one state of the document.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterator
 
 # what an object wraps (the same Python object while the document is unchanged), in the
@@ -130,20 +131,103 @@ class Anchors:
         return self._by_id.get(id(_wrapped(obj)))
 
 
+_STEP = re.compile(r"(?:([shfnepgqtx])(0|[1-9][0-9]*)|r(0|[1-9][0-9]*)c(0|[1-9][0-9]*)|(cap))$")
+
+
+def _descend(doc, anchor: str):
+    """The object at ``anchor``, found by following its steps (the object ``walk`` gives
+    for it); ``None`` if there is none. Notes (``n``/``e``) are numbered in reading order
+    over the whole document, so an anchor under one is looked up by ``walk``."""
+    steps = anchor.split("/")
+    m = _STEP.match(steps[0])
+    if m is None or m[1] not in ("s", "h", "f", "n", "e"):
+        return None
+    if m[1] in "ne":
+        return next((obj for a, obj in walk(doc) if a == anchor), None)
+    roots = doc.sections if m[1] == "s" else doc.headers if m[1] == "h" else doc.footers
+    i = int(m[2])
+    if i >= len(roots):
+        return None
+    cur, kind = roots[i], "list"  # kind: list (holds paragraphs) | para | object
+    if m[1] == "s":
+        cur = cur.paragraphs  # a section's paragraphs; the root itself has no anchor
+        kind = "paras"
+    elif len(steps) == 1:
+        return cur
+    for step in steps[1:]:
+        m = _STEP.match(step)
+        if m is None:
+            return None
+        letter = m[1]
+        if letter == "p":
+            if kind == "paras":
+                paras = cur
+            elif kind == "list" or (kind == "object" and _letter(cur) == "x" and cur.is_text_box):
+                paras = cur.paragraphs
+            else:
+                return None
+            j = int(m[2])
+            if j >= len(paras):
+                return None
+            cur, kind = paras[j], "para"
+        elif letter in ("t", "g", "q", "x"):
+            k = int(m[2])
+            if kind == "para":
+                found = [o for o in cur.objects if _letter(o) == letter]
+            elif kind == "object" and letter == "x" and _letter(cur) == "x":
+                found = list(getattr(cur, "children", None) or [])
+            else:
+                return None
+            if k >= len(found):
+                return None
+            cur, kind = found[k], "object"
+        elif m[3] is not None:
+            if kind != "object" or _letter(cur) != "t":
+                return None
+            row, col = int(m[3]), int(m[4])
+            cur = next((c for c in cur.cells if c.row == row and c.col == col), None)
+            if cur is None:
+                return None
+            kind = "list"
+        elif m[5] is not None:
+            if kind != "object":
+                return None
+            cur = getattr(cur, "caption", None)
+            if cur is None:
+                return None
+            kind = "list"
+        else:  # a root letter after the root
+            return None
+    return None if kind == "paras" else cur
+
+
 class AnchorMixin:
-    """``anchor_of`` / ``resolve`` on a document."""
+    """``anchor_of`` / ``resolve`` on a document.
+
+    ``anchor_of`` keeps the index of the last document state it built; an anchor found
+    there is used only after ``resolve`` finds the same object at it in the document as
+    it is now, and the index is built again when it is not (the document was edited).
+    ``resolve`` follows the anchor's steps instead of walking the whole document."""
 
     def anchor_of(self, obj) -> str:
         """``obj``'s anchor (a paragraph, table, cell, picture, shape, caption, header,
         footer or note of this document); ``KeyError`` if it is not in it."""
-        found = Anchors(self).get(obj)
+        index = self.__dict__.get("_anchor_index")
+        if index is not None:
+            found = index.get(obj)
+            if found is not None and found[0] not in "ne":
+                at = _descend(self, found)
+                if at is not None and _wrapped(at) is _wrapped(obj):
+                    return found
+        index = self.__dict__["_anchor_index"] = Anchors(self)
+        found = index.get(obj)
         if found is None:
             raise KeyError(f"{obj!r} is not in this document")
         return found
 
     def resolve(self, anchor: str):
         """The object at ``anchor`` (see ``pyhangeul.anchors``); ``KeyError`` if none."""
-        for a, obj in walk(self):
-            if a == anchor:
-                return obj
-        raise KeyError(f"no object at anchor {anchor!r}")
+        found = _descend(self, anchor) if isinstance(anchor, str) else None
+        if found is None:
+            raise KeyError(f"no object at anchor {anchor!r}")
+        return found

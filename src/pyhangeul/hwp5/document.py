@@ -2582,13 +2582,17 @@ class Hwp5Cell(_SubList, CellFormatMixin):
         self.list_header.payload = props.to_bytes()
         self.table._mark_dirty()
 
+    # row and col read straight from the payload (CellListHeader's offsets 8 and 10):
+    # anchors look a cell up by them, over every cell of a table (#94)
     @property
     def row(self) -> int:
-        return self.props.row
+        p = self.list_header.payload
+        return struct.unpack_from("<H", p, 10)[0] if len(p) >= 12 else 0
 
     @property
     def col(self) -> int:
-        return self.props.col
+        p = self.list_header.payload
+        return struct.unpack_from("<H", p, 8)[0] if len(p) >= 10 else 0
 
     @property
     def row_span(self) -> int:
