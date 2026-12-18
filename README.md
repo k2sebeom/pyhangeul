@@ -12,7 +12,9 @@
 <p align="center">
   <a href="https://github.com/k2sebeom/pyhangeul/actions/workflows/ci.yml"><img src="https://github.com/k2sebeom/pyhangeul/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="https://github.com/k2sebeom/pyhangeul/actions/workflows/docs.yml"><img src="https://github.com/k2sebeom/pyhangeul/actions/workflows/docs.yml/badge.svg" alt="Docs"></a>
-  <img src="https://img.shields.io/badge/python-3.13%2B-3776AB?logo=python&logoColor=white" alt="Python 3.13+">
+  <a href="https://pypi.org/project/pyhangeul/"><img src="https://img.shields.io/pypi/v/pyhangeul?logo=pypi&logoColor=white" alt="PyPI"></a>
+  <img src="https://img.shields.io/pypi/pyversions/pyhangeul?logo=python&logoColor=white" alt="Python 3.11+">
+  <img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="License: Apache-2.0">
   <img src="https://img.shields.io/badge/format-HWP%205.0%20%7C%20HWPX-1A4E9E" alt="HWP 5.0 | HWPX">
   <img src="https://img.shields.io/badge/status-alpha-orange" alt="Status: alpha">
 </p>
@@ -39,12 +41,12 @@
 ## 설치
 
 ```sh
-pip install git+https://github.com/k2sebeom/pyhangeul.git
+pip install pyhangeul
 # 또는
-uv add git+https://github.com/k2sebeom/pyhangeul.git
+uv add pyhangeul
 ```
 
-Python 3.13 이상이 필요하다.
+Python 3.11 이상이 필요하다. 개발 중인 main은 `pip install git+https://github.com/k2sebeom/pyhangeul.git`로 설치한다.
 
 ## 빠른 시작
 

@@ -4,7 +4,8 @@
 
 [![CI](https://github.com/k2sebeom/pyhangeul/actions/workflows/ci.yml/badge.svg)](https://github.com/k2sebeom/pyhangeul/actions/workflows/ci.yml)
 [![GitHub](https://img.shields.io/badge/GitHub-k2sebeom%2Fpyhangeul-181717?logo=github)](https://github.com/k2sebeom/pyhangeul)
-![Python 3.13+](https://img.shields.io/badge/python-3.13%2B-3776AB?logo=python&logoColor=white)
+[![PyPI](https://img.shields.io/pypi/v/pyhangeul?logo=pypi&logoColor=white)](https://pypi.org/project/pyhangeul/)
+![Python 3.11+](https://img.shields.io/pypi/pyversions/pyhangeul?logo=python&logoColor=white)
 ![HWP 5.0 | HWPX](https://img.shields.io/badge/format-HWP%205.0%20%7C%20HWPX-1A4E9E)
 
 ```{include} ../README.md

@@ -1,15 +1,38 @@
 [project]
 name = "pyhangeul"
-version = "0.1.0"
+dynamic = ["version", "readme"]
 description = "Read and write HWP 5.0 and HWPX documents in pure Python"
-readme = "README.md"
 authors = [
     { name = "k2sebeom", email = "moses97@gmail.com" }
 ]
-requires-python = ">=3.13"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
+requires-python = ">=3.11"
 dependencies = [
     "lxml>=5",
 ]
+keywords = ["hwp", "hwpx", "hancom", "hangul", "한글", "한컴", "owpml", "document"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Natural Language :: Korean",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Office/Business :: Office Suites",
+    "Topic :: Software Development :: Libraries :: Python Modules",
+    "Topic :: Text Processing",
+]
+
+[project.urls]
+Homepage = "https://github.com/k2sebeom/pyhangeul"
+Documentation = "https://k2sebeom.github.io/pyhangeul/"
+Source = "https://github.com/k2sebeom/pyhangeul"
+Issues = "https://github.com/k2sebeom/pyhangeul/issues"
 
 [dependency-groups]
 dev = [
@@ -36,8 +59,32 @@ render = [
 ]
 
 [build-system]
-requires = ["hatchling"]
+requires = ["hatchling>=1.27", "hatch-fancy-pypi-readme>=24"]
 build-backend = "hatchling.build"
+
+[tool.hatch.version]
+path = "src/pyhangeul/__init__.py"
+
+[tool.hatch.build.targets.sdist]
+# the package, its tests, the Hancom-made fixtures and scripts they use; not benchmark/ (documents
+# by other people, AGENTS.md) or the files that only work inside the repository
+include = ["/src", "/tests", "/scripts", "/LICENSE", "/NOTICE", "/README.md", "/pyproject.toml"]
+
+# README.md as PyPI shows it: its links into docs/ are relative for GitHub and the Sphinx
+# build (docs/index.md includes it), so they point at the repository here.
+[tool.hatch.metadata.hooks.fancy-pypi-readme]
+content-type = "text/markdown"
+
+[[tool.hatch.metadata.hooks.fancy-pypi-readme.fragments]]
+path = "README.md"
+
+[[tool.hatch.metadata.hooks.fancy-pypi-readme.substitutions]]
+pattern = 'src="docs/'
+replacement = 'src="https://raw.githubusercontent.com/k2sebeom/pyhangeul/main/docs/'
+
+[[tool.hatch.metadata.hooks.fancy-pypi-readme.substitutions]]
+pattern = '\]\((docs/[^)]*)\)'
+replacement = '](https://github.com/k2sebeom/pyhangeul/blob/main/\1)'
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -49,7 +96,7 @@ markers = [
 
 [tool.ruff]
 line-length = 100
-target-version = "py313"
+target-version = "py311"
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF"]

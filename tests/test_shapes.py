@@ -357,6 +357,8 @@ def test_corpus_text_boxes_can_be_rewritten(path, tmp_path):
 # Fixtures cannot hold groups (COM cannot make them): the benchmark's Hancom-saved press
 # releases have a logo group (three pictures scaled into a 47509 × 3721 group) in a text box.
 BENCH = Path(__file__).parents[1] / "benchmark" / "set"
+# benchmark/ holds documents by other people: the repository has it, the sdist does not
+needs_bench = pytest.mark.skipif(not BENCH.is_dir(), reason="no benchmark/ (not in the sdist)")
 LOGO_BOXES = [(0, 1133, 6860, 2388), (9360, 0, 27779, 3721), (38559, 474, 8950, 3163)]
 
 
@@ -364,6 +366,7 @@ def _logo_group(path: Path):
     return next(s for s in pyhangeul.open(path).iter_shapes() if s.kind == "group")
 
 
+@needs_bench
 @pytest.mark.parametrize("fmt", FORMATS)
 def test_group_members_are_read_with_their_size_and_place_in_the_group(fmt):
     """#97: the pictures of an HWPX group have no ``hp:sz`` (``curSz`` 0 × 0): their size is
@@ -376,6 +379,7 @@ def test_group_members_are_read_with_their_size_and_place_in_the_group(fmt):
     assert [c.box for c in g.children] == LOGO_BOXES
 
 
+@needs_bench
 def test_a_scaled_group_maps_its_members_into_its_current_size():
     """A group Hancom shrank (its ``curSz`` height 3635): each member's first scale pair is
     the group's, applied after its own; the boxes land in the group's current size."""
@@ -398,6 +402,7 @@ def test_group_box_composes_matrices_in_stored_order():
     assert group_box(10, 20, [(float("nan"),) * 6]) is None
 
 
+@needs_bench
 @pytest.mark.parametrize("name", ["2025-02-kasa-personnel", "2024-04-kostat-ai-lecture"])
 def test_to_html_draws_group_members_where_the_group_puts_them(name):
     """Both formats draw the logos of the group alike, scaled into it (#97)."""
