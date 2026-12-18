@@ -1,0 +1,81 @@
+name: Release
+
+# A v* tag publishes that version to PyPI. The tag must match pyhangeul.__version__ (v0.1.0
+# for "0.1.0"). The sdist and wheel are built once, tested on every Python requires-python
+# allows, and uploaded by Trusted Publishing: PyPI trusts this workflow in the `pypi`
+# environment (a publisher registered on pypi.org), so no token is stored here.
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2  # no moving major tag after v7
+      - name: Tag matches the version
+        run: |
+          version=$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' src/pyhangeul/__init__.py)
+          test "v$version" = "$GITHUB_REF_NAME" || {
+            echo "tag $GITHUB_REF_NAME, __version__ $version"; exit 1; }
+      - run: uv build
+      - run: uvx twine check --strict dist/*
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dist
+          path: dist/
+
+  # The suite of the sdist (tests, fixtures and scripts are in it) against the built wheel.
+  test:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest]
+        python: ["3.11", "3.12", "3.13", "3.14"]
+        include:
+          - os: windows-latest
+            python: "3.13"
+          - os: macos-latest
+            python: "3.13"
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: dist
+          path: dist/
+      - uses: astral-sh/setup-uv@v10.4.2  # no moving major tag after v7
+      - name: Unpack the sdist
+        shell: bash
+        run: mkdir sdist && tar -xzf dist/*.tar.gz -C sdist --strip-components 1
+      - name: Install the wheel
+        shell: bash
+        run: |
+          uv venv --python ${{ matrix.python }}
+          uv pip install dist/*.whl olefile pytest pytest-xdist markdown-it-py mdit-py-plugins
+      - name: Test
+        shell: bash
+        working-directory: sdist
+        run: |
+          py=$(ls ../.venv/bin/python ../.venv/Scripts/python.exe 2>/dev/null | head -n 1)
+          "$py" -m pytest -q -n auto -p no:cacheprovider
+
+  publish:
+    needs: test
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/project/pyhangeul/
+    permissions:
+      id-token: write  # the OIDC token PyPI exchanges for a short upload token
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@v1.14.3

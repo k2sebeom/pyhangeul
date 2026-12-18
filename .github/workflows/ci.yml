@@ -22,9 +22,13 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
         python: ["3.13"]
-        include:
-          - os: ubuntu-latest  # the oldest Python requires-python allows
+        include:  # every other Python requires-python allows (classifiers in pyproject.toml)
+          - os: ubuntu-latest
             python: "3.11"
+          - os: ubuntu-latest
+            python: "3.12"
+          - os: ubuntu-latest
+            python: "3.14"
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
